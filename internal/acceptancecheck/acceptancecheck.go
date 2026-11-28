@@ -209,7 +209,7 @@ func rebuild(t testing.TB, svc *protocol.Service, account string) (errs, logs []
 				rec.errs = append(rec.errs, fmt.Sprintf("the rebuild panicked: %v\n%s", r, debug.Stack()))
 			}
 		}()
-		rebuildtest.Check(rec, svc, account, nil)
+		rebuildtest.Check(rec, svc, account)
 	}()
 	return rec.errs, rec.logs
 }

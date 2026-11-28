@@ -12,7 +12,7 @@ import (
 
 // ParserVersion is the server's declared parser version (PROTOCOL §9). It
 // increases whenever Parse's output changes for any input.
-const ParserVersion = "ntp-go/1"
+const ParserVersion = "ntp-go/2"
 
 // StoredResponse is a fetch context's last successful response, kept so a
 // parser upgrade can re-parse it without refetching (PROTOCOL §9.2). A re-parse

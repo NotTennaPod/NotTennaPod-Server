@@ -183,17 +183,9 @@ func (req *request) push() (int, any, error) {
 		partObj, hasPart := op["part"].(map[string]any)
 		switch {
 		case hasFact && !hasPart && len(op) == 2:
-			if contract.Depth(factObj) > protocol.MaxFactDepth {
-				return 0, nil, invalid("A fact nests deeper than the advertised bound.")
+			if pop.Fact, err = wholeFact(factObj, "An operation's"); err != nil {
+				return 0, nil, err
 			}
-			archived, err := protocol.ParseFact(factObj)
-			if err != nil {
-				return 0, nil, invalid("An operation's fact cannot be archived: " + err.Error())
-			}
-			if len(archived.Canonical) > protocol.MaxUnframedFact {
-				return 0, nil, fail(http.StatusRequestEntityTooLarge, "payload_too_large", "Facts above the advertised size must be framed as parts.")
-			}
-			pop.Fact = archived
 		case hasPart && !hasFact && len(op) == 2:
 			part, err := protocol.DecodePart(partObj)
 			if err != nil {
@@ -210,6 +202,24 @@ func (req *request) push() (int, any, error) {
 		return 0, nil, protocolError(err)
 	}
 	return http.StatusOK, resp, nil
+}
+
+// wholeFact admits a fact sent whole, in a push's operation or a recovery
+// upload's entry (PROTOCOL §6.4, §6.11): within the depth bound, archivable,
+// and within the unframed size (a larger fact is framed as parts). holder
+// names what carried it in the error.
+func wholeFact(v any, holder string) (*protocol.Archived, error) {
+	if contract.Depth(v) > protocol.MaxFactDepth {
+		return nil, invalid("A fact nests deeper than the advertised bound.")
+	}
+	archived, err := protocol.ParseFact(v)
+	if err != nil {
+		return nil, invalid(holder + " fact cannot be archived: " + err.Error())
+	}
+	if len(archived.Canonical) > protocol.MaxUnframedFact {
+		return nil, fail(http.StatusRequestEntityTooLarge, "payload_too_large", "Facts above the advertised size must be framed as parts.")
+	}
+	return archived, nil
 }
 
 // Bounds of one secret.

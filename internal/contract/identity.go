@@ -5,6 +5,7 @@
 package contract
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -29,6 +30,23 @@ func LengthPrefixed(fields ...string) []byte {
 		out = append(out, f...)
 	}
 	return out
+}
+
+// NewUUID returns a random version-4 UUID in contract form.
+func NewUUID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(err) // crypto/rand never fails on supported platforms
+	}
+	return UUIDOf(b)
+}
+
+// UUIDOf is the version-4 UUID in contract form made from 16 random bytes.
+func UUIDOf(b [16]byte) string {
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	h := hex.EncodeToString(b[:])
+	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
 }
 
 // ValidUUID reports whether s is a UUID in contract form: lowercase hyphenated,

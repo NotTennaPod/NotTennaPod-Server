@@ -116,19 +116,6 @@ func existing(p string) error {
 	return trusted(real, fi)
 }
 
-// MkdirTrusted makes dir (0700 for what it creates) only on a trusted way:
-// what exists is checked first, so a refusal changes nothing; then dir must
-// be trusted as TrustedDir says. A directory that exists is not changed.
-func MkdirTrusted(dir string) error {
-	if err := existing(dir); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	return TrustedDir(dir)
-}
-
 // walk resolves the absolute path p one component at a time, as the kernel
 // does, checking every directory it passes through with trusted, including
 // the ones holding symlinks and those symlinks lead to. The last component
@@ -199,23 +186,6 @@ func resolve(p string) (string, error) {
 	}
 	links := 0
 	return walk(abs, &links)
-}
-
-// TrustedDir checks that no other user can change dir or any directory on
-// the way to it (a service definition's directory). Nothing is changed.
-func TrustedDir(dir string) error {
-	real, err := resolve(dir)
-	if err != nil {
-		return err
-	}
-	fi, err := os.Stat(real)
-	if err != nil {
-		return err
-	}
-	if !fi.IsDir() {
-		return fmt.Errorf("%s %w", dir, ErrNotDir)
-	}
-	return trusted(real, fi)
 }
 
 // TrustedExecutable checks a command the server runs with authority (the

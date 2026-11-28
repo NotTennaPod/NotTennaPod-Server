@@ -304,7 +304,7 @@ func TestInvalidFileReleasesTheAccount(t *testing.T) {
 	if done.Status != "failed" || !strings.HasPrefix(done.Reason, "invalid_file") {
 		t.Fatalf("an invalid file: %+v", done)
 	}
-	good, gfp := fileOf(t, fixtureDB)
+	good, gfp := fileOf(t, firstJourney)
 	im2 := upload(t, r, e.account, good, gfp, "android_db")
 	if done := waitFor(t, r, e.account, im2.ImportID); done.Status != "published" {
 		t.Fatalf("after a failed import: %+v", done)
@@ -317,7 +317,7 @@ func TestConcurrentFinishAndAuthorization(t *testing.T) {
 	e := newEnv(t)
 	r := e.runner(t)
 	ctx := context.Background()
-	data, fp := fileOf(t, fixtureDB)
+	data, fp := fileOf(t, firstJourney)
 	denied := errors.New("revoked")
 	deny := func(*storage.WriteTx) error { return denied }
 	if _, _, err := r.Reserve(ctx, deny, e.account, "android_db", fp, int64(len(data)), "a.db"); !errors.Is(err, denied) {
@@ -351,7 +351,9 @@ func TestConcurrentFinishAndAuthorization(t *testing.T) {
 			t.Fatalf("a concurrent finish: %v", err)
 		}
 	}
-	if done := waitFor(t, r, e.account, im.ImportID); done.Status != "published" || !strings.Contains(done.Result, `"episodes":58`) {
+	// Published once: the file's own counts (one podcast, two episodes), not doubled.
+	if done := waitFor(t, r, e.account, im.ImportID); done.Status != "published" || !strings.Contains(done.Result, `"episodes":2,`) ||
+		!strings.Contains(done.Result, `"podcasts":1,`) {
 		t.Fatalf("after concurrent finishes: %+v", done)
 	}
 }

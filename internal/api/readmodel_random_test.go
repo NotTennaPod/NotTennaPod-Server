@@ -47,8 +47,6 @@ type commitRun struct {
 	removals []map[string]any   // history removals (op ID and episode) a restore can name
 	mirrors  int                // podcasts subscribed at mirror URLs
 	scale    bool               // the power user's library: windowed lists
-	ident    views.Identity     // the account's identity at the last check
-	queries  func() []readQuery // the full matrix
 }
 
 // heldPage is a page of a view made at an earlier step: while the account's

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
 )
 
 // Startup detection, the restore transition and the auth revision
@@ -86,7 +88,7 @@ func (s *Store) startup(ctx context.Context) error {
 // database takes it, and the metadata then makes it current. The first phase
 // also finalizes an auth revision whose transaction committed (PROTOCOL §11.3).
 func (s *Store) newIncarnation(ctx context.Context, f dbFacts) error {
-	t := newUUID()
+	t := contract.NewUUID()
 	if err := s.meta.update("incarnation-next", func(st *restoreState) {
 		if st.ServerID == "" { // a first start creates the file
 			id := s.dbIdentity
@@ -146,7 +148,7 @@ func (w *WriteTx) RestoreTransition(reason string) error {
 	if err != nil {
 		return err
 	}
-	t := &transition{reason: reason, incarnation: newUUID()}
+	t := &transition{reason: reason, incarnation: contract.NewUUID()}
 	if err := m.update("transition-begin", func(st *restoreState) {
 		if st.ServerID == "" {
 			st.ServerID = f.serverID

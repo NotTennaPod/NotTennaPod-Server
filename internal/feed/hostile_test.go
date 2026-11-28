@@ -174,16 +174,23 @@ func TestHostileStoredResponseBounds(t *testing.T) {
 	}
 }
 
-// Expat's namespace constraints.
+// Expat's namespace constraints. An empty prefixed namespace on the root is
+// refused before Expat reads it, by TypeGetter's pull parser ("illegal empty
+// namespace"): a website, as Android says (rule-t01-…); on another element
+// Expat refuses it (rule-t02-…).
 func TestHostileNamespaceConstraints(t *testing.T) {
 	for _, doc := range []string{
 		`<rss xmlns:a="urn:x" xmlns:b="urn:x" a:x="1" b:x="2"><channel><title>Feed</title></channel></rss>`,
 		`<rss xmlns:xml="urn:wrong"><channel><title>Feed</title></channel></rss>`,
 		`<rss xmlns:p="http://www.w3.org/XML/1998/namespace"><channel><title>Feed</title></channel></rss>`,
-		`<rss xmlns:p=""><channel><title>Feed</title></channel></rss>`,
+		`<rss><channel xmlns:p=""><title>Feed</title></channel></rss>`,
 	} {
 		if _, err := hostileParse(context.Background(), doc); !budgetIsParserException(err) {
 			t.Errorf("%s: %v", doc, err)
 		}
+	}
+	var pe *ParseError
+	if _, err := hostileParse(context.Background(), `<rss xmlns:p=""><channel><title>Feed</title></channel></rss>`); !errors.As(err, &pe) || pe.Label != "unsupported_type_html" {
+		t.Errorf("an empty prefixed namespace on the root: %v", err)
 	}
 }

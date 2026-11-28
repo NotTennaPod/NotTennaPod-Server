@@ -17,14 +17,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/auth"
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/backupsched"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/feed"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/httpgzip"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/importer"
@@ -57,9 +56,8 @@ type Config struct {
 	// Test-only interruption points.
 	afterPasswordVerify func()
 	beforeIssue         func()
-	afterSessionRead    func() // cookie authentication: between reading the presented sessions and its writes
-	beforeSignOut       func() // a web sign-out: authenticated, before its write
-	duringBackup        func()
+	afterSessionRead    func()                          // cookie authentication: between reading the presented sessions and its writes
+	beforeSignOut       func()                          // a web sign-out: authenticated, before its write
 	freeBytes           func(dir string) (int64, error) // the backup's free space (default statfs)
 	beforeKeyPassword   func()                          // a recovery key: between reading the login and checking its password
 	duringKeySeal       func()                          // a recovery key: sealed, not yet issued
@@ -67,10 +65,9 @@ type Config struct {
 
 // Server is the API handler.
 type Server struct {
-	cfg        Config
-	public     *url.URL
-	mux        *http.ServeMux
-	backupBusy atomic.Bool // an administrator's backup is running
+	cfg    Config
+	public *url.URL
+	mux    *http.ServeMux
 
 	streamsDone chan struct{} // closed by Shutdown: event streams end
 	streamsOnce sync.Once
@@ -105,7 +102,7 @@ func New(cfg Config) (*Server, error) {
 		cfg.Setup = &SetupState{}
 	}
 	if cfg.BackupDir == "" && cfg.Store != nil {
-		cfg.BackupDir = filepath.Join(cfg.Store.Dir(), "backups")
+		cfg.BackupDir = backupsched.DefaultDir(cfg.Store.Dir())
 	}
 	s := &Server{cfg: cfg, mux: http.NewServeMux(), streamsDone: make(chan struct{}), libraries: views.NewCache(cfg.Store, cfg.Views, cfg.Now),
 		previews: newAdmission(previewsServer, previewsPerAccount), keyExports: newKeyExports()}

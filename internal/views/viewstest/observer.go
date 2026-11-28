@@ -298,6 +298,7 @@ func IdentityMismatch(v *views.Version, account string, head storage.Head, clock
 func Main(m *testing.M) int {
 	Install()
 	code := m.Run()
+	removeTemplate()
 	c := Report()
 	fmt.Printf("read model: %d commits observed; %d account versions verified (%d applied, %d exact, %d first builds, %d lineage or generation builds); %d deleted, %d unbuildable, %d skipped\n",
 		c.Commits, c.Verified, c.Paths[views.PathApply], c.Paths[views.PathExact], c.Paths[views.PathFirst], c.Paths[views.PathGeneration],

@@ -178,16 +178,6 @@ type Version struct {
 
 // ---- tree keys and specs
 
-func cmpBool(a, b bool) int {
-	switch {
-	case a == b:
-		return 0
-	case !a:
-		return -1
-	}
-	return 1
-}
-
 // column is one sort column: SQLite's order, where NULL is the smallest.
 type column struct {
 	null bool
@@ -220,7 +210,8 @@ type orderKey struct {
 	id      string
 }
 
-// OrderNames are the sort orders, in index order.
+// OrderNames are the sort orders of Android's episode lists (SortOrder,
+// FeedItemSortQuery), in index order; the API takes no other (OrderIndex).
 var OrderNames = [numOrders]string{
 	"completion_date_new_old", "date_new_old", "date_old_new", "duration_long_short", "duration_short_long",
 	"episode_filename_a_z", "episode_filename_z_a", "episode_title_a_z", "episode_title_z_a", "size_large_small", "size_small_large",
@@ -262,17 +253,15 @@ func (d orderDef) key(e *EpisodeItem) orderKey {
 
 var orderSpecs = func() (out [numOrders]*ptree.Spec[orderKey, *EpisodeItem]) {
 	for i, d := range orderDefs {
-		desc := d.desc
+		rows := orderCmp(d.desc)
 		out[i] = &ptree.Spec[orderKey, *EpisodeItem]{
+			// A range is a podcast's episodes of one class, between its two
+			// bounds; inside it, the rows' order across ranges.
 			Compare: func(a, b orderKey) int {
-				c := compareColumns(a.col, b.col)
-				if desc {
-					c = -c
-				}
 				if p := cmp.Or(strings.Compare(a.podcast, b.podcast), cmp.Compare(a.class, b.class), cmp.Compare(a.bound, b.bound)); p != 0 || a.bound != 0 {
 					return p
 				}
-				return cmp.Or(c, cmp.Compare(a.rank, b.rank), strings.Compare(a.id, b.id))
+				return rows(a, b)
 			},
 			Priority: func(k orderKey) uint64 { return ptree.Hash(k.id) },
 		}

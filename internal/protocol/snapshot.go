@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -72,7 +71,7 @@ func NewViewRegistry(dir string, now func() time.Time) (*ViewRegistry, error) {
 	dataDir := filepath.Dir(dir)
 	v := &ViewRegistry{dir: dir, building: map[string]bool{}, builds: map[string]*viewBuild{}, pinned: map[string]int{},
 		offsets: map[string][]int64{},
-		views:   map[string]viewMeta{}, order: map[string]uint64{}, now: now, FreeBytes: backupsched.FreeBytes,
+		views:   map[string]viewMeta{}, order: map[string]uint64{}, now: now, FreeBytes: storage.FreeBytes,
 		Headroom: func() int64 { return backupsched.Headroom(dataDir) }}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -530,19 +529,11 @@ func (s *Service) buildView(ctx context.Context, req SnapshotRequest) (string, e
 			return err
 		}
 		meta.LogID, meta.Epoch, meta.HeadSeq, meta.HeadDigest = head.LogID, head.Epoch, head.Seq, hex.EncodeToString(head.Digest)
-		nodes, err := acct.Nodes()
+		// The archive in causal order: storage keeps every node's place in
+		// it as its rank.
+		order, err := acct.RankedNodes()
 		if err != nil {
 			return err
-		}
-		ordered := make([]contract.OrderedFact, len(nodes))
-		kinds := map[string]string{}
-		for i, n := range nodes {
-			ordered[i] = contract.OrderedFact{ID: n.ID, Dependencies: n.Dependencies, NormalizedTime: n.NormalizedTime}
-			kinds[n.ID] = n.Kind
-		}
-		order, err := contract.CausalOrder(ordered)
-		if err != nil {
-			return fmt.Errorf("protocol: causal order of the archive: %w", err)
 		}
 		// A node's kept receipts travel beside its own, in receipt order: a node whose own receipt
 		// rejects it is a node by a kept provisional receipt, which takes its place here; its
@@ -551,8 +542,9 @@ func (s *Service) buildView(ctx context.Context, req SnapshotRequest) (string, e
 		if err != nil {
 			return err
 		}
-		for _, id := range order {
-			if kinds[id] == "decision" {
+		for _, n := range order {
+			id := n.ID
+			if n.Kind == "decision" {
 				d, err := acct.DecisionBytes(id)
 				if err != nil {
 					return err
@@ -631,7 +623,7 @@ func (s *Service) buildView(ctx context.Context, req SnapshotRequest) (string, e
 	if err := os.Rename(metaTmp, metaPath); err != nil {
 		return "", err
 	}
-	if err := syncDir(v.dir); err != nil {
+	if err := private.SyncDir(v.dir); err != nil {
 		return "", err
 	}
 	// The new view supersedes the installation's older ones of this mode.
@@ -704,15 +696,6 @@ func writeSynced(path string, data []byte) error {
 		return err
 	}
 	return f.Close()
-}
-
-func syncDir(dir string) error {
-	f, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return f.Sync()
 }
 
 // page serves one page of view id starting at (index, part).

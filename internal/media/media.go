@@ -17,7 +17,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -75,9 +74,10 @@ type Config struct {
 	Fetcher  *feed.Fetcher
 	FFmpeg   string // --ffmpeg: the ffmpeg binary; "" looks it up on PATH
 	FFprobe  string // --ffprobe: "" looks next to --ffmpeg, then on PATH
-	NoTools  bool   // run without ffmpeg whatever is installed (tests of the degraded mode)
 	SpoolDir string // private copies (PROTOCOL §13)
-	DataDir  string // the database's directory, for the free-space headroom
+	// Headroom is the free space the spool keeps on its disk (PROTOCOL §14:
+	// the backups' rule, backupsched.Headroom); nil keeps none beyond a copy.
+	Headroom func() int64
 	Now      func() time.Time
 	Logger   *slog.Logger
 	Limits   Limits
@@ -148,8 +148,12 @@ func New(cfg Config) (*Service, error) {
 		assets:   map[string]chan struct{}{},
 		verified: make(chan struct{}),
 	}
+	headroom := cfg.Headroom
+	if headroom == nil {
+		headroom = func() int64 { return 0 }
+	}
 	s.spools = &spools{dir: cfg.SpoolDir, max: cfg.Limits.SpoolFiles, maxBytes: cfg.Limits.SpoolMax,
-		headroom: s.headroom, free: freeSpace, playing: s.playing, files: map[string]*spoolFile{}}
+		headroom: headroom, free: freeSpace, playing: s.playing, files: map[string]*spoolFile{}}
 	s.tokens = &tokenTable{byID: map[string]*token{}, idle: cfg.Limits.TokenIdle, perAccount: cfg.Limits.TokensPerAccount,
 		dropped: func(t *token) {
 			if t.spool != nil {
@@ -199,12 +203,6 @@ func (s *Service) Close() {
 func (s *Service) Wait() { s.wg.Wait() }
 
 func (s *Service) now() time.Time { return s.cfg.Now() }
-
-// headroom is the free-space rule of PROTOCOL §14: the larger of 1 GiB and twice
-// the database (with its WAL).
-func (s *Service) headroom() int64 {
-	return max(int64(1<<30), 2*databaseSize(s.cfg.DataDir))
-}
 
 // Episode is an episode the API resolved for a descriptor: one the account
 // holds in a subscribed, archived or kept podcast.
@@ -275,11 +273,10 @@ func failed(err error) (*Descriptor, error) {
 // token records it: http(s) only, without userinfo or fragment (a media
 // fragment like #t=0 is the player's, never sent).
 func NormalizeSource(raw string) (string, bool) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	u, ok := feed.WireURL(raw)
+	if !ok {
 		return "", false
 	}
-	u.User, u.Fragment, u.RawFragment = nil, "", ""
 	return u.String(), true
 }
 

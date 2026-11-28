@@ -279,7 +279,8 @@ type Node struct {
 	Dependencies   []string
 }
 
-// Nodes returns every causal node of the account with its edges.
+// Nodes returns every causal node of the account with its edges (tests and
+// checks: RankedNodes is their causal order).
 func (a *AccountReader) Nodes() ([]Node, error) {
 	rows, err := a.r.tx.QueryContext(a.r.ctx, `SELECT node_id, kind, normalized_time FROM causal_nodes WHERE account_id = ? ORDER BY node_id`, a.id)
 	if err != nil {

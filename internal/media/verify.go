@@ -171,10 +171,6 @@ func (s *Service) Verify(ctx context.Context) {
 func (s *Service) check(ctx context.Context) *Matrix {
 	m := &Matrix{State: "unavailable", Verified: map[string][]string{}, Problems: []Problem{}, ok: map[string]map[string]bool{},
 		CheckedAt: s.now().UnixMilli()}
-	if s.cfg.NoTools {
-		m.Reason = "ffmpeg is not used (configuration)"
-		return m
-	}
 	tl, reason := locate(s.cfg.FFmpeg, s.cfg.FFprobe)
 	if tl == nil {
 		m.Reason = reason

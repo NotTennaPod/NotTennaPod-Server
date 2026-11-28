@@ -30,6 +30,69 @@ var dataSteps = map[string]func(*WriteTx) error{
 	"0010_place_archived_facts.sql": placeArchivedFacts,
 }
 
+// migrationGuards are migrations' refusals: read-only checks of a database a
+// pending migration must not upgrade. Open runs them before it changes the
+// database's schema or rows (the capture repair, the migrations) or finishes
+// a recorded restore, and a restore runs them on the backup before it
+// records anything and on the database a recorded restore would make live
+// (restore.go). A refused database keeps its schema and every row, and a
+// recorded restore its progress; SQLite and start-up bookkeeping may still
+// touch the files (a missing database or lock file created, the journal mode
+// set, WAL sidecars checkpointed or removed).
+var migrationGuards = map[string]func(context.Context, rowQuerier) error{
+	"0030_no_server_resolved_adds.sql": checkServerResolvedAdds,
+}
+
+// guardPendingMigrations runs the guards of the migrations a database has
+// not applied yet (all of them for a database without schema_migrations).
+func guardPendingMigrations(ctx context.Context, q rowQuerier, migrations []migration) error {
+	applied := map[int]bool{}
+	if ok, err := hasTable(ctx, q, "schema_migrations"); err != nil {
+		return err
+	} else if ok {
+		rows, err := q.QueryContext(ctx, "SELECT version FROM schema_migrations")
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var v int
+			if err := rows.Scan(&v); err != nil {
+				return err
+			}
+			applied[v] = true
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+	}
+	for _, m := range migrations {
+		if guard := migrationGuards[m.name]; guard != nil && !applied[m.version] {
+			if err := guard(ctx, q); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// checkServerResolvedAdds refuses migration 0030 for a database that holds a
+// queue.resolved_add decision, which this server no longer replays
+// (PROTOCOL §7.6).
+func checkServerResolvedAdds(ctx context.Context, q rowQuerier) error {
+	if ok, err := hasTable(ctx, q, "decisions"); err != nil || !ok {
+		return err
+	}
+	var n int
+	if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM decisions WHERE decision_type = 'queue.resolved_add'`).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return fmt.Errorf("%w (%d of them); its schema and rows are unchanged and the previous server version still opens it", ErrServerResolvedAdds, n)
+	}
+	return nil
+}
+
 func loadMigrations() []migration {
 	entries, err := fs.ReadDir(migrationFiles, "migrations")
 	if err != nil {

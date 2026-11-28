@@ -294,7 +294,7 @@ func compareWithReference(t *testing.T, v *views.Version, ref *reference.Library
 				hist[e.Class]++
 			}
 		}
-		all := stats.PerPodcast(parts[id], 0, stats.Forever)
+		all := reference.PerPodcast(parts[id], 0, stats.Forever)
 		if a.Hist != hist || a.Parts != all.Episodes || a.TotalMS != all.TotalMS || a.MarkedAll != all.PlayedMarkedMS ||
 			a.Started != all.EpisodesStarted || a.StartedMarked != all.EpisodesStartedMarked {
 			t.Fatalf("podcast %s: aggregates %+v, the reference %+v", id, a, all)
@@ -316,10 +316,10 @@ func compareWithReference(t *testing.T, v *views.Version, ref *reference.Library
 		}
 		for _, w := range windows {
 			played, marked := v.PlayedBetween(id, w[0], w[1])
-			if want := stats.PerPodcast(parts[id], w[0], w[1]).PlayedMS; played != want {
+			if want := reference.PerPodcast(parts[id], w[0], w[1]).PlayedMS; played != want {
 				t.Fatalf("podcast %s: played in [%d, %d) %d, the reference %d", id, w[0], w[1], played, want)
 			}
-			if want := stats.PlayedMarkedBetween(parts[id], w[0], w[1]); marked != want {
+			if want := reference.PlayedMarkedBetween(parts[id], w[0], w[1]); marked != want {
 				t.Fatalf("podcast %s: marked in [%d, %d) %d, the reference %d", id, w[0], w[1], marked, want)
 			}
 		}

@@ -168,7 +168,7 @@ func (e *env) reopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.t.Cleanup(func() { store.Close() })
+	e.stores = append(e.stores, store) // closed after the env's end-of-test check
 	box, err := sealed.LoadOrCreate(store.Dir())
 	if err != nil {
 		t.Fatal(err)
@@ -524,6 +524,50 @@ func TestRecoveryReplayTwiceChangesNothing(t *testing.T) {
 			t.Errorf("%s changed on a replay", table)
 		}
 	}
+}
+
+// A start without a bundle states that the episode is queued, from any
+// client (PROTOCOL §7.6), so no server makes a queue.resolved_add. A
+// recovery upload of one, well formed and signed with the server's key, is a
+// decision of a type this server does not know: refused as invalid, and the
+// recovered start still adds nothing.
+func TestRecoveryRefusesAServerResolvedAdd(t *testing.T) {
+	q := newQueueEnv(t, "A", "B")
+	p := q.device("P")
+	q.seed(t, p, "A")
+	backup := q.backup(t)
+	at := q.headSeq(t)
+	q.clock += minute
+	st := q.lfact(p, "session.start", q.refs["B"], start(newID(), 0, true))
+	q.pushOK(t, p, st, "applied")
+	want := q.records()
+	lost := q.logCommits(t, at)
+	q.restore(t, backup)
+	r, _ := q.startRecovery(t, q.successor(t, p), nil)
+	op := st["op_id"].(string)
+	k, pid := keyBetween(t, "", "")
+	d := map[string]any{"decision_id": newID(), "decision_type": "queue.resolved_add", "decision_version": int64(1),
+		"dependencies": []any{op}, "normalized_time": q.clock, "epoch": int64(1), "seq": at + 1, "index": int64(1), "subject": op,
+		"inputs": map[string]any{"trigger": op, "enqueue_location": "back"},
+		"result": map[string]any{"episode_id": q.refs["B"]["episode_id"], "generation_id": q.refs["B"]["generation_id"], "key": k,
+			"position_id": pid, "place": atEnd(), "values": []any{}}}
+	keys, err := q.svc.Store.ReceiptKeys(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d["key_id"] = keys[0].ID
+	d = normalizeJSON(d).(map[string]any)
+	mac, err := contract.SignedMAC(keys[0].Secret, q.account, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d["mac"] = mac
+	resp := r.upload(t, append(entries(lost), protocol.RecoveryEntry{Decision: d}))
+	if st := statuses(resp); st["invalid"] != 1 || st["joined"] != len(entries(lost)) {
+		t.Fatalf("upload: %v %+v", st, resp.Results)
+	}
+	sameRecords(t, want, q.records())
+	q.expectOrder(t, "A")
 }
 
 // ---- epoch evidence (PROTOCOL §6.11)

@@ -20,20 +20,19 @@ import (
 // step). Receipts and decisions are signed with the server's key, as the
 // original server signed them.
 type vectorRecovery struct {
-	t         *testing.T
-	store     *storage.Store
-	svc       *protocol.Service
-	account   string
-	random    *vectorRandom
-	setNow    func(int64)
-	install   string
-	recovery  string
-	batch     []protocol.RecoveryEntry
-	last      int64 // the 1-based position of the batch's last arrival
-	explicit  bool  // the batch holds explicit receipts (evidence of a lost timeline is possible)
-	uploaded  map[string]bool
-	key       storage.ReceiptKey
-	sameEpoch bool
+	t        *testing.T
+	store    *storage.Store
+	svc      *protocol.Service
+	account  string
+	random   *vectorRandom
+	setNow   func(int64)
+	install  string
+	recovery string
+	batch    []protocol.RecoveryEntry
+	last     int64 // the 1-based position of the batch's last arrival
+	explicit bool  // the batch holds explicit receipts (evidence of a lost timeline is possible)
+	uploaded map[string]bool
+	key      storage.ReceiptKey
 	// mid: the last upload ended no request (no recovery_end, no
 	// unification): it published nothing, so the publication invariant is
 	// not due (only at publication boundaries).

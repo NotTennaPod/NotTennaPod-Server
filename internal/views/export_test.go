@@ -293,10 +293,41 @@ func Corruptions(v *Version) map[string]*Version {
 	return out
 }
 
-// LibraryIncarnation and LibraryPublication are a library's incarnation and
-// publication number in the cache (0 for a library made elsewhere).
+// LibraryIncarnation is a library's incarnation in the cache.
 func LibraryIncarnation(l *Library) uint64 { return l.inc }
-func LibraryPublication(l *Library) uint64 { return l.pub }
+
+// pinned lists what the account's views and admitted responses keep
+// reachable: the distinct publications, and the libraries made elsewhere
+// (each counted alone).
+func (s *Spool) pinned(account string) (pubs map[uint64]bool, others int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pubs = map[uint64]bool{}
+	for _, v := range s.views {
+		if v.account == account {
+			pubs[v.pub] = true
+		}
+	}
+	if a := s.accounts[account]; a != nil {
+		for _, pub := range a.holds {
+			pubs[pub] = true
+		}
+	}
+	delete(pubs, 0)
+	for _, v := range s.views {
+		if v.account == account && v.pub == 0 {
+			others++
+		}
+	}
+	return pubs, others
+}
+
+// Views counts the registered views.
+func (s *Spool) Views() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.views)
+}
 
 // MaxVersions is the structural bound on an account's reachable library
 // versions: the published one, the one before it, maxLeased leased ones, a
@@ -354,12 +385,4 @@ func HeldAccounts(c *Cache) int {
 		held[id] = true
 	}
 	return len(held)
-}
-
-// SetCaptureForTesting makes the cache build in full for every read, as for
-// a store without change capture.
-func SetCaptureForTesting(c *Cache, capture bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.capture = capture
 }

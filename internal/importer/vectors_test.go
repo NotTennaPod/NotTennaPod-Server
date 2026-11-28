@@ -226,11 +226,7 @@ func checkImportVector(t *testing.T, v importVector) {
 				if b.LastPlayed != nil {
 					last = *b.LastPlayed
 				}
-				if b.History != nil {
-					hist = *b.History
-				}
 			}
-			hist = 0
 			if we.History != nil {
 				hist = *we.History // the episode's history: the latest of its rows
 			}
@@ -242,6 +238,11 @@ func checkImportVector(t *testing.T, v importVector) {
 			}
 			if n := num(r("history")["time"]); n != hist {
 				t.Errorf("%s: history %d, want %d", what, n, hist)
+			}
+			// A history record exists exactly for an episode with a
+			// completion: a record of time 0 is a history entry too.
+			if _, has := recs["episode/"+ep+"/history"]; has != (we.History != nil) {
+				t.Errorf("%s: history record %v, want one only for a completion (%v)", what, r("history"), we.History)
 			}
 			// Stored chapters: exactly the expected list (a merged episode's
 			// from its first row with any, PROTOCOL §11.5).

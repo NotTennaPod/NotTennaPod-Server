@@ -84,7 +84,7 @@ func (s *Store) checkpointWAL(ctx context.Context) (WALCheckpoint, error) {
 		return WALCheckpoint{}, ErrClosed
 	}
 	q := url.Values{}
-	for _, p := range []string{"synchronous(FULL)", "fullfsync(1)", "checkpoint_fullfsync(1)", "trusted_schema(0)", "busy_timeout(250)"} {
+	for _, p := range []string{"synchronous(FULL)", "fullfsync(" + fullFsync() + ")", "checkpoint_fullfsync(" + fullFsync() + ")", "trusted_schema(0)", "busy_timeout(250)"} {
 		q.Add("_pragma", p)
 	}
 	db, err := sql.Open("sqlite", filepath.Join(s.dir, s.dbName)+"?"+q.Encode())

@@ -479,7 +479,7 @@ func observedWithoutMedia(ctx *protocol.ApplyContext, node, episode string) (boo
 // contributeBeside adds a node's effect to a scope beside the node's effect
 // already there: two items of one observation that route to one episode are a
 // compound, as a merge makes them (PROTOCOL §9.7), and the fold applies them in
-// the compound's order. Before, the later item replaced the earlier.
+// the compound's order.
 func contributeBeside(ctx *protocol.ApplyContext, node, scope string, e projection.Effect) error {
 	if raw, ok, err := ctx.Account.Contribution(scope, node); err != nil {
 		return err
@@ -896,8 +896,8 @@ func applyAdmission(ctx *protocol.ApplyContext, d map[string]any, admissionID st
 	e := projection.Effect{Kind: projection.KindAdmission, Admission: record}
 	if action == "queue" {
 		// Queue nodes (PROTOCOL §7.6): the place holding the filing, and the admission
-		// itself, as a resolved add is. The filing is a replay step at its
-		// place (PROTOCOL §7.6), resolved by the admission.
+		// itself. The filing is a replay step at its place (PROTOCOL §7.6),
+		// resolved by the admission.
 		e.QueueKey, e.PositionID = key, positionID
 		if err := ctx.Account.AddQueueNode(place); err != nil {
 			return err

@@ -97,10 +97,9 @@ var (
 
 // Cache keeps each account's published library version.
 type Cache struct {
-	store   *storage.Store
-	spool   *Spool // the incarnations, and the views that pin versions
-	capture bool   // the store captures view-input changes; without, every read builds in full
-	now     func() time.Time
+	store *storage.Store
+	spool *Spool // the incarnations, and the views that pin versions
+	now   func() time.Time
 
 	mu       sync.Mutex
 	accounts map[string]*cached
@@ -155,7 +154,7 @@ func NewCache(store *storage.Store, spool *Spool, now func() time.Time) *Cache {
 		spool, _ = NewSpool("", now)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Cache{store: store, spool: spool, capture: store.ViewCapture(), now: now, accounts: map[string]*cached{}, checked: map[string]bool{},
+	return &Cache{store: store, spool: spool, now: now, accounts: map[string]*cached{}, checked: map[string]bool{},
 		ctx: ctx, cancel: cancel}
 }
 
@@ -306,21 +305,6 @@ func (c *Cache) get(ctx context.Context, account string, check func(*storage.Rea
 			clock, err := acct.ViewClock()
 			if err != nil {
 				return err
-			}
-			if !c.capture {
-				if m == modeVerify {
-					result = VerifyNotCached
-					return nil
-				}
-				v, err := BuildVersion(acct, account)
-				if err != nil {
-					return err
-				}
-				if c.spool.Incarnation(account) != inc {
-					return errRestart
-				}
-				lib = &Library{Head: head, V: v, inc: inc}
-				return serve(r, lib)
 			}
 			if hooks.Keyed != nil {
 				hooks.Keyed(account)

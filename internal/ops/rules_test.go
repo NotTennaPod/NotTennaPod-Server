@@ -36,6 +36,11 @@ func TestRuleVectors(t *testing.T) {
 	if len(files) == 0 {
 		t.Skip("no rule vectors yet")
 	}
+	type ruleFile struct {
+		stem  string
+		cases []any
+	}
+	var suites []ruleFile
 	for _, file := range files {
 		data, err := os.ReadFile(file)
 		if err != nil {
@@ -45,13 +50,48 @@ func TestRuleVectors(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", file, err)
 		}
-		suite := v.(map[string]any)
-		cases, _ := suite["cases"].([]any)
-		for i, c := range cases {
-			name := strings.TrimSuffix(filepath.Base(file), ".json") + "_" + itoa(i)
+		cases, _ := v.(map[string]any)["cases"].([]any)
+		suites = append(suites, ruleFile{strings.TrimSuffix(filepath.Base(file), ".json"), cases})
+	}
+	// A frozen companion keeps its cases (docs/CONTRACT.md); one that is the
+	// same case as one of another file, every member but the informative ones,
+	// runs once, as that case. When the other changes, both run.
+	twins := map[string]string{}
+	for _, f := range suites {
+		if !frozenRuleFile(f.stem) {
+			for i, c := range f.cases {
+				twins[ruleCaseKey(t, c)] = f.stem + "_" + itoa(i)
+			}
+		}
+	}
+	for _, f := range suites {
+		for i, c := range f.cases {
+			name := f.stem + "_" + itoa(i)
+			if twin, ok := twins[ruleCaseKey(t, c)]; ok && frozenRuleFile(f.stem) {
+				t.Logf("%s is the same case as %s: run once, as %s", name, twin, twin)
+				continue
+			}
 			t.Run(name, func(t *testing.T) { runRuleCase(t, c.(map[string]any)) })
 		}
 	}
+}
+
+// frozenRuleFile reports a frozen companion (docs/CONTRACT.md): a file of
+// earlier generated histories that is never regenerated.
+func frozenRuleFile(stem string) bool { return strings.HasSuffix(stem, "_pre_replay") }
+
+// ruleCaseKey is a case without the members implementations do not read
+// (docs/CONTRACT.md): two cases with one key are the same case.
+func ruleCaseKey(t *testing.T, c any) string {
+	m := maps.Clone(c.(map[string]any))
+	for _, informative := range []string{"name", "expected_order", "by_hand", "arrival_order_exception", "recovery_exception"} {
+		delete(m, informative)
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
 
 func itoa(i int) string { b, _ := json.Marshal(i); return string(b) }

@@ -275,9 +275,9 @@ func (l *Library) statistics(from, to int64, includeMarked, windowMarked bool, n
 			continue
 		}
 		parts := byPodcast[p.ID]
-		row := PodcastStatistics{Podcast: p, Stats: stats.PerPodcast(parts, from, to)}
+		row := PodcastStatistics{Podcast: p, Stats: PerPodcast(parts, from, to)}
 		if windowMarked {
-			row.Stats.PlayedMarkedMS = stats.PlayedMarkedBetween(parts, from, to)
+			row.Stats.PlayedMarkedMS = PlayedMarkedBetween(parts, from, to)
 		}
 		for _, x := range parts {
 			if x.LastPlayed > 0 && (row.OldestDate == 0 || x.LastPlayed < row.OldestDate) {
@@ -297,7 +297,7 @@ func (l *Library) statistics(from, to int64, includeMarked, windowMarked bool, n
 	}
 	sort.Slice(out.Podcasts, func(i, j int) bool { return podcastLess(out.Podcasts[i].Podcast, out.Podcasts[j].Podcast) })
 	sort.SliceStable(out.Podcasts, func(i, j int) bool { return shown(out.Podcasts[i]) > shown(out.Podcasts[j]) })
-	for m, v := range stats.Monthly(all) {
+	for m, v := range Monthly(all) {
 		out.Months = append(out.Months, MonthStatistics{Year: m.Year, Month: m.Month, PlayedMS: v})
 	}
 	sort.Slice(out.Months, func(i, j int) bool {

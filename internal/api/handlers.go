@@ -133,10 +133,6 @@ func (req *request) info() (int, any, error) {
 		"server_id": serverID, "version": version.Version, "protocol": map[string]any{"min": 1, "max": 1},
 		"setup_required": setupRequired, "bounds": protocol.Bounds(),
 	}
-	// This run's instance ID, for service update's readiness check.
-	if id := req.s.cfg.Store.InstanceID(); id != "" {
-		out["instance_id"] = id
-	}
 	return http.StatusOK, out, nil
 }
 

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:psc="http://podlove.org/simple-chapters" xmlns:podcast="https://podcastindex.org/namespace/1.0" xmlns:media="http://search.yahoo.com/mrss/" xmlns:atom="http://www.w3.org/2005/Atom">
+<channel><title>Rich &amp; Hostile</title><link>https://hostile.test/</link><description><![CDATA[<p>About <b>this</b> show</p>]]></description>
+<language>en-US</language><itunes:author>Hostile Lab</itunes:author><itunes:image href="https://hostile.test/art.png"/>
+<atom:link rel="next" href="https://hostile.test/feed.xml?page=2"/><podcast:funding url="https://hostile.test/fund">Support</podcast:funding>
+<item><title>First &lt;episode&gt;</title><guid isPermaLink="false">r1</guid><pubDate>Mon, 14 Sep 2026 15:04:22 +0200</pubDate>
+<itunes:duration>01:<![CDATA[<p>Notes with <a href="https://hostile.test">a link</a></p>]]></content:encoded>
+<psc:chapters version="1.2"><psc:chapter start="00:00:00.000" title="Intro"/><psc:chapter start="00:10:00" title="Middle" href="https://hostile.test/c"/></psc:chapters>
+<podcast:transcript url="https://hostile.test/t.vtt" type="text/vtt"/><podcast:chapters url="https://hostile.test/c.json" type="application/json+chapters"/>
+<enclosure url="https://hostile.test/r1.mp3" length="12345678" type="audio/mpeg"/></item>
+<item><title>Second</title><guid>r2</guid><pubDate>2026-09-13T10:00:00Z</pubDate><media:content url="https://hostile.test/r2.mp4" medium="video" fileSize="999" duration="60"/>
+<description>Plain description</description></item>
+<item><description>Untitled item uses its description</description><guid>r3</guid><enclosure url="https://hostile.test/r3.m4a" type="audio/x-m4a"/></item>
+</channel></rss>

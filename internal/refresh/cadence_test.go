@@ -56,8 +56,6 @@ func (e *env) expectNext(t *testing.T, podcast string, quietSince int64, interva
 	}
 }
 
-const months = 30 * 24 * time.Hour
-
 func TestQuietSinceStartsAtFirstSuccess(t *testing.T) {
 	e := newEnv(t)
 	fs := newFeedServer(t)

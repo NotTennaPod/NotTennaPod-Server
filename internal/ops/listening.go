@@ -4,7 +4,6 @@ package ops
 
 import (
 	"errors"
-	"slices"
 	"sort"
 
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
@@ -619,23 +618,17 @@ func (o sessionOp) apply(ctx *protocol.ApplyContext, f *protocol.Fact) (protocol
 		e.Position = nil
 	}
 	e = withRef(e, ref)
-	var resolved *projection.Effect
 	if o.kind == projection.KindSessionStart {
-		if resolved, err = startQueueEffect(ctx, f, ref, &e); err != nil {
+		if err := startQueueEffect(ctx, f, &e); err != nil {
 			return protocol.Outcome{}, err
 		}
 	}
-	contribution := e
-	if resolved != nil {
-		contribution = projection.ComposeAt(ref.EpisodeID, e, *resolved)
-	}
-	if err := ctx.Contribute(scope, contribution); err != nil {
+	if err := ctx.Contribute(scope, e); err != nil {
 		return protocol.Outcome{}, err
 	}
-	adds := e.QueueKey != "" || resolved != nil
 	// Queue membership/position nodes (PROTOCOL §7.6): a start's add, an end's or a
 	// finalization's queue removal.
-	if adds || ((o.kind == projection.KindSessionEnd || o.kind == projection.KindFinalize) && (p.completed || p.removeFromQueue)) {
+	if e.QueueKey != "" || ((o.kind == projection.KindSessionEnd || o.kind == projection.KindFinalize) && (p.completed || p.removeFromQueue)) {
 		if err := ctx.Account.AddQueueNode(f.OpID); err != nil {
 			return protocol.Outcome{}, err
 		}
@@ -655,9 +648,6 @@ func (o sessionOp) apply(ctx *protocol.ApplyContext, f *protocol.Fact) (protocol
 		}
 		outcome.Values, err = recordValues(ctx, []string{scope}, trigger)
 		return outcome, err
-	}
-	if adds {
-		return ctx.SettleLater(), nil
 	}
 	if o.kind == projection.KindFinalize {
 		return ctx.Settle() // its outcome depends on the fold
@@ -997,88 +987,19 @@ func statisticsCuts(candidates []storage.ListeningFact, covered map[string][]str
 	return out
 }
 
-// startQueueEffect sets a session start's queue add (PROTOCOL §7.6): the device's
-// bundle, or for a client without the queue capability that sent none, the
-// server's resolution when the episode is not queued, recorded as a
-// queue.resolved_add decision and folded as the start's own effect. Either
-// makes the start a replay step at its place (PROTOCOL §7.6).
-//
-// The device's bundle is part of the start's own effect. The server's
-// resolution is an effect of its own (KindResolvedAdd), contributed by the
-// start beside its effect and returned: it lives where the decision's
-// episode lives, not where the start's occurrence routes.
-func startQueueEffect(ctx *protocol.ApplyContext, f *protocol.Fact, ref EpisodeRef, e *projection.Effect) (*projection.Effect, error) {
+// startQueueEffect sets a session start's queue add (PROTOCOL §7.6): the
+// device's bundle, which makes the start a replay step at its place. A start
+// without a bundle, from any client, is the device's statement that the
+// episode is queued: it adds nothing.
+func startQueueEffect(ctx *protocol.ApplyContext, f *protocol.Fact, e *projection.Effect) error {
 	_, add, _, err := startRefs(ctx.Namespace, f)
-	if err != nil {
-		return nil, err
+	if err != nil || add == nil {
+		return err
 	}
-	if add != nil {
-		// The bundle's key can be a key write (its one member passed its
-		// checks); the replay decides whether the start places it.
-		e.QueueKey, e.PositionID = add.key.String(), formatUUID(add.positionID)
-		return nil, ctx.QueueStepWrites(f.OpID, []int{0}, nil, nil)
-	}
-	if slices.Contains(ctx.Capabilities, "queue") {
-		return nil, nil // the device saw it queued
-	}
-	// The start's own effects count: a start ranked before a completion it now
-	// supersedes keeps the episode queued, so it needs no add, whichever arrived
-	// first.
-	scope := protocol.EpisodeScope(ref.GenerationID, ref.EpisodeID)
-	if err := ctx.Contribute(scope, *e); err != nil {
-		return nil, err
-	}
-	if st, err := ctx.FoldEpisodeScope(scope); err != nil || st.InQueue {
-		return nil, err
-	}
-	// Dependencies: the start and the queue frontier the server observed.
-	deps, err := ctx.Account.QueueFrontier()
-	if err != nil {
-		return nil, err
-	}
-	deps = append(deps, f.OpID)
-	slices.Sort(deps)
-	deps = slices.Compact(deps)
-	var in protocol.DecisionInput
-	if rec, ok := ctx.RecordedDecision("queue.resolved_add", f.OpID); ok && ctx.Rebuilding() {
-		// A rebuild takes the recorded resolution (its place and key were
-		// resolved against the queue as published then).
-		in = recordedInput(rec)
-	} else {
-		at, key, u, location, err := resolvedPlacement(ctx)
-		if err != nil {
-			return nil, err
-		}
-		// Under keep-sorted at the start's place, the resolved add is a
-		// sort trigger: it records every member then in the queue (PROTOCOL §8).
-		trigger, err := keepSortedAt(ctx, f.OpID)
-		if err != nil {
-			return nil, err
-		}
-		values, err := recordValues(ctx, []string{scope}, trigger)
-		if err != nil {
-			return nil, err
-		}
-		in = protocol.DecisionInput{Type: "queue.resolved_add", Version: 1, Subject: f.OpID, Dependencies: deps,
-			Inputs: map[string]any{"trigger": f.OpID, "enqueue_location": location},
-			Result: map[string]any{"episode_id": ref.EpisodeID, "generation_id": ref.GenerationID, "key": key.String(), "position_id": formatUUID(u),
-				"place": at.value(), "values": values}}
-	}
-	decision, err := ctx.Decide(in)
-	if err != nil || decision == nil {
-		return nil, err // a recovery rebuild admits the decision at its own position
-	}
-	id := decision["decision_id"].(string)
-	if err := ctx.Account.AddQueueNode(id); err != nil {
-		return nil, err
-	}
-	if err := ctx.QueueStep(f.OpID, id); err != nil {
-		return nil, err
-	}
-	// The decision as made (a rebuild's is the recorded one); its key is a
-	// key write when the replay finds it places the episode.
-	add2 := resolvedAddEffect(decision)
-	return &add2, nil
+	// The bundle's key can be a key write (its one member passed its
+	// checks); the replay decides whether the start places it.
+	e.QueueKey, e.PositionID = add.key.String(), formatUUID(add.positionID)
+	return ctx.QueueStepWrites(f.OpID, []int{0}, nil, nil)
 }
 
 // recordedInput is a recorded decision as a request for it (a rebuild asks
@@ -1097,63 +1018,4 @@ func recordedInput(d map[string]any) protocol.DecisionInput {
 		}
 	}
 	return protocol.DecisionInput{Type: typ, Version: version, Subject: subject, Dependencies: deps, Inputs: inputs, Result: result}
-}
-
-// resolvedAddEffect is a queue.resolved_add decision's effect: the start's
-// add at the recorded key, for the decision's episode.
-func resolvedAddEffect(decision map[string]any) projection.Effect {
-	result, _ := object(decision["result"])
-	e := projection.Effect{Kind: projection.KindResolvedAdd}
-	e.QueueKey, _ = str(result, "key")
-	e.PositionID, _ = str(result, "position_id")
-	e.Member, _ = str(result, "episode_id")
-	return e
-}
-
-// admitResolvedAdd admits a queue.resolved_add that its start did not make
-// again in a recovery rebuild (PROTOCOL §6.11): the start contributes the add beside
-// its effect where the decision's episode lives, as startQueueEffect does,
-// and the start becomes the replay step the decision resolves.
-func admitResolvedAdd(c *protocol.ApplyContext, d map[string]any) error {
-	id, _, result := decisionParts(d)
-	start, _ := str(d, "subject")
-	episode, _ := str(result, "episode_id")
-	generation, _ := str(result, "generation_id")
-	if _, err := c.Account.NodeTime(start); errors.Is(err, storage.ErrNotFound) {
-		return nil // the start contributes nothing (its receipt refused it)
-	} else if err != nil {
-		return err
-	}
-	v := newView(c)
-	scope := protocol.EpisodeScope(v.routeScope(generation), v.root(episode))
-	if v.err != nil {
-		return v.err
-	}
-	add := resolvedAddEffect(d)
-	e := add
-	if raw, ok, err := c.Account.Contribution(scope, start); err != nil {
-		return err
-	} else if ok {
-		x, err := decodeEffect(raw)
-		if err != nil {
-			return err
-		}
-		for _, p := range parts(x) {
-			if p.Kind == projection.KindResolvedAdd {
-				return c.QueueStep(start, id) // made already
-			}
-		}
-		ep, _ := scopeEpisode(scope)
-		e = projection.ComposeAt(ep, x, add)
-	}
-	if err := c.ContributeAs(start, scope, e); err != nil {
-		return err
-	}
-	if err := c.Account.AddQueueNode(id); err != nil {
-		return err
-	}
-	if err := c.Account.AddQueueNode(start); err != nil {
-		return err
-	}
-	return c.QueueStep(start, id)
 }

@@ -261,15 +261,21 @@ func saxParse(ctx context.Context, doc string, st *handlerState) (err error) {
 	}()
 	// Declared general entities are substituted into the text first, so their
 	// replacement text is parsed as content, as Expat does; every use counts
-	// against the budgets before anything is built.
-	doc, err = expandDocument(ctx, doc)
+	// against the budgets before anything is built. The undeclared entities
+	// Expat skips are the decoder's, as empty text.
+	var standalone bool
+	if doc, standalone, err = xmlDeclaration(doc); err != nil {
+		return err
+	}
+	var skipped map[string]string
+	doc, skipped, err = expandDocument(ctx, doc, standalone)
 	if err != nil {
 		return err
 	}
 	d := xml.NewDecoder(&ctxReader{ctx: ctx, r: strings.NewReader(doc)})
 	d.Strict = true
 	d.CharsetReader = func(_ string, r io.Reader) (io.Reader, error) { return r, nil } // already decoded
-	d.Entity = map[string]string{}
+	d.Entity = skipped
 	var raw []xml.Name // the open elements, for well-formedness
 	var scopes []scope // namespace declarations per open element
 	// Each namespace URI is numbered by value when it is declared, where its
@@ -306,6 +312,7 @@ func saxParse(ctx context.Context, doc string, st *handlerState) (err error) {
 				return err
 			}
 		}
+		off := int(d.InputOffset())
 		tok, err := d.RawToken()
 		if err == io.EOF {
 			break
@@ -314,6 +321,11 @@ func saxParse(ctx context.Context, doc string, st *handlerState) (err error) {
 			if cerr := ctx.Err(); cerr != nil {
 				return cerr // ctxReader stopped the token
 			}
+			return &ParseError{Label: "parser_exception"}
+		}
+		if ok, err := expatToken(ctx, tok, doc[off:], int(d.InputOffset())-off); err != nil {
+			return err
+		} else if !ok {
 			return &ParseError{Label: "parser_exception"}
 		}
 		switch t := tok.(type) {
@@ -481,21 +493,36 @@ func qname(n xml.Name) string {
 // read; the predefined entities stay for the decoder. Uses in comments, CDATA
 // sections and processing instructions are not uses. Each use counts, in
 // document order and before its text is built, against Expat's amplification
-// limit and the server's own budget. Undefined, recursive or malformed
-// references are malformed, but only when used.
-func expandDocument(ctx context.Context, doc string) (string, error) {
+// limit and the server's own budget. Recursive or malformed references are
+// malformed, but only when used.
+//
+// An undeclared entity is malformed too, unless the DOCTYPE names an external
+// subset and the document is not standalone="yes": Expat then skips it, in
+// text and in attribute values, as an entity the unread subset may declare
+// (xmlparse.c, doContent and appendAttributeValue: hasParamEntityRefs and
+// standalone). Such a reference stays in the text, inside replacement texts
+// too, and its name is returned in the map of skipped entities, empty text
+// for the decoder, which checks that it is a name. (A parameter entity
+// reference in the internal subset, Expat's other reason, never reaches this
+// reader: Android's TypeGetter refuses it first.) No DTD is ever read.
+func expandDocument(ctx context.Context, doc string, standalone bool) (string, map[string]string, error) {
 	w := &entityWork{ctx: ctx}
-	declared, root, err := prologEntities(doc, w)
-	if err != nil || len(declared) == 0 {
-		return doc, err
+	skipped := map[string]string{}
+	declared, root, external, err := prologEntities(doc, w)
+	if err != nil {
+		return "", nil, err
 	}
-	x := &entityExpander{lits: map[string]string{}, lens: map[string]int{}, vals: map[string]string{}, declared: declared, w: w}
+	skip := external && !standalone
+	if len(declared) == 0 && !skip {
+		return doc, skipped, nil
+	}
+	x := &entityExpander{lits: map[string]string{}, lens: map[string]int{}, vals: map[string]string{}, declared: declared, w: w, skip: skip, skipped: skipped}
 	for name, raw := range declared {
 		// Character references are replaced when the declaration is read: a
 		// malformed one is malformed whether or not the entity is used.
 		lit, err := replaceReferences(raw, func(string) (string, bool, error) { return "", false, nil }, w)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		x.lits[name] = lit
 	}
@@ -507,30 +534,38 @@ func expandDocument(ctx context.Context, doc string) (string, error) {
 	// passes are looked up, their bytes counted.
 	filter, err := newEntityFilter(declared, w)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	semicolon := -1 // the next ';' at or after i, or len(doc) when there is none
+	// Without declarations nothing is replaced: the document is only scanned
+	// for the undeclared entities to skip.
+	build := len(declared) > 0
 	var b strings.Builder
-	b.WriteString(doc[:root])
+	emit := func(s string) {
+		if build {
+			b.WriteString(s)
+		}
+	}
+	emit(doc[:root])
 	indirect := 0
 	for i, steps := root, 1; i < len(doc); steps++ {
 		if steps%checkEvery == 0 {
 			if err := ctx.Err(); err != nil {
-				return "", err
+				return "", nil, err
 			}
 		}
 		switch {
 		case strings.HasPrefix(doc[i:], "<!--"):
 			j := skipPast(doc, i, "-->")
-			b.WriteString(doc[i:j])
+			emit(doc[i:j])
 			i = j
 		case strings.HasPrefix(doc[i:], "<![CDATA["):
 			j := skipPast(doc, i, "]]>")
-			b.WriteString(doc[i:j])
+			emit(doc[i:j])
 			i = j
 		case strings.HasPrefix(doc[i:], "<?"):
 			j := skipPast(doc, i, "?>")
-			b.WriteString(doc[i:j])
+			emit(doc[i:j])
 			i = j
 		case doc[i] == '&':
 			if semicolon < i {
@@ -538,38 +573,45 @@ func expandDocument(ctx context.Context, doc string) (string, error) {
 				if k := strings.IndexByte(doc[i:], ';'); k >= 0 {
 					semicolon = i + k
 					if err := filter.window(doc, i, semicolon, w); err != nil {
-						return "", err
+						return "", nil, err
 					}
 				}
 			}
 			name := ""
 			if j := semicolon - i; semicolon < len(doc) && filter.hits[i+1] {
 				if err := w.add(j - 1); err != nil {
-					return "", err
+					return "", nil, err
 				}
 				name = doc[i+1 : i+j]
 			}
 			if _, ok := x.lits[name]; !ok {
-				b.WriteByte('&') // a character reference, a predefined or an undefined entity: the decoder's
+				// A character reference, a predefined or an undeclared entity:
+				// the decoder's.
+				if skip {
+					if err := skipUndeclared(doc[i+1:], skipped, w); err != nil {
+						return "", nil, err
+					}
+				}
+				emit("&")
 				i++
 				continue
 			}
 			j := semicolon - i
 			n, err := x.length(name, 0)
 			if err != nil {
-				return "", err
+				return "", nil, err
 			}
 			indirect += n
 			x.charged += n
 			direct := i + j + 1
 			if x.charged > maxEntityText || direct+indirect >= expatActivation && direct+indirect > expatAmplification*direct {
-				return "", &ParseError{Label: "parser_exception"}
+				return "", nil, &ParseError{Label: "parser_exception"}
 			}
 			v, err := x.value(name, 0)
 			if err != nil {
-				return "", err
+				return "", nil, err
 			}
-			b.WriteString(v)
+			emit(v)
 			i = direct
 		default:
 			j := strings.IndexAny(doc[i:], "<&")
@@ -578,11 +620,58 @@ func expandDocument(ctx context.Context, doc string) (string, error) {
 			} else if j == 0 {
 				j = 1
 			}
-			b.WriteString(doc[i : i+j])
+			emit(doc[i : i+j])
 			i += j
 		}
 	}
-	return b.String(), nil
+	if !build {
+		return doc, skipped, nil
+	}
+	return b.String(), skipped, nil
+}
+
+// skipUndeclared adds to skipped the entity a reference starting at s (just
+// after its '&') names, when it could be an entity Expat skips: the bytes up
+// to the next ';' could all be bytes of a name without a colon (Expat with
+// namespaces reads no colon in an entity reference) and are no predefined
+// entity's. The decoder decides whether they are a name. The bytes are read
+// up to the first that could not be one, so a run of '&' is read once.
+func skipUndeclared(s string, skipped map[string]string, w *entityWork) error {
+	k := 0
+	for k < len(s) && entityNameByte(s[k]) {
+		k++
+	}
+	if err := w.add(k + 1); err != nil {
+		return err
+	}
+	if k > 0 && k < len(s) && s[k] == ';' {
+		if _, pre := predefinedEntities[s[:k]]; !pre {
+			skipped[s[:k]] = ""
+		}
+	}
+	return nil
+}
+
+// entityNameByte is whether c can be a byte of an entity name Expat skips:
+// an ASCII name character but the colon, or any byte of a non-ASCII
+// character (the decoder checks those against the name tables).
+func entityNameByte(c byte) bool {
+	return c >= 0x80 || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '_'
+}
+
+// skippableName is whether a whole reference's name could be an entity Expat
+// skips (skipUndeclared's test for a name already cut out).
+func skippableName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		if !entityNameByte(name[i]) {
+			return false
+		}
+	}
+	_, pre := predefinedEntities[name]
+	return !pre
 }
 
 // entityFilter tells which candidate names of a run of '&' may be declared,
@@ -686,38 +775,83 @@ func (w *entityWork) add(steps int) error {
 
 // prologEntities reads the prolog up to the document element: the internal
 // subset's general entity declarations (the first declaration of a name binds;
-// external ones are empty, never fetched) and the document element's offset.
-func prologEntities(doc string, w *entityWork) (map[string]string, int, error) {
-	if !strings.Contains(doc, "<!ENTITY") {
-		return nil, 0, nil
+// external ones are empty, never fetched), the document element's offset, and
+// whether the DOCTYPE names an external subset (a SYSTEM or PUBLIC ID; the
+// subset is never read).
+func prologEntities(doc string, w *entityWork) (map[string]string, int, bool, error) {
+	if !strings.Contains(doc, "<!ENTITY") && !strings.Contains(doc, "<!DOCTYPE") {
+		return nil, 0, false, nil
 	}
 	d := xml.NewDecoder(&ctxReader{ctx: w.ctx, r: strings.NewReader(doc)})
 	d.Strict = true
 	d.CharsetReader = func(_ string, r io.Reader) (io.Reader, error) { return r, nil }
 	declared := map[string]string{}
+	external := false
 	for {
 		offset := int(d.InputOffset())
+		// The document element starts here: it is not read, so that its
+		// attributes' entities, which only the expansion knows, are not
+		// decoded. (Whatever is malformed there, the parse itself finds.)
+		if offset+1 < len(doc) && doc[offset] == '<' && !strings.ContainsRune("!?/", rune(doc[offset+1])) {
+			return declared, offset, external, nil
+		}
 		tok, err := d.RawToken()
 		if err != nil {
 			if cerr := w.ctx.Err(); cerr != nil {
-				return nil, 0, cerr // ctxReader stopped the token
+				return nil, 0, false, cerr // ctxReader stopped the token
 			}
-			return nil, 0, &ParseError{Label: "parser_exception"}
+			return nil, 0, false, &ParseError{Label: "parser_exception"}
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
-			return declared, offset, nil
+			return declared, offset, external, nil
 		case xml.Directive:
+			if ext, err := externalSubset(string(t), w); err != nil {
+				return nil, 0, false, err
+			} else if ext {
+				external = true
+			}
 			err := entityDeclarations(string(t), w, func(name, value string) {
 				if _, seen := declared[name]; !seen {
 					declared[name] = value // empty for SYSTEM and PUBLIC
 				}
 			})
 			if err != nil {
-				return nil, 0, err
+				return nil, 0, false, err
 			}
 		}
 	}
+}
+
+// externalSubset is whether a directive is a DOCTYPE with an external ID:
+// "DOCTYPE", white space, the name, white space, then SYSTEM or PUBLIC
+// (Expat's XML_ROLE_DOCTYPE_SYSTEM_ID and XML_ROLE_DOCTYPE_PUBLIC_ID, which
+// set hasParamEntityRefs). Its steps are counted.
+func externalSubset(dir string, w *entityWork) (bool, error) {
+	rest, ok := strings.CutPrefix(dir, "DOCTYPE")
+	if !ok {
+		return false, nil
+	}
+	space := func(c byte) bool { return c == ' ' || c == '\t' || c == '\r' || c == '\n' }
+	i := 0
+	for i < len(rest) && space(rest[i]) {
+		i++
+	}
+	j := i
+	for j < len(rest) && !space(rest[j]) && rest[j] != '[' {
+		j++
+	}
+	k := j
+	for k < len(rest) && space(rest[k]) {
+		k++
+	}
+	if err := w.add(k); err != nil {
+		return false, err
+	}
+	if i == 0 || j == i || k == j {
+		return false, nil
+	}
+	return strings.HasPrefix(rest[k:], "SYSTEM") || strings.HasPrefix(rest[k:], "PUBLIC"), nil
 }
 
 // entityDeclarations reports a directive's general entity declarations, its
@@ -842,12 +976,15 @@ type entityExpander struct {
 	vals     map[string]string // expanded texts of used entities
 	charged  int               // entity text charged so far: uses and built expansions
 	w        *entityWork
+	skip     bool              // undeclared entities are skipped (expandDocument)
+	skipped  map[string]string // the undeclared entities skipped so far
 }
 
 const maxEntityDepth = 64
 
 // length is the entity's fully expanded length, saturated just past the
-// budget; a recursive or undefined reference inside is malformed.
+// budget; a recursive reference inside is malformed, and so is an undeclared
+// one, unless it is skipped: it then stays, as text.
 func (x *entityExpander) length(name string, depth int) (int, error) {
 	if n, ok := x.lens[name]; ok {
 		if n < 0 {
@@ -862,7 +999,12 @@ func (x *entityExpander) length(name string, depth int) (int, error) {
 	total := 0
 	err := forReferences(x.lits[name], x.w, func(text string) { total += len(text) }, func(ref string) error {
 		if _, ok := x.lits[ref]; !ok {
-			return &ParseError{Label: "parser_exception"} // undefined
+			if x.skip && skippableName(ref) {
+				x.skipped[ref] = ""
+				total += len(ref) + 2
+				return nil
+			}
+			return &ParseError{Label: "parser_exception"} // undeclared
 		}
 		n, err := x.length(ref, depth+1)
 		total += n
@@ -887,6 +1029,10 @@ func (x *entityExpander) value(name string, depth int) (string, error) {
 	var b strings.Builder
 	b.Grow(x.lens[name])
 	err := forReferences(x.lits[name], x.w, func(text string) { b.WriteString(text) }, func(ref string) error {
+		if _, ok := x.lits[ref]; !ok {
+			b.WriteString("&" + ref + ";") // skipped: length has checked it
+			return nil
+		}
 		v, err := x.value(ref, depth+1)
 		b.WriteString(v)
 		return err

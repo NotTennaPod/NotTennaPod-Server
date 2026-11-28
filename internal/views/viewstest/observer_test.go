@@ -150,6 +150,108 @@ func TestObserverChecksEachCommitBeforeTheNext(t *testing.T) {
 	}
 }
 
+// sameLibraryInTwoStores is a store whose account holds a small generated
+// library and a second store opened on a copy of its closed data directory:
+// the same account, with the same identity, in two stores.
+func sameLibraryInTwoStores(t *testing.T) (a, b *storage.Store, account string, episodes [2]string) {
+	t.Helper()
+	ctx := context.Background()
+	dirs := [2]string{filepath.Join(t.TempDir(), "a"), filepath.Join(t.TempDir(), "b")}
+	s, err := storage.Open(ctx, dirs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Write(ctx, func(tx *storage.WriteTx) error {
+		acct, err := tx.CreateAccount()
+		account = acct.ID
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	lib, err := viewstest.Generate(ctx, s, account, viewstest.Spec{Seed: 4, Podcasts: []int{6, 6}, Queue: 3, Now: viewstest.FixedNow, Months: 6, Prefix: "c"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := viewstest.CopyDataDir(dirs[0], dirs[1]); err != nil {
+		t.Fatal(err)
+	}
+	var stores [2]*storage.Store
+	for i, dir := range dirs {
+		if stores[i], err = storage.Open(ctx, dir); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { stores[i].Close() })
+	}
+	return stores[0], stores[1], account, [2]string{lib.Episodes[0][1], lib.Episodes[1][1]}
+}
+
+// Each store's commits are checked against that store's last version,
+// whatever another store's checks did meanwhile, also for the same account
+// in both. Store A's check is paused while store B commits another change and
+// is checked, and B's wrong advance is found in B's own write; then A's check
+// goes on from A's version. Then both stores commit at once, each commit
+// verified.
+func TestObserverKeepsEachStoresVersions(t *testing.T) {
+	a, b, account, episodes := sameLibraryInTwoStores(t)
+	flip := func(s *storage.Store, episode string) error {
+		var current string
+		if err := s.Read(context.Background(), func(r *storage.ReadTx) error {
+			rec, err := r.Account(account).Record("episode", episode, "play_state")
+			current = rec.Value
+			return err
+		}); err != nil {
+			return err
+		}
+		state := "played"
+		if strings.Contains(current, `"played"`) {
+			state = "new"
+		}
+		return setPlayState(s, account, episode, state)
+	}
+	paused, release := make(chan struct{}), make(chan struct{})
+	viewstest.PauseNextForTesting(a, func() { close(paused); <-release })
+	aDone := make(chan any, 1)
+	go func() {
+		p, err := writeRecovering(func() error { return flip(a, episodes[0]) })
+		if err != nil {
+			p = err
+		}
+		aDone <- p
+	}()
+	<-paused
+	if p, err := writeRecovering(func() error { return flip(b, episodes[1]) }); p != nil || err != nil {
+		t.Errorf("store B's commit while A's check waits: %v, %v", p, err)
+	}
+	viewstest.CorruptNextForTesting(b, account, omitted)
+	p, err := writeRecovering(func() error { return flip(b, episodes[1]) })
+	if m, ok := p.(viewstest.Mismatch); !ok || !strings.Contains(m.Message, "differs from a full build") {
+		t.Errorf("store B's wrong advance: %v (%v), want it found in B's write", p, err)
+	}
+	close(release)
+	if p := <-aDone; p != nil {
+		t.Errorf("store A's commit, checked after B's: %v", p)
+	}
+	before := viewstest.Report().Verified
+	var wg sync.WaitGroup
+	for i, s := range []*storage.Store{a, b} {
+		wg.Go(func() {
+			for range 10 {
+				if p, err := writeRecovering(func() error { return flip(s, episodes[i]) }); p != nil || err != nil {
+					t.Errorf("a concurrent commit: %v, %v", p, err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if got := viewstest.Report().Verified - before; got != 20 {
+		t.Errorf("%d of the 20 concurrent commits verified", got)
+	}
+}
+
 // The observer checks a commit on a connection of its own: with every pool
 // reader held by a reader that waits for the commit, the commit and its
 // check still finish.

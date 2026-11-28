@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	_ "time/tzdata" // explicit zones on any system
@@ -79,7 +80,27 @@ type fakeStore struct {
 	mu    sync.Mutex
 	fail  error
 	block bool // wait for cancellation
-	made  int
+	// fallback, when set, ends a blocked backup nobody cancelled after this
+	// long with errFallback, so a test fails by its assertion, not a hang.
+	fallback time.Duration
+	made     int
+	// copying, when set, is closed once a blocked backup is copying.
+	copying chan struct{}
+	// refuse is returned before the backup starts (a backup already running).
+	refuse error
+	// beforeStart delays the start or the refusal, as the store's checks before them do.
+	beforeStart time.Duration
+	running     bool // between the start and the end of a backup
+}
+
+// errFallback is a blocked backup ended by the test's fallback.
+var errFallback = errors.New("the test's fallback ended a copy nobody stopped")
+
+// inBackup reports whether a backup has started and not yet ended.
+func (f *fakeStore) inBackup() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.running
 }
 
 func (f *fakeStore) Dir() string { return f.dir }
@@ -91,8 +112,20 @@ func (f *fakeStore) VerifyBackup(context.Context, string, func(int64) error) err
 
 func (f *fakeStore) BackupAs(ctx context.Context, dir string, name func(time.Time) (string, error), opts storage.BackupOptions) (storage.BackupInfo, error) {
 	f.mu.Lock()
-	fail, block := f.fail, f.block
+	fail, block, copying, refuse, delay, fallback := f.fail, f.block, f.copying, f.refuse, f.beforeStart, f.fallback
 	f.mu.Unlock()
+	time.Sleep(delay)
+	if refuse != nil {
+		return storage.BackupInfo{}, refuse
+	}
+	f.mu.Lock()
+	f.running = true
+	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		f.running = false
+		f.mu.Unlock()
+	}()
 	if opts.Start != nil {
 		if err := opts.Start(); err != nil {
 			return storage.BackupInfo{}, err
@@ -102,8 +135,19 @@ func (f *fakeStore) BackupAs(ctx context.Context, dir string, name func(time.Tim
 		return storage.BackupInfo{}, fail
 	}
 	if block {
-		<-ctx.Done()
-		return storage.BackupInfo{}, ctx.Err()
+		if copying != nil {
+			close(copying)
+		}
+		var timeout <-chan time.Time
+		if fallback > 0 {
+			timeout = time.After(fallback)
+		}
+		select {
+		case <-ctx.Done():
+			return storage.BackupInfo{}, ctx.Err()
+		case <-timeout:
+			return storage.BackupInfo{}, errFallback
+		}
 	}
 	taken := f.clock.Now()
 	p, err := name(taken)
@@ -285,29 +329,45 @@ func TestACrashAfterPublishingLeavesAtMostOneExtraFile(t *testing.T) {
 
 func TestDiskSafety(t *testing.T) {
 	free := int64(512 << 20) // under the 1 GiB headroom
+	var backupsFree int64    // when set, the backups' disk alone has this much
+	var dataDir string
 	var mu sync.Mutex
-	e := newEnv(t, Config{FreeBytes: func(string) (int64, error) { mu.Lock(); defer mu.Unlock(); return free, nil }})
+	e := newEnv(t, Config{FreeBytes: func(d string) (int64, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if backupsFree != 0 && d != dataDir {
+			return backupsFree, nil
+		}
+		return free, nil
+	}, Watch: 10 * time.Millisecond})
+	mu.Lock()
+	dataDir = e.store.dir
+	mu.Unlock()
 	e.start()
 	e.minutes(17*60 + 31) // 03:31
 	st := e.sched.Status()
 	if e.store.made != 0 || st.LastError == "" || st.Failures != 1 {
 		t.Fatalf("a backup without headroom: made %d, %+v", e.store.made, st)
 	}
-	// Space is fine before the copy but runs out during it: the copy is stopped.
+	// Space is fine before the copy but the backups' disk runs out during
+	// it: the watch stops the copy.
 	mu.Lock()
 	free = 100 << 30
 	mu.Unlock()
+	copying := make(chan struct{})
 	e.store.mu.Lock()
-	e.store.block = true
+	// The daily runner's own cap is 30 minutes: the fallback ends a copy the
+	// watch never stopped, and the error says which stopped it.
+	e.store.block, e.store.copying, e.store.fallback = true, copying, 5*time.Second
 	e.store.mu.Unlock()
 	go func() {
-		time.Sleep(200 * time.Millisecond)
+		<-copying // the copy has started: the backups' disk fills now
 		mu.Lock()
-		free = 100 << 20
+		backupsFree = 100 << 20
 		mu.Unlock()
 	}()
 	e.minutes(4) // 03:35: the retry starts, then runs out of space
-	if st := e.sched.Status(); st.Failures != 2 || st.Kept != 0 {
+	if st := e.sched.Status(); st.Failures != 2 || st.Kept != 0 || !strings.Contains(st.LastError, "free space fell") {
 		t.Fatalf("a copy that ran out of space: %+v", st)
 	}
 }
@@ -793,15 +853,17 @@ func TestManualBackupUsesHeadroomWatchAndCap(t *testing.T) {
 		dir := t.TempDir()
 		var mu sync.Mutex
 		free := int64(100 << 30)
-		blocked := &fakeStore{dir: store.Dir(), clock: &testClock{now: time.Now()}, block: true}
+		copying := make(chan struct{})
+		blocked := &fakeStore{dir: store.Dir(), clock: &testClock{now: time.Now()}, block: true, copying: copying}
 		go func() {
-			time.Sleep(200 * time.Millisecond)
+			<-copying // the copy has started: the disk fills now
 			mu.Lock()
 			free = 100 << 20
 			mu.Unlock()
 		}()
 		start := time.Now()
-		_, err := Manual(ctx, blocked, dir, Guard{Free: func(d string) (int64, error) {
+		// MaxRun bounds a watch that would never stop the copy: the test then fails, not hangs.
+		_, err := Manual(ctx, blocked, dir, Guard{Every: 10 * time.Millisecond, MaxRun: 3 * time.Second, Free: func(d string) (int64, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			if d != dir {
@@ -874,5 +936,37 @@ func TestUsageListsDailyManualPreRestore(t *testing.T) {
 	}
 	if got := GetUsage(filepath.Join(t.TempDir(), "none"), t.TempDir()); got != (Usage{}) {
 		t.Fatalf("empty folders: %+v", got)
+	}
+}
+
+// The free-space watch runs only while a backup runs, after its start: never
+// before the store has begun (a watch that ticks first, its interval far
+// shorter than the store's checks before the start), and never for a backup
+// the store refused. So every check of the disks belongs to a running backup.
+func TestTheWatchRunsOnlyWithTheBackup(t *testing.T) {
+	ctx := context.Background()
+	data := t.TempDir()
+	store := &fakeStore{dir: data, clock: &testClock{now: time.Now()}, beforeStart: 50 * time.Millisecond}
+	var outside, checks atomic.Int32
+	free := func(string) (int64, error) {
+		checks.Add(1)
+		if !store.inBackup() {
+			outside.Add(1)
+		}
+		return 100 << 30, nil
+	}
+	if _, err := Manual(ctx, store, t.TempDir(), Guard{Free: free, Every: time.Millisecond}); err != nil {
+		t.Fatal(err)
+	}
+	if checks.Load() == 0 || outside.Load() != 0 {
+		t.Fatalf("%d free-space checks, %d of them outside the backup", checks.Load(), outside.Load())
+	}
+	refused := &fakeStore{dir: data, clock: &testClock{now: time.Now()}, refuse: storage.ErrBackupRunning, beforeStart: 50 * time.Millisecond}
+	checks.Store(0)
+	if _, err := Manual(ctx, refused, t.TempDir(), Guard{Free: free, Every: time.Millisecond}); !errors.Is(err, storage.ErrBackupRunning) {
+		t.Fatalf("a refused backup: %v", err)
+	}
+	if n := checks.Load(); n != 0 {
+		t.Fatalf("a refused backup checked the disks %d times", n)
 	}
 }

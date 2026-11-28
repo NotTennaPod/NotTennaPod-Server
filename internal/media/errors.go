@@ -128,21 +128,14 @@ func fetchFailure(err error) *Error {
 	return newError(http.StatusBadGateway, "media_unavailable", "io")
 }
 
-// statusFailure is an upstream answer that is neither media nor a redirect.
+// statusFailure is an upstream answer that is neither media nor a redirect,
+// labelled as the feed fetch labels it.
 func statusFailure(code int) *Error {
-	switch code {
-	case 401:
-		return fetchFailure(&feed.FetchError{Label: "unauthorized"})
-	case 403:
-		return fetchFailure(&feed.FetchError{Label: "forbidden"})
-	case 404, 410:
-		return fetchFailure(&feed.FetchError{Label: "not_found"})
-	}
-	return fetchFailure(&feed.FetchError{Label: "http_status", Code: code})
+	return fetchFailure(feed.StatusError(code))
 }
 
-// retryHeader sets Retry-After for an error that has one.
-func retryHeader(h http.Header, e *Error) {
+// SetRetryAfter sets Retry-After for an error that has one.
+func (e *Error) SetRetryAfter(h http.Header) {
 	if e.RetryAfter > 0 {
 		h.Set("Retry-After", strconv.FormatInt(e.RetrySeconds(), 10))
 	}

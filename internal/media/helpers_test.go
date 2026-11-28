@@ -89,6 +89,13 @@ func ffmpegBinary(t testing.TB) string {
 	return ""
 }
 
+// missingFFmpeg is an ffmpeg path that does not exist: a service given it
+// runs in the degraded mode (the relay without conversions), as a server
+// without ffmpeg does, whatever this machine has installed.
+func missingFFmpeg(t testing.TB) string {
+	return filepath.Join(t.TempDir(), "no-ffmpeg")
+}
+
 // ---- the fixture publisher
 
 type file struct {
@@ -311,8 +318,11 @@ func newService(t testing.TB, o serviceOpts) *Service {
 	if o.limits != nil {
 		o.limits(&l)
 	}
-	cfg := Config{Fetcher: f, SpoolDir: filepath.Join(t.TempDir(), "spool"), Limits: l, NoTools: o.noTools || !o.withFFmp, Logger: quiet, Now: o.now}
-	if o.withFFmp && !o.noTools {
+	cfg := Config{Fetcher: f, SpoolDir: filepath.Join(t.TempDir(), "spool"), Limits: l, Logger: quiet, Now: o.now}
+	withoutTools := o.noTools || !o.withFFmp
+	if withoutTools {
+		cfg.FFmpeg = missingFFmpeg(t) // the degraded mode, whatever is installed
+	} else {
 		cfg.FFmpeg = ffmpegBinary(t)
 	}
 	s, err := New(cfg)
@@ -320,7 +330,7 @@ func newService(t testing.TB, o serviceOpts) *Service {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close(); s.Wait() })
-	if cfg.NoTools {
+	if withoutTools {
 		s.Verify(context.Background())
 	} else {
 		shared := checkedMatrix(t, cfg.FFmpeg)
@@ -436,7 +446,7 @@ func newBrowser(t testing.TB, s *Service, account string) *browser {
 		}
 		if e := s.Serve(w, r, k); e != nil {
 			w.Header().Set("Content-Type", "application/json")
-			retryHeader(w.Header(), e)
+			e.SetRetryAfter(w.Header())
 			w.WriteHeader(e.Status)
 			json.NewEncoder(w).Encode(e.Body())
 		}

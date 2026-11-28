@@ -1,10 +1,10 @@
 # Operations
 
-How to run NotTennaPod-Server for a household: as a service, reached over Tailscale, with daily backups. The rules behind each step are in [PROTOCOL.md](PROTOCOL.md) §11 and §14. To run it in a container instead, see [Running in Docker](#running-in-docker).
+How to run NotTennaPod-Server for a household: in Docker ([Running in Docker](#running-in-docker)), reached over Tailscale, with daily backups. The rules behind each step are in [PROTOCOL.md](PROTOCOL.md) §11 and §14. The sections before it describe the server itself, which the image runs; the binary also runs directly, for development and the clients' test harnesses.
 
 ## First start
 
-The browser app comes from NotTennaPod-Web; without it the server shows only a placeholder page. With NotTennaPod-Web cloned next to this checkout and Node 24 or later installed ([README](../README.md#development)):
+In Docker, see [The setup code](#the-setup-code). Run directly, the browser app comes from NotTennaPod-Web; without it the server shows only a placeholder page. With NotTennaPod-Web cloned next to this checkout and Node 24 or later installed ([README](../README.md#development)):
 
 ```sh
 (cd ../NotTennaPod-Web && npm ci && npm run build && npm run install-into-server)
@@ -35,27 +35,16 @@ The server answers only known host names: loopback, the listen address, this mac
 
 The server keeps each recently read account's library in memory, at most 8 accounts at once. Plan for about 180 MB per 50,000 episodes in steady state, and peaks of up to eight times that per account holding a library after broad changes, such as marking a whole library played: about 1.4 GB for one account of 50,000 episodes ([PROTOCOL §14](PROTOCOL.md), the read model).
 
-## Running as a service
-
-```sh
-nottennapod-server service install --data-dir <data-dir> --public-url https://<machine>.<tailnet>.ts.net
-nottennapod-server service status
-```
-
-`service install` copies the binary to a stable place (macOS `~/Library/Application Support/NotTennaPod/bin/`, Linux `~/.local/lib/nottennapod/`), resolves every path, and installs a launchd agent (macOS) or a systemd user unit (Linux) that starts at login and restarts after any failure. It accepts only a data directory that holds a server database; `--new-server` starts a new one in an empty directory. `service start`, `stop`, `restart` and `uninstall` manage it; `uninstall` leaves the data, backups and keys in place. Logs go to a private, rotated log directory.
-
 ## Keys
 
 The server's receipt keys and sealing key live in the data directory, never in a backup. A backup cannot be put back without them, so save them once as a **recovery key**, a file protected by a passphrase, and keep the file and its passphrase somewhere other than the backups.
 
 The web app offers this right after setup, and an administrator can do it at any time: Settings, Server, **Save recovery key**. It asks for the account's password and a passphrase (at least 12 characters), and the browser downloads `nottennapod-recovery-key-<date>.json`. Move the file out of the downloads folder, then confirm with **I have saved the file**; the warning goes away only then.
 
-The same file can be written with the command line while the server is stopped:
+The same file can be written with the command line, which stops the server while it runs ([Commands](#commands)):
 
 ```sh
-nottennapod-server service stop
-nottennapod-server keys export --data-dir <data-dir> --out <keys-file>
-nottennapod-server service start
+docker exec -it nottennapod nottennapod-server keys export --out /config/export/<keys-file>
 ```
 
 Version 1 never rotates keys, so one recovery key serves every backup. `keys install` puts lost keys back from it, and `restore --keys` takes it, whichever way it was saved. The service page and the start log warn until a recovery key has been saved (or a restore opened one).
@@ -72,10 +61,10 @@ Version 1 never rotates keys, so one recovery key serves every backup. `keys ins
 ## Restoring
 
 ```sh
-nottennapod-server service stop
-nottennapod-server restore --data-dir <data-dir> --from <backup-file> --keys <keys-file>
-nottennapod-server service start
+docker exec -it nottennapod nottennapod-server restore --from /config/backups/daily/<backup> --keys /config/export/<keys-file>
 ```
+
+The command stops the server, restores, and starts it again ([Commands](#commands)); onto a new machine, restore before the first start ([Restoring onto an empty `/config`](#restoring-onto-an-empty-config)).
 
 The restore verifies the backup's signature and every key first and changes nothing if anything fails. It keeps the previous database as `nottennapod.db.pre-restore-<time>`, carries current logins forward, and reports what it restored. Afterwards every device is asked to sign in again and then recovers what the backup lacked; nothing on the phones is lost. Accounts created after the backup are not in it.
 
@@ -85,11 +74,7 @@ Free space: a restore's own writes always leave 1 GiB free in the data folder. B
 
 ## Updating
 
-```sh
-nottennapod-server service update <new binary>
-```
-
-The update checks the new binary, keeps the previous binary and a copy of the database, swaps, restarts and waits for the new version to answer. If it does not, and it accepted no changes, the previous version is put back. `service update` without a file finishes an interrupted update. The installed binary is never overwritten in place.
+An update replaces the image: take a backup first, then start the new image ([Updating and rolling back](#updating-and-rolling-back)).
 
 ## Browser media
 
@@ -109,7 +94,7 @@ The container image runs the same server under [s6-overlay](https://github.com/j
 
 ### Quick start: the host's Tailscale
 
-The default deployment keeps the server on the host's loopback, with host networking, and lets the host's own `tailscale serve` provide HTTPS, as in a native install. It needs a Linux host with Tailscale, and MagicDNS and HTTPS certificates enabled in the tailnet. Edit [`docker-compose.yml`](../docker-compose.yml) (`PUID` and `PGID` of the user who owns `./config`, `TZ`, `PUBLIC_URL`), then:
+The default deployment keeps the server on the host's loopback, with host networking, and lets the host's own `tailscale serve` provide HTTPS. It needs a Linux host with Tailscale, and MagicDNS and HTTPS certificates enabled in the tailnet. Edit [`docker-compose.yml`](../docker-compose.yml) (`PUID` and `PGID` of the user who owns `./config`, `TZ`, `PUBLIC_URL`), then:
 
 ```sh
 docker compose up -d
@@ -170,7 +155,7 @@ Save the recovery key right after setup: the web app offers it, and it stays in 
 | `-p 8080` | — | only with bridge networking and a non-loopback `LISTEN_ADDRESS` |
 | `-v /config` | — | everything that changes |
 
-The data directory is always `/config/data`. The log folder, the development options, Tailscale detection and the ffmpeg paths are not exposed: ffmpeg is on `PATH`.
+The data directory is always `/config/data`. The development options, Tailscale detection and the ffmpeg paths are not exposed: ffmpeg is on `PATH`.
 
 ### Commands
 
@@ -191,7 +176,6 @@ docker exec -it nottennapod nottennapod-server keys install --keys /config/expor
 
 - The passphrase is typed at the prompt, so use `-it`. Scripts can give `--passphrase-file /config/export/<file>` instead: make it mode 0600 and delete it afterwards.
 - Files copied into `export/` from the host must be readable by `PUID`.
-- `nottennapod-server service …` is not used in Docker: the container runs and restarts the server, and an update replaces the image.
 - A renewed certificate is reloaded with `docker exec nottennapod s6-svc -h /run/service/svc-nottennapod`.
 
 ### Restoring onto an empty `/config`
@@ -206,12 +190,12 @@ docker compose up -d
 
 Put the backup and the key bundle in `<host-config-dir>/export` first, owned by `PUID`. The server then starts with the restored library and no setup code.
 
-### Moving a native install into Docker
+### Moving a data directory into Docker
 
-The copy needs no backup or key bundle, but the server sees that its database is a different file and treats the move as a restore: every account moves to a new epoch, every phone and browser must sign in again, and each phone then runs its recovery once. Nothing is lost.
+A data directory of the server run directly moves into the container as it is. The copy needs no backup or key bundle, but the server sees that its database is a different file and treats the move as a restore: every account moves to a new epoch, every phone and browser must sign in again, and each phone then runs its recovery once. Nothing is lost.
 
 1. Let every phone and browser finish syncing, so nothing waits to be sent. A phone's recovery then only confirms what it has: the copy holds everything it saw.
-2. Stop and uninstall the service (`nottennapod-server service uninstall` keeps the data).
+2. Stop the server.
 3. Copy the stopped data directory to `<host-config-dir>/data` (`cp -a`, no links).
 4. Start the container; it fixes the ownership. Its log says the database was restored or rolled back.
 5. Sign in again on every phone and in every browser.
@@ -220,7 +204,7 @@ Keep the old data directory until the phones have synced with the container.
 
 ### Updating and rolling back
 
-The new image runs the migrations at start; an older image refuses a migrated database.
+The new image runs the migrations at start; an older image refuses a migrated database. A migration that fails leaves the database as it was, and the server does not start. Migration 0030 refuses, before the database's schema or rows change, a database holding a server-resolved queue add (`queue.resolved_add`, which earlier servers made only for a client without the queue capability, and no NotTennaPod client is one; PROTOCOL §7.6). The previous image still runs such a database; a restore that would make one live is refused before it records anything, or, when an earlier image recorded it, before any of its remaining steps, so the earlier image can still finish it.
 
 1. Before updating, take a backup from the service page and note the current tag.
 2. Pull or build the new image, then `docker compose up -d`. The service page shows the new version.

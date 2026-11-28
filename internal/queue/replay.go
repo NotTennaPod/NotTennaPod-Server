@@ -80,9 +80,8 @@ type Key struct {
 type StepKind uint8
 
 const (
-	// StepPlace is an add, a restore, a play bundle, a filing or a
-	// server-resolved add: it places the members not queued immediately
-	// before it.
+	// StepPlace is an add, a restore, a play bundle or a filing: it places
+	// the members not queued immediately before it.
 	StepPlace StepKind = iota + 1
 	// StepMove is a move or a multi-item move: the run goes to its place.
 	StepMove

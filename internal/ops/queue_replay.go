@@ -476,9 +476,8 @@ func (l *stepLoader) entryOf(r EpisodeRef) queue.Entry {
 	return e
 }
 
-// decisionEntry is where a decision's episode lives now (a server-resolved
-// add, a filing: the root of its episode in the live class its generation
-// joined).
+// decisionEntry is where a decision's episode lives now (a filing: the root
+// of its episode in the live class its generation joined).
 func (l *stepLoader) decisionEntry(episode, generation string) queue.Entry {
 	k := [2]string{episode, generation}
 	if e, ok := l.byDecision[k]; ok {
@@ -731,7 +730,7 @@ func (l *stepLoader) step(row storage.QueueStepRow) (*queue.Step, error) {
 			return &queue.Step{Kind: queue.StepPlace, Run: []queue.Entry{e}, Place: where, Values: values, Keys: keys}, nil
 		}
 		if resolver == nil {
-			return nil, nil // no add (the device saw it queued), or a filing the server never admitted
+			return nil, nil // a start without a bundle (the device saw it queued), or a filing the server never admitted
 		}
 		return l.resolvedStep(resolver)
 	}
@@ -782,8 +781,8 @@ func (l *stepLoader) filingStep(d map[string]any) (*queue.Step, error) {
 }
 
 // resolvedStep is a server-resolved placement at its origin's place: a
-// play's resolved add, or a filing whose place the server resolved (the
-// decision names the place, the key and the values).
+// filing whose place the server resolved (the decision names the place, the
+// key and the values).
 func (l *stepLoader) resolvedStep(d map[string]any) (*queue.Step, error) {
 	_, _, result := decisionParts(d)
 	ep, _ := str(result, "episode_id")
@@ -1042,7 +1041,7 @@ func decodeObject(raw []byte) (map[string]any, error) {
 // publishedKeys are the entries' published keys: each one's latest key write
 // in rank order (PROTOCOL §7.6). The replay derives the writes of its
 // steps (a placement's for the members it actually places, a move's, a
-// filing's, a resolved add's, an import's); a layout's writes stay on their
+// filing's, an import's); a layout's writes stay on their
 // exact (episode, generation). This is the full computation, over every key
 // write of the history; it also returns the highest layout write rank.
 func publishedKeys(c *protocol.ApplyContext, st *queue.State) (map[queue.Entry]queue.Key, queue.Rank, error) {

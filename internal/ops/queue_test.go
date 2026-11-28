@@ -6,6 +6,7 @@ package ops
 import (
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	mrand "math/rand/v2"
 	"sort"
 	"strings"
@@ -475,40 +476,58 @@ func TestSortingRegister(t *testing.T) {
 	}
 }
 
-// Scenario 25: a client without the queue capability plays an
-// episode: the server adds it at the account's location (sorted under
-// keep-sorted), and its completion while offline takes it out again.
-func TestQueueLessPlay(t *testing.T) {
-	q := newQueueEnv(t, "A", "B", "Z")
-	a := q.device("A")
-	web := q.device("web")
-	q.setCapabilities(t, web, `["favorites","history","inbox","statistics"]`)
-	q.seed(t, a, "B", "Z")
-	q.pushOK(t, a, q.policy(a, titleSorting(true)), "applied")
-	q.clock += minute
-	s := newID()
-	q.pushOK(t, web, q.lfactRef(web, "session.start", q.refs["A"], start(s, 0, true)), "applied")
-	q.expectOrder(t, "A,B,Z")
-	// Offline: play B and complete it before the server sees either.
-	s2 := newID()
-	st := q.lfactRef(web, "session.start", q.refs["B"], start(s2, 0, true))
-	q.clock += minute
-	done := q.lfactRef(web, "session.end", q.refs["B"], end(s2, 1, minute, minute, "ended", true, true, true))
-	q.clock += 10 * minute
-	q.push(web, st, done)
-	q.expectOrder(t, "A,Z")
+// Scenario 25: a client without the queue capability plays an episode. A
+// start without a bundle, from any client, is the device's statement that
+// the episode is queued (PROTOCOL §7.6): the server adds nothing and decides
+// nothing, at every enqueue location and under keep-sorted. A completion
+// still takes a queued episode out, whatever the client declared (PROTOCOL
+// §10.1), here played and completed offline before the server sees either.
+func TestPlayWithoutTheQueueCapability(t *testing.T) {
+	for _, location := range []string{"back", "front", "after_current", "random"} {
+		t.Run(location, func(t *testing.T) {
+			q := newQueueEnv(t, "A", "B", "Z")
+			a := q.device("A")
+			web := q.device("web")
+			q.setCapabilities(t, web, `["favorites","history","inbox","statistics"]`)
+			q.seed(t, a, "B", "Z")
+			q.pushOK(t, a, q.policy(a, map[string]any{"enqueue_location": location,
+				"sorting": map[string]any{"keep_sorted": true, "sort_order": "episode_title_a_z"}}), "applied")
+			layouts := q.layouts(t)
+			q.clock += minute
+			q.pushOK(t, web, q.lfactRef(web, "session.start", q.refs["A"], start(newID(), 0, true)), "applied")
+			q.expectOrder(t, "B,Z")
+			if n := q.layouts(t); n != layouts {
+				t.Fatalf("the start recorded %d layouts", n-layouts)
+			}
+			s := newID()
+			st := q.lfactRef(web, "session.start", q.refs["B"], start(s, 0, true))
+			q.clock += minute
+			done := q.lfactRef(web, "session.end", q.refs["B"], end(s, 1, minute, minute, "ended", true, true, true))
+			q.clock += 10 * minute
+			q.push(web, st, done)
+			q.expectOrder(t, "Z")
+			if err := q.svc.Store.Read(t.Context(), func(r *storage.ReadTx) error {
+				ds, err := r.Account(q.account).DecisionsOfType("queue.resolved_add")
+				if err == nil && len(ds) > 0 {
+					err = fmt.Errorf("%d server-resolved adds", len(ds))
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 }
 
-// A queue-less start ranked before a completion it supersedes leaves the
-// episode where it was, whichever arrives first: the server resolves no add
-// once the start's own effects count (the completion once moved E to the back).
-func TestQueueLessStartBeforeSupersededCompletion(t *testing.T) {
+// A start ranked before a completion it supersedes (a copy's takeover) leaves
+// the episode where it was, whichever arrives first: the superseded completion
+// removes nothing, and the start, without a bundle, adds nothing.
+func TestStartBeforeSupersededCompletionKeepsTheEpisode(t *testing.T) {
 	for _, copyFirst := range []bool{false, true} {
 		t.Run(map[bool]string{false: "completion first", true: "start first"}[copyFirst], func(t *testing.T) {
 			q := newQueueEnv(t, "E", "X")
 			a := q.device("A")
 			q.seed(t, a, "E", "X")
-			q.setCapabilities(t, a, `["favorites","history","statistics"]`)
 			s := newID()
 			q.clock += second
 			st := q.lfact(a, "session.start", q.refs["E"], start(s, 0, true))
@@ -516,7 +535,6 @@ func TestQueueLessStartBeforeSupersededCompletion(t *testing.T) {
 			q.clock += second
 			q.pushOK(t, a, q.lfact(a, "session.checkpoint", q.refs["E"], checkpoint(s, 1, 300*second, 300*second)), "applied")
 			b := q.copyDevice(a, "B")
-			q.setCapabilities(t, b, `["favorites","history","statistics"]`)
 			q.clock += second
 			bst := q.lfact(b, "session.start", q.refs["E"], start(newID(), 300*second, true))
 			q.clock += second

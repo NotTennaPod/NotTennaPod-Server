@@ -24,7 +24,11 @@ import (
 
 type redactionCase struct{ name, in, want string }
 
-func readRedactedErrors(t *testing.T, cases []redactionCase, parser bool) {
+// readRedactedErrors stores each case's detail as a refresh error and reads
+// the diagnostics. Unless raw, the detail is stored as the refresh stores
+// it, its userinfo removed first; raw stores the text as it is, so only the
+// diagnostics' own cut stands between it and the response.
+func readRedactedErrors(t *testing.T, cases []redactionCase, parser bool, raw ...bool) {
 	t.Helper()
 	r := newReadEnv(t)
 	for i, c := range cases {
@@ -37,8 +41,10 @@ func readRedactedErrors(t *testing.T, cases []redactionCase, parser bool) {
 			}
 			detail = pe.Detail
 		}
-		// Same userinfo transformation as refresh.parseFailure, before persistence.
-		detail = ops.StripUserinfo(detail)
+		if len(raw) == 0 || !raw[0] {
+			// Same userinfo transformation as refresh.parseFailure, before persistence.
+			detail = ops.StripUserinfo(detail)
+		}
 		if err := r.srv.cfg.Protocol.ServerCommit(context.Background(), r.account, func(a *protocol.ApplyContext) error {
 			return a.PublishRecord("podcast", fmt.Sprintf("p1:%064x", i+1), "refresh_status", map[string]any{"error": map[string]any{"detail": detail, "case": c.name}})
 		}); err != nil {
@@ -106,6 +112,28 @@ func TestDiagnosticsRedactParserDecodedSpellings(t *testing.T) {
 		{"literal amp", `https://feeds.example/path?x=QUERY_SECRET&amp;amp;y=SECRET`, `https://feeds.example/…`},
 		{"decoded space prose", `Read https://feeds.example/PATH_SECRET&#32;then retry.`, `Read https://feeds.example/… then retry.`},
 	}, true)
+}
+
+// Text stored with its userinfo (an earlier server's record, or any path
+// that did not remove it) is cut by the diagnostics themselves: userinfo in
+// every spelling, nested, encoded, through the parser and with a port, in
+// any scheme, never reaches the response.
+func TestDiagnosticsCutUnscrubbedText(t *testing.T) {
+	readRedactedErrors(t, []redactionCase{
+		{"apostrophe user", `https://o'neil:USER_SECRET@feeds.example/PATH_SECRET`, `https://feeds.example/…`},
+		{"named scheme", `https&colon;&sol;&sol;u:USER_SECRET&commat;feeds.example/PATH_SECRET`, `https://feeds.example/…`},
+		{"encoded at", `https://u:USER_SECRET&#64;feeds.example/PATH_SECRET?token=QUERY_SECRET`, `https://feeds.example/…`},
+		{"encoded at in markup", `<a href="https://u:USER_SECRET&#64;h.example/">`, `<a href="https://h.example/…">`},
+		{"ipv6 relative", `//u:USER_SECRET@[2001:db8::7]:8443/PATH_SECRET`, `//[2001:db8::7]:8443/…`},
+		{"nested", `https://outer.example/path?next=https://u:USER_SECRET@inner.example/PATH_SECRET`, `https://outer.example/…`},
+		{"another scheme", `see http://a.example/x?y=1 and ftp://USER_SECRET@b.example:21`, `see http://a.example/… and ftp://b.example:21`},
+		{"upper case", `HTTPS://USER_SECRET@h.example?token=QUERY_SECRET`, `HTTPS://h.example/…`},
+		{"after a control", "x\x01//u:USER_SECRET@feeds.example/PATH_SECRET", "x\x01//feeds.example/…"},
+	}, false, true)
+	readRedactedErrors(t, []redactionCase{
+		{"port and query", `https://user:USER_SECRET@feeds.example:8443/private/PATH_SECRET/rss?token=QUERY_SECRET`, `https://feeds.example:8443/…`},
+		{"numeric", `&#104;ttps://o&#39;neil:USER_SECRET&#64;feeds.example/PATH_SECRET`, `https://feeds.example/…`},
+	}, true, true)
 }
 
 func TestDiagnosticsLiteralReferencesDoNotEndACut(t *testing.T) {

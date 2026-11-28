@@ -295,13 +295,6 @@ type stepKind struct {
 	run    func(s *commitRun) bool
 }
 
-// rebuildAfterRecovery makes the sequences rebuild the archive after their
-// restore too, so a rebuild runs over recovered listening sessions: the
-// queue replay memo, validated by the head alone, must not be reused during
-// an archive rebuild (ops/queue_replay.go), or replaying a recovered
-// session.start finds nothing. It also runs TestRebuildAfterRecoveredSessions.
-const rebuildAfterRecovery = true
-
 // serverKinds are the kinds of step that are the server's commits, not a
 // phone's facts.
 var serverKinds = map[string]bool{"refresh": true, "refresh with a GUID change": true, "podcast merge": true, "rebuild": true, "staged rebuild": true}
@@ -994,15 +987,19 @@ func (s *commitRun) run(steps int) {
 		case i == restore:
 			kind, ok = "restore with recovery", s.restore(b)
 			b = nil
-		case rebuildAfterRecovery && i == restore+1: // the recovered archive rebuilt, the caches warm
+		// The archive is rebuilt after the restore too, so a rebuild runs over
+		// recovered listening sessions: the queue replay memo, validated by
+		// the head alone, must not be reused during an archive rebuild
+		// (ops/queue_replay.go), or replaying a recovered session.start
+		// finds nothing.
+		case i == restore+1: // the recovered archive rebuilt, the caches warm
 			kind, ok = "rebuild after recovery", s.rebuild(false)
-		case rebuildAfterRecovery && i == restore+2:
+		case i == restore+2:
 			kind, ok = "staged rebuild after recovery", s.rebuild(true)
 		default:
 			k := pick()
-			// The phone's facts only while a backup is held; after the
-			// restore, no rebuild unless rebuildAfterRecovery.
-			for b != nil && serverKinds[k.name] || i > restore && !rebuildAfterRecovery && strings.Contains(k.name, "rebuild") {
+			// The phone's facts only while a backup is held.
+			for b != nil && serverKinds[k.name] {
 				k = pick()
 			}
 			kind, ok = k.name, k.run(s)
@@ -1026,10 +1023,7 @@ func (s *commitRun) run(steps int) {
 			}
 		}()
 	}
-	required := []string{"import", "account deletion", "restore with recovery"}
-	if rebuildAfterRecovery {
-		required = append(required, "rebuild after recovery", "staged rebuild after recovery")
-	}
+	required := []string{"import", "account deletion", "restore with recovery", "rebuild after recovery", "staged rebuild after recovery"}
 	for _, k := range append(required, func() (out []string) {
 		for _, k := range stepKinds {
 			out = append(out, k.name)
@@ -1047,6 +1041,9 @@ func TestReadModelRandomCommits(t *testing.T) {
 	steps, seeds, scale := 300, []uint64{1, 2}, os.Getenv("NTP_READMODEL_SCALE") != ""
 	if scale {
 		steps, seeds = 100, []uint64{11}
+	}
+	if v, err := strconv.ParseUint(os.Getenv("NTP_READMODEL_SEED"), 10, 64); err == nil {
+		seeds = []uint64{v} // one seed (a change's run, SHORT), as in the views' sequences
 	}
 	if v, err := strconv.Atoi(os.Getenv("NTP_READMODEL_STEPS")); err == nil {
 		steps = v
@@ -1068,12 +1065,8 @@ func TestReadModelRandomCommits(t *testing.T) {
 // episode, listens and sets the queue policy; after the restore its
 // recovery joins those facts, and a rebuild of the archive (in place, the
 // cache warm) must succeed (the queue replay memo is not reused during an
-// archive rebuild; rebuildAfterRecovery).
+// archive rebuild, ops/queue_replay.go).
 func TestRebuildAfterRecoveredSessions(t *testing.T) {
-	if !rebuildAfterRecovery {
-		t.Skip("rebuildAfterRecovery is off: no rebuild of an archive holding recovered listening sessions " +
-			"(the queue replay memo during an archive rebuild, ops/queue_replay.go)")
-	}
 	for seed := uint64(1); seed <= 3; seed++ {
 		r := newReadEnv(t)
 		r.importInto(r.account, "emulator-parity-library.db")

@@ -70,6 +70,62 @@ func TestRebuildAfterRecoveryWithAColdQueueCache(t *testing.T) { rebuildAfterRec
 
 func TestRebuildAfterARecoverySplitAcrossUploads(t *testing.T) { rebuildAfterRecovery(t, true, false) }
 
+// A start without a queue bundle is the device's statement that the episode
+// is queued (PROTOCOL §7.6). A recovered fact has no accepting slot, so its
+// replay knows no declared capability; the recovered starts still replay to
+// the records the account had live, and so does the rebuild after the
+// recovery, at every enqueue location the server resolves for, with and
+// without keep-sorted. P starts B, which O removed concurrently, and D, which
+// was never queued: neither is queued.
+func TestRecoveredStartsWithoutABundleReplayAsLive(t *testing.T) {
+	for _, location := range []string{"back", "front", "random"} {
+		for _, keep := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, keep sorted %v", location, keep), func(t *testing.T) {
+				q := newQueueEnv(t, "A", "B", "C", "D", "E")
+				p, o := q.device("P"), q.device("O")
+				q.seed(t, p, "C", "A", "B")
+				policy := map[string]any{"enqueue_location": location}
+				if keep {
+					policy["sorting"] = titleSorting(true)["sorting"]
+				}
+				q.pushOK(t, p, q.policy(p, policy), "applied")
+				q.sees(o, p.last)
+				backup := q.backup(t)
+				at := q.headSeq(t)
+				q.clock += minute
+				q.pushOK(t, o, q.remove(o, "B"), "applied")
+				for _, title := range []string{"B", "D"} {
+					q.clock += minute
+					q.pushOK(t, p, q.lfact(p, "session.start", q.refs[title], start(newID(), 0, true)), "applied")
+				}
+				q.clock += minute
+				q.pushOK(t, p, q.add(t, p, atEnd(), "", "E"), "applied")
+				order := "C,A,E"
+				if keep {
+					order = "A,C,E"
+				}
+				q.expectOrder(t, order)
+				want := q.records()
+				commits := q.logCommits(t, at)
+				q.restore(t, backup)
+				rec, _ := q.startRecovery(t, q.successor(t, p), nil)
+				for _, r := range rec.upload(t, entries(commits)).Results {
+					if r.Status != "joined" && r.Status != "known" {
+						t.Fatalf("upload: %s %s", r.ID, r.Status)
+					}
+				}
+				sameRecords(t, want, q.records())
+				if _, err := q.svc.Rebuild(context.Background(), q.account); err != nil {
+					t.Fatalf("the rebuild after the recovery: %v", err)
+				}
+				checkReplay(t, q.svc, q.account)
+				sameRecords(t, want, q.records())
+				q.expectOrder(t, order)
+			})
+		}
+	}
+}
+
 // Twelve seeded histories, as the read model's restore-and-recover workload
 // produced the failure (3 of 12 seeds): after a backup, a queue-capable phone
 // starts, ends, adds, moves and removes episodes and changes the sorting

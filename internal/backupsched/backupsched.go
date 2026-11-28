@@ -62,13 +62,15 @@ func (realClock) After(d time.Duration) <-chan time.Time { return time.After(d) 
 
 // Config configures a Scheduler; zero fields take the defaults.
 type Config struct {
-	BackupDir string        // default <data-dir>/backups
+	BackupDir string        // default DefaultDir
 	At        time.Duration // time of day, local (default 03:30 unless AtSet)
 	AtSet     bool          // At is set: zero is midnight, not the default
 	Clock     Clock
 	Random    func() float64
 	// FreeBytes reports the free space of the file system holding dir (default statfs).
 	FreeBytes func(dir string) (int64, error)
+	// Watch is how often a running backup checks the free space (default 1 s).
+	Watch time.Duration
 	// Verify checks a published backup found at start that the schedule had
 	// not recorded (default the store's VerifyBackup, with this folder's
 	// free-space guard).
@@ -118,7 +120,7 @@ type Scheduler struct {
 // New returns a scheduler for store; Start runs it.
 func New(store Backuper, cfg Config) *Scheduler {
 	if cfg.BackupDir == "" {
-		cfg.BackupDir = filepath.Join(store.Dir(), "backups")
+		cfg.BackupDir = DefaultDir(store.Dir())
 	}
 	if cfg.At == 0 && !cfg.AtSet {
 		cfg.At = 3*time.Hour + 30*time.Minute
@@ -205,6 +207,7 @@ func (s *Scheduler) loop(ctx context.Context) {
 
 // load reads the persisted schedule; a first start schedules the next quiet hour.
 func (s *Scheduler) load() error {
+	private.RemoveStaleTemps(s.store.Dir(), StateFile)
 	b, err := os.ReadFile(s.statePath())
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -324,23 +327,7 @@ func (s *Scheduler) nextDay(t time.Time) time.Time {
 
 func (s *Scheduler) save() error {
 	b, _ := json.MarshalIndent(s.state, "", "  ")
-	tmp := s.statePath() + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(b); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.statePath())
+	return private.WriteFile(s.statePath(), b)
 }
 
 // checkWritable writes and removes a test file in the backup folder, as the
@@ -483,7 +470,7 @@ func (s *Scheduler) backup(ctx context.Context) (storage.BackupInfo, error) {
 	}
 	return Run(ctx, s.store, dir, func(taken time.Time) (string, error) {
 		return filepath.Join(dir, fmt.Sprintf("nottennapod-daily-%06d-%s.db.gz", next, taken.UTC().Format("20060102-150405"))), nil
-	}, Guard{Free: s.cfg.FreeBytes, MaxRun: maxRun})
+	}, Guard{Free: s.cfg.FreeBytes, MaxRun: maxRun, Every: s.cfg.Watch})
 }
 
 // Guard is what keeps a backup's disks safe (PROTOCOL §11.2); zero fields take
@@ -493,6 +480,8 @@ type Guard struct {
 	Free func(dir string) (int64, error)
 	// MaxRun is how long a backup may take (default 30 minutes).
 	MaxRun time.Duration
+	// Every is how often a running backup checks both disks (default 1 s).
+	Every time.Duration
 }
 
 func (g Guard) withDefaults() Guard {
@@ -501,6 +490,9 @@ func (g Guard) withDefaults() Guard {
 	}
 	if g.MaxRun == 0 {
 		g.MaxRun = maxRun
+	}
+	if g.Every == 0 {
+		g.Every = time.Second
 	}
 	return g
 }
@@ -538,8 +530,9 @@ func (g Guard) space(dataDir, dir string) func(writing int64) error {
 // safe (PROTOCOL §11.2): after the folder's leftovers of an interrupted backup
 // are removed (under the store's backup lock, so they never stop the backup
 // that removes them), the backup's disk must have room for a copy of the
-// database and the headroom, and the data folder's disk its headroom; both
-// are watched every second while the backup runs, every 32 MiB the backup
+// database and the headroom, and the data folder's disk its headroom; once
+// the backup has started (holding the store's backup lock), both are watched
+// every second while it runs, every 32 MiB the backup
 // writes itself is checked against the headroom, and it is stopped after
 // MaxRun. A backup stopped for any of these publishes nothing and leaves
 // older backups as they are. Daily, admin and command-line backups all run
@@ -547,39 +540,46 @@ func (g Guard) space(dataDir, dir string) func(writing int64) error {
 func Run(ctx context.Context, store Backuper, dir string, name func(taken time.Time) (string, error), g Guard) (storage.BackupInfo, error) {
 	g = g.withDefaults()
 	space := g.space(store.Dir(), dir)
-	dbSize, headroom := databaseSize(store.Dir()), Headroom(store.Dir())
+	dbSize, headroom := DatabaseSize(store.Dir()), Headroom(store.Dir())
+	ctx, cancel := context.WithTimeout(ctx, g.MaxRun)
+	defer cancel()
+	// Watch both disks while copying; a copy that would cross the headroom
+	// is cancelled before it does. The watch starts with the backup, so it
+	// never runs beside a backup that was refused or has not begun.
+	var low error
+	var watch chan struct{}
 	start := func() error {
 		if free, err := g.Free(dir); err != nil {
 			return storage.NoSpace("cannot tell the free space for backups: %v", err)
 		} else if free < dbSize+headroom {
 			return storage.NoSpace("not enough free space for a backup: %d MB free, %d MB needed", free>>20, (dbSize+headroom)>>20)
 		}
-		return space(0)
-	}
-	ctx, cancel := context.WithTimeout(ctx, g.MaxRun)
-	defer cancel()
-	// Watch both disks while copying; a copy that would cross the headroom
-	// is cancelled before it does.
-	var low error
-	watch := make(chan struct{})
-	go func() {
-		defer close(watch)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(time.Second):
-			}
-			if err := space(0); err != nil {
-				low = err
-				cancel()
-				return
-			}
+		if err := space(0); err != nil {
+			return err
 		}
-	}()
+		watch = make(chan struct{})
+		go func() {
+			defer close(watch)
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(g.Every):
+				}
+				if err := space(0); err != nil {
+					low = err
+					cancel()
+					return
+				}
+			}
+		}()
+		return nil
+	}
 	info, err := store.BackupAs(ctx, dir, name, storage.BackupOptions{Start: start, Space: space})
 	cancel()
-	<-watch
+	if watch != nil {
+		<-watch
+	}
 	if low != nil {
 		return info, low
 	}
@@ -607,13 +607,14 @@ func Manual(ctx context.Context, store Backuper, dir string, g Guard) (storage.B
 
 // Headroom is the free space kept beside the database in dataDir (PROTOCOL §11.2):
 // the larger of 1 GiB and twice the database with its WAL. Other writers to
-// the data directory (imports) keep it too.
-func Headroom(dataDir string) int64 { return max(minHeadroom, 2*databaseSize(dataDir)) }
+// the data directory (imports, snapshot views, the media spool) keep it too.
+func Headroom(dataDir string) int64 { return max(minHeadroom, 2*DatabaseSize(dataDir)) }
 
-// FreeBytes is the space available to this user on dir's file system.
-func FreeBytes(dir string) (int64, error) { return storage.FreeBytes(dir) }
+// DefaultDir is the backup folder when none is chosen: <data-dir>/backups.
+func DefaultDir(dataDir string) string { return filepath.Join(dataDir, "backups") }
 
-func databaseSize(dataDir string) int64 {
+// DatabaseSize is the database with its WAL.
+func DatabaseSize(dataDir string) int64 {
 	var size int64
 	for _, f := range []string{"nottennapod.db", "nottennapod.db-wal"} {
 		if fi, err := os.Stat(filepath.Join(dataDir, f)); err == nil {

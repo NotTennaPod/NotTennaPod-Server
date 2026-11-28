@@ -141,12 +141,6 @@ func TestDiscoverPages(t *testing.T) {
 		case "error_dialog":
 			_, reason, _ := strings.Cut(want.Dialog.Message, "Technical reason: \n")
 			reason, _, _ = strings.Cut(reason, " \n\nFile URL")
-			if p.Page == "plain.txt" || p.Page == "data.json" {
-				// The fixture's JVM kxml2 calls these an unknown type; Android 16's
-				// own parser calls them websites (the emulator corpus:
-				// hostile-plain-text.xml, hostile-json.xml), and the server follows it.
-				reason = "Server returned html"
-			}
 			switch {
 			case res.Err == nil || len(res.Links) > 0:
 				t.Errorf("%s: %v %q, want an error", p.Page, res.Err, links)

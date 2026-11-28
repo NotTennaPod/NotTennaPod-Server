@@ -93,7 +93,7 @@ func (req *request) diagnostics() (int, any, error) {
 		switch {
 		case err == nil:
 			out["import"] = map[string]any{"import_id": imp.ImportID, "kind": imp.Kind, "status": imp.Status, "reason": nullable(imp.Reason),
-				"file_name": ops.StripUserinfo(imp.FileName), "created_at": imp.CreatedAt}
+				"file_name": imp.FileName, "created_at": imp.CreatedAt}
 		case errors.Is(err, storage.ErrNotFound):
 			out["import"] = nil
 		default:
@@ -123,8 +123,7 @@ func (req *request) diagnostics() (int, any, error) {
 			if v["error"] == nil {
 				continue
 			}
-			refresh = append(refresh, map[string]any{"podcast_id": rec.EntityID, "title": ops.StripUserinfo(titles[rec.EntityID]),
-				"status": scrubbed(v)})
+			refresh = append(refresh, map[string]any{"podcast_id": rec.EntityID, "title": titles[rec.EntityID], "status": v})
 		}
 		out["refresh_errors"] = refresh
 		// Stored responses a re-parse gave up on (PROTOCOL §9.4): their outcome is
@@ -135,7 +134,7 @@ func (req *request) diagnostics() (int, any, error) {
 		}
 		reparse := []any{}
 		for _, f := range failures {
-			reparse = append(reparse, map[string]any{"podcast_id": f.PodcastID, "title": ops.StripUserinfo(titles[f.PodcastID]),
+			reparse = append(reparse, map[string]any{"podcast_id": f.PodcastID, "title": titles[f.PodcastID],
 				"reason": f.Failure, "timeouts": f.Timeouts, "parser_version": f.Parser})
 		}
 		out["reparse_failures"] = reparse
@@ -247,27 +246,6 @@ func nullable(s string) any {
 		return nil
 	}
 	return s
-}
-
-// scrubbed removes URL credentials from every string of a value.
-func scrubbed(v any) any {
-	switch x := v.(type) {
-	case string:
-		return ops.StripUserinfo(x)
-	case map[string]any:
-		out := map[string]any{}
-		for k, y := range x {
-			out[k] = scrubbed(y)
-		}
-		return out
-	case []any:
-		out := make([]any, len(x))
-		for i, y := range x {
-			out[i] = scrubbed(y)
-		}
-		return out
-	}
-	return v
 }
 
 // factSummary is a fact's type, outcome and receipt values, never its payload.

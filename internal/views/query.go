@@ -273,9 +273,7 @@ type rowSource interface {
 	Total() int
 	ranges() int
 	read(c Cursor, limit int) ([]*EpisodeItem, Cursor)
-	back(c Cursor, n int) Cursor
 	at(offset int) Cursor
-	ofEpisode(e *EpisodeItem) Cursor
 	window(offset int, c *Cursor, limit int) ([]*EpisodeItem, Cursor)
 	anchor(e *EpisodeItem, before int) Cursor
 	places(e *EpisodeItem) bool
@@ -300,9 +298,7 @@ func (p *plan[K]) anchor(e *EpisodeItem, before int) Cursor {
 func (p *plan[K]) Total() int                                        { return p.total }
 func (p *plan[K]) ranges() int                                       { return len(p.spans) }
 func (p *plan[K]) read(c Cursor, limit int) ([]*EpisodeItem, Cursor) { return p.place().read(c, limit) }
-func (p *plan[K]) back(c Cursor, n int) Cursor                       { return p.place().back(c, n) }
 func (p *plan[K]) at(offset int) Cursor                              { return p.place().at(offset) }
-func (p *plan[K]) ofEpisode(e *EpisodeItem) Cursor                   { return p.place().of(p.keyOf(e)) }
 func (p *plan[K]) places(e *EpisodeItem) bool                        { return p.has == nil || p.has(e) }
 
 // ListQuery is an episode list: a filter, a sort order (OrderNames) and,

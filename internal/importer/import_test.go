@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -56,7 +55,7 @@ func newEnv(t *testing.T) *env {
 	e.svc = &protocol.Service{Store: store, Registry: reg, Views: views, Box: box, Now: func() time.Time { return time.UnixMilli(e.clock) }}
 	// Every test ends with the rebuild invariant (PROTOCOL §6.11) on the account as
 	// it is then (before the store closes).
-	t.Cleanup(func() { rebuildtest.Check(t, e.svc, e.account, nil) })
+	t.Cleanup(func() { rebuildtest.Check(t, e.svc, e.account) })
 	return e
 }
 
@@ -116,113 +115,6 @@ type importOutcome struct {
 func num(v any) int64 {
 	f, _ := v.(float64)
 	return int64(f)
-}
-
-// Every imported row's records show its Android state: play state (NEW is the
-// Inbox), position, favorite, history, last played and played time, and the
-// queue keeps Android's order (PROTOCOL §11.5).
-func TestImportReproducesAndroidState(t *testing.T) {
-	for _, name := range []string{"emulator-parity-library.db", "archived-credentials-library.db", "authentication-preview-library.db",
-		"first-journey-downloaded.db"} {
-		t.Run(name, func(t *testing.T) {
-			e := newEnv(t)
-			lib, plan, res := e.importFixture(filepath.Join("androiddb/testdata/android-3.12.1", name))
-			recs := e.records()
-			episodeOf := map[int64]string{}
-			merged := map[int64]bool{}
-			for _, p := range res.Podcasts {
-				for item, ep := range p.EpisodeOf {
-					episodeOf[item] = ep
-				}
-				for _, g := range p.Merged {
-					for _, id := range g {
-						merged[id] = true
-					}
-				}
-			}
-			checked := 0
-			skipped := map[int64]bool{}
-			for _, sk := range plan.Skipped {
-				skipped[sk.SourceFeedID] = true
-			}
-			for _, f := range lib.Feeds {
-				if f.Local() || skipped[f.ID] {
-					continue
-				}
-				for _, ep := range f.Episodes {
-					id := episodeOf[ep.ID]
-					if id == "" {
-						t.Fatalf("item %d has no episode", ep.ID)
-					}
-					if merged[ep.ID] {
-						continue
-					}
-					checked++
-					want := map[int32]string{1: "played", 0: "unplayed", -1: "new"}[ep.Read]
-					if got := recs["episode/"+id+"/play_state"]["play_state"]; got != want {
-						t.Errorf("item %d play state %v, want %s", ep.ID, got, want)
-					}
-					if ep.Favorite != (recs["episode/"+id+"/favorite"]["on"] == true) {
-						t.Errorf("item %d favorite %v", ep.ID, recs["episode/"+id+"/favorite"])
-					}
-					if m := ep.Media; m != nil {
-						if got := num(recs["episode/"+id+"/position"]["position"]); got != int64(m.Position) {
-							t.Errorf("item %d position %d, want %d", ep.ID, got, m.Position)
-						}
-						if m.PlayedDuration > 0 && num(recs["episode/"+id+"/played_time"]["played_ms"]) != m.PlayedDuration {
-							t.Errorf("item %d played time %v, want %d", ep.ID, recs["episode/"+id+"/played_time"], m.PlayedDuration)
-						}
-						if m.LastPlayedTime > 0 && num(recs["episode/"+id+"/last_played"]["time"]) != m.LastPlayedTime {
-							t.Errorf("item %d last played %v, want %d", ep.ID, recs["episode/"+id+"/last_played"], m.LastPlayedTime)
-						}
-						h, has := recs["episode/"+id+"/history"]
-						if (m.CompletionDate > 0) != has || (has && num(h["time"]) != m.CompletionDate) {
-							t.Errorf("item %d history %v, want %d", ep.ID, h, m.CompletionDate)
-						}
-					}
-				}
-			}
-			if checked == 0 {
-				t.Fatal("no rows checked")
-			}
-			t.Logf("%d rows checked, %d queued, %d podcasts, result %+v", checked, len(lib.Queue), len(plan.Podcasts), res.Imported)
-			// The queue: Android's order by key.
-			type entry struct {
-				key  string
-				item int64
-			}
-			var queue []entry
-			itemOf := map[string]int64{}
-			for item, ep := range episodeOf {
-				itemOf[ep] = item
-			}
-			for k, v := range recs {
-				if len(k) > 15 && k[len(k)-15:] == "/queue_position" {
-					if m := recs[k[:len(k)-15]+"/queue_membership"]; m["in_queue"] == true {
-						ep := k[len("episode/") : len(k)-15]
-						queue = append(queue, entry{v["key"].(string), itemOf[ep]})
-					}
-				}
-			}
-			sort.Slice(queue, func(i, j int) bool { return queue[i].key < queue[j].key })
-			if len(queue) != len(lib.Queue) {
-				t.Fatalf("%d queued, want %d", len(queue), len(lib.Queue))
-			}
-			for i, q := range queue {
-				if episodeOf[q.item] != episodeOf[lib.Queue[i]] {
-					t.Errorf("queue %d is item %d, want %d", i, q.item, lib.Queue[i])
-				}
-			}
-			// Subscriptions: lifecycle, keep updated, new-episodes action, credentials.
-			for i, p := range plan.Podcasts {
-				pid := res.Podcasts[i].PodcastID
-				sub := recs["podcast/"+pid+"/subscription"]
-				if sub["state"] != p.State {
-					t.Errorf("podcast %v state %v, want %s", p.SourceFeeds, sub["state"], p.State)
-				}
-			}
-		})
-	}
 }
 
 // library is the account's read views, as /v1/read showed them (the

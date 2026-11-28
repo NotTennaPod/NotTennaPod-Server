@@ -10,12 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 
-	"github.com/NotTennaPod/NotTennaPod-Server/internal/keys"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/private"
 )
 
@@ -112,7 +110,7 @@ type metaFile struct {
 // loadMeta reads restore-state.json (nil state when missing) and removes
 // temporaries of interrupted writes.
 func loadMeta(dir string, h *hooks) (*metaFile, error) {
-	removeStaleTemps(dir, stateName, receiptKeysName, keysSecretName)
+	private.RemoveStaleTemps(dir, stateName, receiptKeysName, keysSecretName)
 	m := &metaFile{dir: dir, hooks: h}
 	data, err := private.ReadFile(filepath.Join(dir, stateName))
 	if errors.Is(err, os.ErrNotExist) {
@@ -132,22 +130,6 @@ func loadMeta(dir string, h *hooks) (*metaFile, error) {
 	}
 	m.st = &st
 	return m, nil
-}
-
-// removeStaleTemps deletes the temporaries keys.WriteFile leaves when a write
-// is interrupted (".<name>.*.tmp").
-func removeStaleTemps(dir string, names ...string) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		for _, n := range names {
-			if strings.HasPrefix(e.Name(), "."+n+".") && strings.HasSuffix(e.Name(), ".tmp") {
-				os.Remove(filepath.Join(dir, e.Name()))
-			}
-		}
-	}
 }
 
 // state returns a copy of the current metadata (nil if none).
@@ -200,7 +182,7 @@ func (m *metaFile) write(phase string, st *restoreState) error {
 	if err != nil {
 		return err
 	}
-	if err := keys.WriteFile(filepath.Join(m.dir, stateName), append(data, '\n')); err != nil {
+	if err := private.WriteFile(filepath.Join(m.dir, stateName), append(data, '\n')); err != nil {
 		return fmt.Errorf("storage: writing %s: %w", stateName, err)
 	}
 	return m.fault(m.hooks.afterStateWrite, phase)

@@ -8,7 +8,6 @@ package storage
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -23,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/private"
 
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
@@ -36,6 +36,11 @@ var (
 	ErrIntegrity       = errors.New("storage: integrity check failed")
 	ErrClosed          = errors.New("storage: store is closed")
 )
+
+// ErrServerResolvedAdds is returned by Open for a database that holds
+// server-resolved queue adds, which this server no longer replays (migration
+// 0030).
+var ErrServerResolvedAdds = errors.New("storage: the database holds server-resolved queue adds (queue.resolved_add), which this server no longer replays")
 
 const (
 	databaseName = "nottennapod.db"
@@ -84,10 +89,9 @@ type Store struct {
 	life   sync.RWMutex
 	closed atomic.Bool
 
-	backupMu sync.Mutex   // one backup at a time (backup.go)
-	memo     sync.Map     // in-memory caches of derived state (AccountTx.Memo)
-	notes    notifier     // commit listeners (notify.go)
-	instance atomic.Value // this run's instance ID (update.go)
+	backupMu sync.Mutex // one backup at a time (backup.go)
+	memo     sync.Map   // in-memory caches of derived state (AccountTx.Memo)
+	notes    notifier   // commit listeners (notify.go)
 
 	// now is the server's wall clock (WithClock): the time of what the
 	// store records, and of a backup.
@@ -208,7 +212,7 @@ func OpenStaging(ctx context.Context, dir, serverID string, keys []ReceiptKey, o
 
 func open(ctx context.Context, cfg config) (_ *Store, err error) {
 	if cfg.syncDir == nil {
-		cfg.syncDir = syncDir
+		cfg.syncDir = private.SyncDir
 	}
 	if cfg.migrations == nil {
 		cfg.migrations = embeddedMigrations
@@ -259,11 +263,6 @@ func open(ctx context.Context, cfg config) (_ *Store, err error) {
 			if err := private.File(filepath.Join(dir, name)); err != nil {
 				return nil, fmt.Errorf("storage: %w", err)
 			}
-		}
-		// An update's rollback waiting for the previous binary stops the
-		// start; one whose binary is back is finished first (update.go).
-		if err := resumeUpdate(ctx, dir); err != nil {
-			return nil, err
 		}
 		// A staged rebuild cut short by a stop leaves its copy (PROTOCOL §6.11).
 		_ = os.RemoveAll(filepath.Join(dir, rebuildStagingDir))
@@ -316,6 +315,11 @@ func open(ctx context.Context, cfg config) (_ *Store, err error) {
 		if err := requireServerDatabase(ctx, s.writer, dir, cfg.source); err != nil {
 			return nil, err
 		}
+	}
+	// A pending migration's refusal comes before the database's schema or
+	// rows change (migrate.go).
+	if err := guardPendingMigrations(ctx, s.writer, cfg.migrations); err != nil {
+		return nil, err
 	}
 	// The read model's capture triggers, when absent and nothing else
 	// differs, are created again first (viewchanges.go); a copy never is.
@@ -394,7 +398,7 @@ func open(ctx context.Context, cfg config) (_ *Store, err error) {
 
 func openDB(path string, readOnly bool) (*sql.DB, error) {
 	q := url.Values{}
-	for _, p := range []string{"journal_mode(WAL)", "synchronous(FULL)", "fullfsync(1)", "checkpoint_fullfsync(1)",
+	for _, p := range []string{"journal_mode(WAL)", "synchronous(FULL)", "fullfsync(" + fullFsync() + ")", "checkpoint_fullfsync(" + fullFsync() + ")",
 		"foreign_keys(1)", "busy_timeout(5000)", "trusted_schema(0)", fmt.Sprintf("journal_size_limit(%d)", walSizeLimit)} {
 		q.Add("_pragma", p)
 	}
@@ -433,7 +437,7 @@ func (s *Store) Pragmas(ctx context.Context, reader bool) (map[string]string, er
 }
 
 func (s *Store) checkPragmas(ctx context.Context, db *sql.DB, reader bool) error {
-	want := map[string]string{"journal_mode": "wal", "synchronous": "2", "fullfsync": "1", "checkpoint_fullfsync": "1",
+	want := map[string]string{"journal_mode": "wal", "synchronous": "2", "fullfsync": fullFsync(), "checkpoint_fullfsync": fullFsync(),
 		"foreign_keys": "1", "trusted_schema": "0", "query_only": "0", "journal_size_limit": strconv.Itoa(walSizeLimit)}
 	if reader {
 		want["query_only"] = "1"
@@ -464,17 +468,6 @@ func lockDirectory(dir string) (*os.File, error) {
 		return nil, fmt.Errorf("storage: locking data directory: %w", err)
 	}
 	return f, nil
-}
-
-// syncDir makes a directory's entries durable: F_FULLFSYNC on macOS (Go's
-// File.Sync), fsync elsewhere.
-func syncDir(dir string) error {
-	f, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return f.Sync()
 }
 
 // syncChain synchronizes dir and every ancestor up to the root, deepest first.
@@ -524,7 +517,7 @@ func (s *Store) Dir() string { return s.dir }
 
 func (s *Store) ensureServerID(ctx context.Context) error {
 	return s.Write(ctx, func(tx *WriteTx) error {
-		_, err := tx.tx.ExecContext(ctx, "INSERT INTO server_meta (key, value) VALUES ('server_id', ?) ON CONFLICT (key) DO NOTHING", newUUID())
+		_, err := tx.tx.ExecContext(ctx, "INSERT INTO server_meta (key, value) VALUES ('server_id', ?) ON CONFLICT (key) DO NOTHING", contract.NewUUID())
 		return err
 	})
 }
@@ -534,17 +527,6 @@ func (s *Store) ServerID(ctx context.Context) (string, error) {
 	var id string
 	err := s.reader.QueryRowContext(ctx, "SELECT value FROM server_meta WHERE key = 'server_id'").Scan(&id)
 	return id, err
-}
-
-// newUUID returns a random version-4 UUID in contract form.
-func newUUID() string {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		panic(err) // crypto/rand never fails on supported platforms
-	}
-	b[6] = b[6]&0x0f | 0x40
-	b[8] = b[8]&0x3f | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
 // Now is the store's wall clock (WithClock).

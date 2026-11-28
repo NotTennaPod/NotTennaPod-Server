@@ -40,7 +40,7 @@ func TestServerFoldersMustBeRealFolders(t *testing.T) {
 	open := filepath.Join(t.TempDir(), "open")
 	os.Mkdir(open, 0o777)
 	os.Chmod(open, 0o777)
-	for _, f := range []func(string) error{Dir, RealDir, MkdirTrusted} {
+	for _, f := range []func(string) error{Dir, RealDir} {
 		if err := f(filepath.Join(open, "a", "b")); !errors.Is(err, ErrUntrusted) {
 			t.Fatalf("under an open directory: %v", err)
 		}

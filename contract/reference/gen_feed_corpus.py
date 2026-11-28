@@ -8,7 +8,7 @@ builds the inputs and checks and files the outputs; it never decides a result.
 
   generate  writes the feed corpus to contract/vectors/feeds/ (Android's parser
             test feeds, NotTennaPod-iOS's FeedParserTests scenarios, the hostile
-            corpus and seeded generated feeds) with SHA256SUMS, and the value
+            corpus, its seeded mutations and seeded generated feeds) with SHA256SUMS, and the value
             inputs (dates, durations, chapter times, HTML, MIME) as JSON for the
             exporter.
   assemble  checks the exporter's output (one row per input, in order; no date
@@ -1432,6 +1432,218 @@ def verify_ios_scenarios(swift_path, scenarios):
 # ---------------------------------------------------------------------------
 
 
+# Hand-written documents, one reader rule each, whose outcome rests on Android's own pull parser (TypeGetter's
+# KXmlParser) or on Expat: the prolog, the XML declaration, namespaces on the root, processing instruction targets,
+# characters and references, undeclared entities after an external DTD, a charset name only Android knows and a set
+# of a charset. Their names say what each holds.
+
+RULE_BODY = '<channel><title>T</title></channel></rss>'
+
+RULE_CASES = {
+ # FeedParserDeviceTypeTests.boundaries
+ 'b01-declaration-then-feed': '<?xml version="1.0"?>\n<rss version="2.0">' + RULE_BODY,
+ 'b02-declaration-only': '<?xml version="1.0" encoding="UTF-8"?>\n',
+ 'b03-white-space-nbsp': ' \n\t \r\n',
+ 'b04-unterminated-comment': '<?xml version="1.0"?><!-- never closed <rss version="2.0">',
+ 'b05-double-hyphen-comment': '<!-- a -- b --><rss version="2.0">' + RULE_BODY,
+ 'b06-comment-then-feed': '<!-- a - b --><rss version="2.0">' + RULE_BODY,
+ 'b07-quoted-bracket-subset': '<!DOCTYPE rss [<!ENTITY a "x]>">]><rss version="2.0">' + RULE_BODY,
+ 'b08-quoted-angle-comment-subset': "<!DOCTYPE rss [<!ENTITY a 'y>z'><!-- ] > -->]><rss version=\"2.0\">" + RULE_BODY,
+ 'b09-public-doctype': '<!DOCTYPE rss PUBLIC "-//Netscape Communications//DTD RSS 0.91//EN" "http://my.netscape.com/publish/formats/rss-0.91.dtd"><rss version="0.91">' + RULE_BODY,
+ 'b10-truncated-subset': '<!DOCTYPE rss [<!ENTITY a "x">',
+ 'b11-end-tag-before-root': '</x><rss version="2.0">' + RULE_BODY,
+ 'b12-blank-cdata-before-root': '<![CDATA[ \n ]]><rss version="2.0">' + RULE_BODY,
+ 'b13-cdata-text-before-root': '<![CDATA[x]]><rss version="2.0">' + RULE_BODY,
+ 'b14-reference-before-root': '&amp;<rss version="2.0">' + RULE_BODY,
+ 'b15-pi-then-feed': '<?pi data?><rss version="2.0">' + RULE_BODY,
+ 'b16-pi-without-target': '<? ?><rss version="2.0">' + RULE_BODY,
+ 'b17-empty-brackets': '<>',
+ 'b18-space-after-bracket': '< rss version="2.0">' + RULE_BODY,
+ 'b19-digit-after-bracket': '<1rss>',
+ 'b20-unquoted-value': '<rss version=2.0>' + RULE_BODY,
+ 'b21-truncated-start-tag': '<rss version="2.0"',
+ 'b22-attributes-without-space': '<rss version="2.0"xmlns:x="https://example.invalid/x">' + RULE_BODY,
+ 'b23-unsupported-version': '<rss version="3.0">' + RULE_BODY,
+ 'b24-atom': '<feed xmlns="http://www.w3.org/2005/Atom"><title>T</title></feed>',
+ 'b25-html-doctype': '<!DOCTYPE html><html><head><title>Site</title></head></html>',
+ # validNames
+ 'n01-middle-dot-attribute': "<rss version='2.0' data·x='v'><channel><title>T</title></channel></rss>",
+ 'n02-middle-dot-prefix': "<rss version='2.0' xmlns:a·b='https://example.invalid/ns' a·b:x='1'><channel><title>T</title></channel></rss>",
+ 'n03-diacritics': '<rss version="2.0" déjà="1" éx="2">' + RULE_BODY,
+ # the reader's edge cases: namespaces, entities and prefixes
+ 't01-empty-prefixed-namespace-root': '<rss xmlns:p=""><channel><title>Feed</title></channel></rss>',
+ 't02-empty-prefixed-namespace-child': '<rss><channel xmlns:p=""><title>Feed</title></channel></rss>',
+ 't03-entity-invalid-char-reference': '<!DOCTYPE rss [<!ENTITY e "&#65;&#invalid;">]><rss><channel><title>T</title></channel></rss>',
+ 't04-entity-unterminated-reference': '<!DOCTYPE rss [<!ENTITY e "&oops">]><rss><channel><title>T</title></channel></rss>',
+ 't05-undefined-attribute-prefix-root': '<rss version="2.0" a:b="1">' + RULE_BODY,
+ 't06-attribute-colon-first-root': '<rss version="2.0" :b="1">' + RULE_BODY,
+ 't07-prefixed-root': '<a:rss xmlns:a="https://example.invalid/a" version="2.0"><channel><title>T</title></channel></a:rss>',
+ 't08-version-1.1-declaration': '<?xml version="1.1"?><rss version="2.0">' + RULE_BODY,
+ 't09-control-before-root': '\x01<rss version="2.0">' + RULE_BODY,
+ 't10-prefixed-version-last': '<rss version="0.91" a:version="2.0" xmlns:a="https://example.invalid/a">' + RULE_BODY,
+ 't11-attlist-default-version': '<!DOCTYPE rss [<!ATTLIST rss version CDATA "0.91">]><rss>' + RULE_BODY,
+ 't12-second-declaration': '<?xml version="1.0"?>\n<?xml version="1.0"?><rss version="2.0">' + RULE_BODY,
+ 't13-surrogate-reference-root-attribute': '<rss version="2.0" x="&#xD800;">' + RULE_BODY,
+ 't14-reference-in-version': '<rss version="&#x32;.0">' + RULE_BODY,
+ 't15-undefined-entity-external-dtd': '<!DOCTYPE rss SYSTEM "x.dtd"><rss version="2.0" x="&foo;">' + RULE_BODY,
+ 't16-undefined-entity-root': '<rss version="2.0" x="&foo;">' + RULE_BODY,
+ 't17-html-entity-root-attribute': '<rss version="2.0" x="&nbsp;">' + RULE_BODY,
+ 't18-declaration-uppercase': '<?XML version="1.0"?><rss version="2.0">' + RULE_BODY,
+ 't19-declaration-no-version': '<?xml encoding="UTF-8"?><rss version="2.0">' + RULE_BODY,
+ 't20-declaration-standalone-maybe': '<?xml version="1.0" standalone="maybe"?><rss version="2.0">' + RULE_BODY,
+ 't21-declaration-after-space': ' <?xml version="1.0"?><rss version="2.0">' + RULE_BODY,
+ 't22-pi-xml-in-channel': '<rss version="2.0"><channel><?xml version="1.0"?><title>T</title></channel></rss>',
+ 't23-pi-xml-uppercase-in-channel': '<rss version="2.0"><channel><?XML version="1.0"?><title>T</title></channel></rss>',
+ 't24-pi-target-nul': '<rss version="2.0"><channel><?pi\x00x?><title>T</title></channel></rss>',
+ 't25-control-in-comment': '<rss version="2.0"><channel><!-- a\x01b --><title>T</title></channel></rss>',
+ 't26-control-in-pi': '<rss version="2.0"><channel><?pi a\x01b?><title>T</title></channel></rss>',
+ 't27-surrogate-reference-text': '<rss version="2.0"><channel><title>T&#xD800;</title></channel></rss>',
+ 't28-surrogate-reference-cdata': '<rss version="2.0"><channel><title><![CDATA[T&#xD800;]]></title></channel></rss>',
+ 't29-declaration-encoding-digit': '<?xml version="1.0" encoding="8859-1"?><rss version="2.0">' + RULE_BODY,
+ 't30-control-in-doctype-comment': '<!DOCTYPE rss [<!-- a\x01b -->]><rss version="2.0">' + RULE_BODY,
+ 't31-xml-lang': '<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="de\nAT"><title>T</title></feed>',
+ 't32-unicode-digit-reference-version': '<rss version="&#٢;.0">' + RULE_BODY,
+ 't33-dangling-angle': '<rss version="2.0">' + RULE_BODY + '\n<',
+ 't34-short-dangling-root': '<ab',
+ 't35-cdata-in-doctype-position': '<!DOCTYPE rss><![CDATA[]]><rss version="2.0">' + RULE_BODY,
+ 't36-pi-no-space-target-question': '<rss version="2.0"><channel><?pi?><title>T</title></channel></rss>',
+ # an undeclared entity: Expat skips it when the DOCTYPE names an external subset and the document is not standalone
+ 't37-undeclared-entity-text-external-dtd': '<!DOCTYPE rss SYSTEM "x.dtd"><rss version="2.0"><channel><title>A&foo;B</title>'
+     '<item><title>E&bar;</title><guid>g1</guid></item></channel></rss>',
+ 't38-undeclared-entity-attribute-external-dtd': '<!DOCTYPE rss SYSTEM "x.dtd"><rss version="2.0"><channel><title>T</title>'
+     '<item><title>E</title><guid>g1</guid><enclosure url="https://example.invalid/e&foo;.mp3" length="1" type="audio/mpeg"/>'
+     '</item></channel></rss>',
+ 't39-netscape-dtd-entities': '<?xml version="1.0" encoding="ISO-8859-1"?>\n<!DOCTYPE rss PUBLIC "-//Netscape Communications//DTD RSS 0.91//EN"'
+     ' "http://my.netscape.com/publish/formats/rss-0.91.dtd">\n<rss version="0.91"><channel><title>A&nbsp;B</title>'
+     '<link>https://example.invalid/</link><description>Caf&eacute; &copy; 2026</description><language>en</language>'
+     '<item><title>Episode&nbsp;1</title><link>https://example.invalid/1</link>'
+     '<enclosure url="https://example.invalid/e1.mp3" length="1" type="audio/mpeg"/></item></channel></rss>',
+ 't40-undeclared-entity-standalone-yes': '<?xml version="1.0" standalone="yes"?><!DOCTYPE rss SYSTEM "x.dtd"><rss version="2.0">'
+     '<channel><title>A&foo;B</title></channel></rss>',
+ 't41-undeclared-entity-standalone-no': '<?xml version="1.0" standalone="no"?><!DOCTYPE rss SYSTEM "x.dtd"><rss version="2.0">'
+     '<channel><title>A&foo;B</title></channel></rss>',
+ 't42-undeclared-entity-no-external-dtd': '<!DOCTYPE rss><rss version="2.0"><channel><title>A&foo;B</title></channel></rss>',
+ 't43-undeclared-entity-internal-subset': '<!DOCTYPE rss [<!ENTITY e "v">]><rss version="2.0"><channel><title>A&e;&foo;B</title>'
+     '</channel></rss>',
+ 't44-undeclared-inside-declared-external-dtd': '<!DOCTYPE rss SYSTEM "x.dtd" [<!ENTITY e "x&foo;y">]><rss version="2.0">'
+     '<channel><title>A&e;B</title><item><title>I</title><guid>g1</guid>'
+     '<enclosure url="https://example.invalid/&e;.mp3" length="1" type="audio/mpeg"/></item></channel></rss>',
+ 't45-declared-entity-external-dtd': '<!DOCTYPE rss SYSTEM "x.dtd" [<!ENTITY e "v">]><rss version="2.0"><channel><title>A&e;B</title>'
+     '</channel></rss>',
+ 't46-undeclared-colon-name-external-dtd': '<!DOCTYPE rss SYSTEM "x.dtd"><rss version="2.0"><channel><title>A&a:b;B</title>'
+     '</channel></rss>',
+ 't47-undeclared-digit-name-external-dtd': '<!DOCTYPE rss SYSTEM "x.dtd"><rss version="2.0"><channel><title>A&1a;B</title>'
+     '</channel></rss>',
+ 't48-undeclared-non-ascii-name-external-dtd': '<!DOCTYPE rss SYSTEM "x.dtd"><rss version="2.0"><channel><title>A&\u00e9t\u00e9;B'
+     '</title></channel></rss>',
+ 't49-undeclared-unterminated-external-dtd': '<!DOCTYPE rss SYSTEM "x.dtd"><rss version="2.0"><channel><title>A&foo B</title>'
+     '</channel></rss>',
+ 't50-undeclared-root-attribute-standalone-yes': '<?xml version="1.0" standalone="yes"?><!DOCTYPE rss SYSTEM "x.dtd">'
+     '<rss version="2.0" x="&foo;">' + RULE_BODY,
+ 't51-parameter-entity-reference-subset': '<!DOCTYPE rss [<!ENTITY % pe "x">%pe;]><rss version="2.0"><channel><title>A&foo;B</title>'
+     '</channel></rss>',
+ 't52-undeclared-entity-public-id': '<!DOCTYPE rss PUBLIC "-//Example//DTD X//EN" "x.dtd"><rss version="2.0"><channel>'
+     '<title>A&foo;B</title></channel></rss>',
+ 't53-doctype-system-keyword-joined': '<!DOCTYPE rss SYSTEMx "x.dtd"><rss version="2.0"><channel><title>A&foo;B</title>'
+     '</channel></rss>',
+ # A charset's set: ISO-2022-JP's JIS X 0201 Roman (ESC ( J), where Java's decoder reads 0x5C and 0x7E as the yen sign
+ # and the overline, between ASCII and JIS X 0208.
+ 't54-iso2022jp-roman-set': '<?xml version="1.0" encoding="ISO-2022-JP"?><rss version="2.0"><channel>'
+     '<title>x\x1b(J\\~\x1b(Bx</title><item><title>x\x1b(J\\~\x1b$B0!\x1b(J~\x1b(B\\~x</title><guid>g</guid></item>'
+     '</channel></rss>',
+}
+
+
+# NotTennaPod-iOS HostileFeedCorpusTests.mutations(): 150 seeded mutations of each of five seed documents,
+# regenerated with its generator (the same 64-bit generator, seed and evaluation order); verify_mutations() checks
+# every document's SHA-256 against the test's own oracle file, so a change on either side stops the generation.
+
+MUTATION_TOKENS = ["<", "&", "&amp", "]]>", "<![CDATA[", "<!--", '<?xml version="1.0"?>', "<item>", "</item>",
+                   '<!DOCTYPE x [<!ENTITY a "aaaaaaaaaa">]>', "&a;", "\ufeff", "\0", "<title>", "</channel>",
+                   'xmlns:itunes="x"', 'encoding="UTF-16"', '<rss version="2.0">', "\x01", "&#0;", "&#xD800;"]
+MUTATION_BYTES = [0x00, 0x3C, 0x3E, 0x26, 0x22, 0x27, 0xFF, 0xC3, 0x80, 0x0A, 0x3B, 0x5D, 0xFE, 0xEF]
+
+
+class SplitMix64:
+    """LargeAndroidLibrary.Random."""
+    MASK = (1 << 64) - 1
+
+    def __init__(self, state):
+        self.state = state
+
+    def next(self):
+        self.state = (self.state + 0x9E3779B97F4A7C15) & self.MASK
+        z = self.state
+        z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & self.MASK
+        z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & self.MASK
+        return z ^ (z >> 31)
+
+    def int(self, lo, hi):
+        return lo + self.next() % (hi - lo + 1)
+
+
+def ios_mutations(ios):
+    tests = Path(ios) / "Tests/NotTennaPodCoreTests"
+    source = (tests / "HostileFeedCorpusTests.swift").read_text(encoding="utf-8")
+    start = source.index('static let richSeed = """\n') + len('static let richSeed = """\n')
+    end = source.index('\n        """', start)
+    rich = "\n".join(line[8:] if line.startswith("        ") else line for line in source[start:end].split("\n"))
+    fixtures = tests / "Fixtures"
+    seeds = [("rich", rich.encode("utf-8")),
+             ("rss2", (fixtures / "Feeds/feed-rss-testRss2Basic.xml").read_bytes()),
+             ("atom", (fixtures / "Feeds/feed-atom-testAtomBasic.xml").read_bytes()),
+             ("latin1", (fixtures / "HostileFeeds/latin1-declared.xml").read_bytes()),
+             ("utf16", (fixtures / "HostileFeeds/utf16le-bom.xml").read_bytes())]
+    rng = SplitMix64(0x6A920260008)
+    out = []
+    for name, data in seeds:
+        for number in range(150):
+            b = bytearray(data)
+
+            def position():
+                return rng.int(0, max(0, len(b) - 1))
+            kind = number % 6
+            if kind == 0:
+                for _ in range(rng.int(1, 4)):
+                    p = position()
+                    b[p] ^= 1 << rng.int(0, 7)
+            elif kind == 1:
+                for _ in range(rng.int(1, 4)):
+                    p = position()
+                    b[p] = MUTATION_BYTES[rng.int(0, len(MUTATION_BYTES) - 1)]
+            elif kind == 2:
+                p = position()
+                del b[p:min(len(b), p + rng.int(1, 64))]
+            elif kind == 3:
+                p = position()
+                piece = bytes(b[p:min(len(b), p + rng.int(1, 256))])
+                q = position()
+                b[q:q] = piece
+            elif kind == 4:
+                b = b[:position()]
+            else:
+                token = MUTATION_TOKENS[rng.int(0, len(MUTATION_TOKENS) - 1)].encode("utf-8")
+                p = position()
+                b[p:p] = token
+            out.append(("mut-%s-%03d.xml" % (name, number), bytes(b)))
+    return out
+
+
+def verify_mutations(ios, mutations):
+    path = Path(ios) / "Tests/NotTennaPodCoreTests/Fixtures/HostileFeeds/expected/mutations.jsonl"
+    hashes = {}
+    for line in path.read_text(encoding="utf-8").split("\n"):
+        if line.strip():
+            row = json.loads(line)
+            hashes[row["file"]] = row["sha256"]
+    if sorted(hashes) != sorted(name for name, _ in mutations):
+        raise SystemExit("the iOS mutation corpus lists other documents")
+    for name, data in mutations:
+        if sha256(data) != hashes[name]:
+            raise SystemExit("mutation %s differs from NotTennaPod-iOS's generator" % name)
+    return len(mutations)
+
+
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -1458,6 +1670,12 @@ def generate(args):
     seed = args.seed
     rng = random.Random(seed)
     now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+    regenerated = None
+    if args.generated_at:
+        # A regeneration keeps the corpus's generation time: every date stays outside the clock window it defines,
+        # and the tests' evaluation time (the generation time) stays valid.
+        regenerated = now
+        now = datetime.datetime.strptime(args.generated_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     for p in out.glob("*.xml"):
@@ -1474,6 +1692,12 @@ def generate(args):
     hostile = Path(args.ios) / "Tests/NotTennaPodCoreTests/Fixtures/HostileFeeds"
     for p in sorted(hostile.glob("*.xml")):
         files.append(("hostile-" + p.name, p.read_bytes(), "hostile"))
+    for name, text in sorted(RULE_CASES.items()):
+        files.append(("rule-%s.xml" % name, text.encode("utf-8"), "rule"))
+    mutations = ios_mutations(args.ios)
+    mutations_checked = verify_mutations(args.ios, mutations)
+    for name, data in mutations:
+        files.append((name, data, "mutation"))
 
     date_rng = random.Random(seed * 1000003 + 1)
     date_pool = date_pool_builder(date_rng)
@@ -1499,7 +1723,7 @@ def generate(args):
 
     extracted = []
     for name, data, group in files:
-        if group == "generated":
+        if group in ("generated", "mutation", "rule"):
             continue
         if data.startswith(b"\xff\xfe"):
             text = data[2:].decode("utf-16-le", "replace")
@@ -1558,9 +1782,11 @@ def generate(args):
                             + pools["extensions"]),
     }
     info = {"generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "generated_at_ms": int(now.timestamp() * 1000),
+            "regenerated_at": regenerated.strftime("%Y-%m-%dT%H:%M:%SZ") if regenerated else None,
             "seed": seed, "feeds": args.feeds,
-            "groups": {g: sum(1 for f in files if f[2] == g) for g in ["android", "ios", "hostile", "generated"]},
-            "encodings": dict(sorted(encodings.items())), "ios_literals_checked": checked}
+            "groups": {g: sum(1 for f in files if f[2] == g) for g in ["android", "ios", "hostile", "rule", "mutation", "generated"]},
+            "encodings": dict(sorted(encodings.items())), "ios_literals_checked": checked,
+            "mutations_checked": mutations_checked}
     doc = dict(values)
     doc["info"] = info
     Path(args.values_in).parent.mkdir(parents=True, exist_ok=True)
@@ -1673,6 +1899,14 @@ def assemble(args):
     print(json.dumps({"feeds": len(rows), "labels": labels, "groups": groups, "values": kinds}, indent=1))
 
 
+def avd_name(args):
+    """The emulator's AVD, from the exporter's output directory ("<AVD>(AVD) - <release>")."""
+    m = re.match(r"^(.*)\(AVD\)", Path(args.device_out).name)
+    if not m:
+        raise SystemExit("cannot read the AVD from the device output directory: " + args.device_out)
+    return m.group(1)
+
+
 def write_provenance(args, info, feed_device, value_device, symbols, commit, nfeeds, labels, groups, kinds, feeds,
                      vpath, exceptions):
     def ms(t):
@@ -1690,6 +1924,10 @@ def write_provenance(args, info, feed_device, value_device, symbols, commit, nfe
         "## Generation",
         "",
         "- Generation time: %s (%d ms)." % (info["generated_at"], info["generated_at_ms"]),
+    ]
+    if info.get("regenerated_at"):
+        lines.append("- Regenerated %s with the generation time above kept (`--generated-at`)." % info["regenerated_at"])
+    lines += [
         "- Seed: %d; generated feeds: %d." % (info["seed"], info["feeds"]),
         "- Corpus: %d files: %s." % (nfeeds, ", ".join("%s %d" % (k, v) for k, v in info["groups"].items())),
         "  - `android-*`: `parser/feed/src/test/resources` of the Android checkout;",
@@ -1698,6 +1936,14 @@ def write_provenance(args, info, feed_device, value_device, symbols, commit, nfe
         "    Swift source); `ios-external-entity.xml` names `file://%s`, which the run pushes" % EXTERNAL_SENTINEL,
         "    with the content `external-entity-sentinel`;",
         "  - `hostile-*`: NotTennaPod-iOS's `Fixtures/HostileFeeds/*.xml` (compare type and error label only);",
+        "  - `rule-*`: hand-written documents, one reader rule each (TypeGetter's pull parser on the prolog, the XML",
+        "    declaration and the root's namespaces; Expat on declarations, processing instruction targets, characters,",
+        "    references and undeclared entities after an external DTD; a charset name only Android knows; ISO-2022-JP's",
+        "    JIS X 0201 Roman set as Java's decoder reads it);",
+        "  - `mut-*`: the seeded mutations of NotTennaPod-iOS's `HostileFeedCorpusTests` (150 of each of its five seed",
+        "    documents), regenerated with its generator; all %d checked against the SHA-256 values of its"
+        % info["mutations_checked"],
+        "    `Fixtures/HostileFeeds/expected/mutations.jsonl`;",
         "  - `gen-*`: seeded generated feeds. Encodings (codec[+bom]/declared): %s." % ", ".join(
             "%s %d" % (k, v) for k, v in info["encodings"].items()),
         "- Clock: `DateUtils.parseOrNullIfFuture` reads the device clock, which was not changed. Every date in the",
@@ -1709,7 +1955,7 @@ def write_provenance(args, info, feed_device, value_device, symbols, commit, nfe
         "",
         "## Emulator",
         "",
-        "- AVD `AntennaPod-3.12.1-api36`; API level %d (Android %s)." % (feed_device["sdk"], feed_device["release"]),
+        "- AVD `%s`; API level %d (Android %s)." % (avd_name(args), feed_device["sdk"], feed_device["release"]),
         "- Build fingerprint: `%s`." % feed_device["fingerprint"],
         "- Default time zone and locale as found on the emulator (not changed).",
         "- Feed run: %s to %s; value run: %s to %s (device clock)." % (
@@ -1718,7 +1964,7 @@ def write_provenance(args, info, feed_device, value_device, symbols, commit, nfe
         "",
         "## Exporter",
         "",
-        "- NotTennaPod-Android, branch `nottennapod-sync`, commit `%s` (tag 3.12.1 plus test-only commits)." % commit,
+        "- NotTennaPod-Android, commit `%s` (tag 3.12.1 plus test-only commits)." % commit,
         "- `parser/feed/src/androidTest/java/de/danoeh/antennapod/parser/feed/GoldenDeviceExportTest.java`:",
         "  - `exportFeeds` runs `FeedHandler` on every corpus file with `FeedParserTask`'s title checks and generative",
         "    cover, source `https://feeds.example.invalid/<file name>`, and writes one row per file in the schema of",
@@ -1765,11 +2011,12 @@ def write_provenance(args, info, feed_device, value_device, symbols, commit, nfe
         "## Commands",
         "",
         "From the NotTennaPod-Server checkout, with `ANDROID_HOME` the Android SDK, `JAVA_HOME` a JDK 21,",
-        "`ADB=$ANDROID_HOME/platform-tools/adb` and the AVD `AntennaPod-3.12.1-api36` running:",
+        "`ADB=$ANDROID_HOME/platform-tools/adb` and the AVD `%s` running:" % avd_name(args),
         "",
         "```sh",
     ]
-    lines += COMMANDS.format(seed=info["seed"], feeds=info["feeds"]).strip("\n").split("\n")
+    lines += COMMANDS.format(seed=info["seed"], feeds=info["feeds"], avd=avd_name(args),
+                             regen=" --generated-at " + info["generated_at"] if info.get("regenerated_at") else "").strip("\n").split("\n")
     lines += ["```", ""]
     Path(feeds / "PROVENANCE.md").write_text("\n".join(lines), encoding="utf-8")
 
@@ -1777,7 +2024,7 @@ def write_provenance(args, info, feed_device, value_device, symbols, commit, nfe
 COMMANDS = """
 python3 contract/reference/gen_feed_corpus.py generate --seed {seed} --feeds {feeds} \\
     --android ../NotTennaPod-Android --ios ../NotTennaPod-iOS \\
-    --out contract/vectors/feeds --values-in .work/feeds7a/values_in.json
+    --out contract/vectors/feeds --values-in .work/feeds7a/values_in.json{regen}
 $ADB shell rm -rf /data/local/tmp/ntp-7a
 $ADB shell mkdir -p /data/local/tmp/ntp-7a
 $ADB push contract/vectors/feeds /data/local/tmp/ntp-7a/
@@ -1788,7 +2035,7 @@ $ADB push .work/feeds7a/external-entity-sentinel /data/local/tmp/ntp-7a/external
     -Pandroid.testInstrumentationRunnerArguments.ntpFeedsIn=/data/local/tmp/ntp-7a/feeds \\
     -Pandroid.testInstrumentationRunnerArguments.ntpValuesIn=/data/local/tmp/ntp-7a/values_in.json)
 python3 contract/reference/gen_feed_corpus.py assemble --android ../NotTennaPod-Android \\
-    --device-out "../NotTennaPod-Android/parser/feed/build/outputs/connected_android_test_additional_output/debugAndroidTest/connected/AntennaPod-3.12.1-api36(AVD) - 16" \\
+    --device-out "../NotTennaPod-Android/parser/feed/build/outputs/connected_android_test_additional_output/debugAndroidTest/connected/{avd}(AVD) - 16" \\
     --feeds contract/vectors/feeds --values-in .work/feeds7a/values_in.json \\
     --values-out contract/vectors/feed_values.json --symbols-out contract/vectors/feed_date_symbols.json
 $ADB shell rm -rf /data/local/tmp/ntp-7a
@@ -1887,6 +2134,7 @@ def main():
     g.add_argument("--ios", default="../NotTennaPod-iOS")
     g.add_argument("--out", default="contract/vectors/feeds")
     g.add_argument("--values-in", default=".work/feeds7a/values_in.json")
+    g.add_argument("--generated-at", help="keep this generation time (YYYY-MM-DDTHH:MM:SSZ) when regenerating")
     a = sub.add_parser("assemble")
     a.add_argument("--android", default="../NotTennaPod-Android")
     a.add_argument("--device-out", required=True)

@@ -74,7 +74,7 @@ type Library struct {
 	V    *Version
 
 	inc uint64 // the account's incarnation it was published or served under (Cache)
-	pub uint64 // its publication's number in the Cache, 0 for a library made elsewhere
+	pub uint64 // its publication's number in the Cache, 0 for a library a test made
 }
 
 // AccountRecords returns the account's own records, with their fields.

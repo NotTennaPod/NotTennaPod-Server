@@ -7,11 +7,9 @@ package api
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/tls"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -26,7 +24,9 @@ import (
 	"time"
 
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/auth"
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/storage"
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/views/viewstest"
 )
 
 const (
@@ -95,10 +95,24 @@ type env struct {
 func withHasher(h *auth.Hasher) func(*Config) { return func(c *Config) { c.Hasher = h } }
 func withPublicURL(u string) func(*Config)    { return func(c *Config) { c.PublicURL = u } }
 
-// newEnv opens a fresh data directory with a setup code, as a first start does.
+// newEnv opens a data directory holding an empty store with a setup code.
+// The store is a migrated copy (viewstest.NewDataDir) and starts as a
+// restored empty database; no API obligation depends on that, and the tests
+// of the first start use newFreshEnv.
 func newEnv(t *testing.T, opts ...func(*Config)) *env {
 	t.Helper()
-	dir := t.TempDir()
+	return newEnvIn(t, viewstest.NewDataDir(t), opts...)
+}
+
+// newFreshEnv is newEnv on an empty directory: the store is created and
+// migrated by this start, for the tests of the first start itself.
+func newFreshEnv(t *testing.T, opts ...func(*Config)) *env {
+	t.Helper()
+	return newEnvIn(t, t.TempDir(), opts...)
+}
+
+func newEnvIn(t *testing.T, dir string, opts ...func(*Config)) *env {
+	t.Helper()
 	store, err := storage.Open(context.Background(), dir)
 	if err != nil {
 		t.Fatal(err)
@@ -419,15 +433,7 @@ func (r *response) cookie() *http.Cookie {
 
 // ---- domain helpers
 
-func newID() string {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		panic(err)
-	}
-	b[6] = b[6]&0x0f | 0x40
-	b[8] = b[8]&0x3f | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
-}
+func newID() string { return contract.NewUUID() }
 
 func device(name string, caps ...string) map[string]any {
 	if caps == nil {

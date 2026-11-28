@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/backupsched"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/feed"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/media"
@@ -145,8 +146,9 @@ func newMediaEnv(t *testing.T) *mediaEnv {
 	fetcher := feed.NewFetcher()
 	fetcher.AllowLoopback(func(string) bool { return true })
 	e := newEnv(t, withReads(t), func(c *Config) {
-		m, err := media.New(media.Config{Fetcher: fetcher, SpoolDir: filepath.Join(c.Store.Dir(), "media-spool"), DataDir: c.Store.Dir(),
-			NoTools: true, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		m, err := media.New(media.Config{Fetcher: fetcher, SpoolDir: filepath.Join(c.Store.Dir(), "media-spool"),
+			Headroom: func() int64 { return backupsched.Headroom(c.Store.Dir()) },
+			FFmpeg:   filepath.Join(t.TempDir(), "no-ffmpeg"), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}) // without conversions
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -373,22 +375,36 @@ func TestMediaAPI(t *testing.T) {
 	m.play(ep, m.web, nil).expect(http.StatusNotFound, "not_found")
 }
 
+// refreshUntil asks for one refresh of the podcast, waits until an attempt
+// has answered that request (PROTOCOL §9.6: its done sequence reaches the
+// request's), and then requires done: a failed attempt answers a request
+// too, so the change itself is what is checked.
 func (m *mediaEnv) refreshUntil(podcast string, done func() bool) {
 	m.t.Helper()
+	r := refresh.New(m.srv.cfg.Protocol, refresh.Config{Fetcher: m.fetcher})
+	ctx, cancel := context.WithCancel(context.Background())
+	r.Start(ctx)
+	defer func() { cancel(); r.Stop() }()
+	asked, err := r.Request(ctx, m.account, podcast)
+	if err != nil || len(asked) != 1 || asked[0].RequestSeq == 0 {
+		m.t.Fatalf("the refresh request: %+v %v", asked, err)
+	}
 	deadline := time.Now().Add(20 * time.Second)
-	for !done() {
-		if time.Now().After(deadline) {
-			m.t.Fatal("the refresh did not bring the change")
-		}
-		r := refresh.New(m.srv.cfg.Protocol, refresh.Config{Fetcher: m.fetcher})
-		ctx, cancel := context.WithCancel(context.Background())
-		r.Start(ctx)
-		if _, err := r.Request(ctx, m.account, podcast); err != nil {
+	for {
+		st, err := r.Status(ctx, m.account, []string{podcast}, nil)
+		if err != nil {
 			m.t.Fatal(err)
 		}
-		time.Sleep(100 * time.Millisecond)
-		cancel()
-		r.Stop()
+		if len(st) == 1 && st[0].DoneSeq >= asked[0].RequestSeq {
+			break
+		}
+		if time.Now().After(deadline) {
+			m.t.Fatalf("no attempt answered the refresh request: %+v", st)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !done() {
+		m.t.Fatal("the refresh did not bring the change")
 	}
 }
 

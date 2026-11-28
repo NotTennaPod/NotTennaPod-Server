@@ -408,7 +408,7 @@ class HybridChooser(object):
         ch = {"decision_type": dtype, "decision_id": gen.rand_uuid(r), "epoch": ep, "seq": sq}
         if dtype == rules.LAYOUT:
             ch["position_ids"] = [gen.rand_uuid(r) for _ in range(info["fresh"])]
-        elif dtype == rules.RESOLVED_ADD or (dtype == rules.ADMISSION and info.get("resolve")):
+        elif dtype == rules.ADMISSION and info.get("resolve"):
             ch["position_id"] = gen.rand_uuid(r)
             if info["random"]:
                 ch["draw"] = r.randint(0, info["size"])

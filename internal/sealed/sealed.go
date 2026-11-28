@@ -48,26 +48,10 @@ func LoadOrCreate(dir string) (*Box, error) {
 		if _, err := rand.Read(key); err != nil {
 			return nil, err
 		}
-		tmp := path + ".tmp"
-		f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err != nil {
+		// A start stopped while writing it leaves only a temporary file of
+		// its own name, removed when the data directory is next opened.
+		if err := private.WriteFile(path, key); err != nil {
 			return nil, err
-		}
-		if _, err := f.Write(key); err != nil {
-			f.Close()
-			return nil, err
-		}
-		if err := f.Sync(); err != nil {
-			f.Close()
-			return nil, err
-		}
-		f.Close()
-		if err := os.Rename(tmp, path); err != nil {
-			return nil, err
-		}
-		if d, err := os.Open(dir); err == nil {
-			_ = d.Sync()
-			d.Close()
 		}
 	} else if err != nil {
 		return nil, err

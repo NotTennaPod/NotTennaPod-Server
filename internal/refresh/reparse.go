@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/feed"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/ops"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/protocol"
@@ -143,7 +144,7 @@ func (r *Refresher) reparse(ctx context.Context, k storage.FeedResponseKey) erro
 					}
 				}
 			}
-			x := ops.ServerFetch{PodcastID: k.PodcastID, RefreshID: newRefreshID(), FetchTime: s.Now,
+			x := ops.ServerFetch{PodcastID: k.PodcastID, RefreshID: contract.NewUUID(), FetchTime: s.Now,
 				Feed: parsed, Bases: bases, Reparse: true, Namespace: c.Namespace}
 			x.Revisions = func(revs map[string]string) { s.Revisions = revs }
 			if err := ops.ApplyServerFetch(c, x); err != nil {

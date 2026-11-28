@@ -329,8 +329,6 @@ func foldEpisode(cs []Contribution, autoBarred bool) (EpisodeState, bool) {
 			if _, set := st.Status[c.Node]; !set {
 				st.Status[c.Node] = Status{Outcome: "applied"}
 			}
-		case KindResolvedAdd: // a start's add the server resolved
-			member(true, "", c.Node, false)
 		case KindSessionStart:
 			if e.QueueKey != "" { // its queue add: the device's bundle
 				member(true, "", c.Node, false)

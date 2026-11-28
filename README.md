@@ -11,15 +11,16 @@ server is unavailable.
 executable wire contract ([`contract/`](docs/CONTRACT.md)), durable storage,
 setup, accounts, sign-in and installations, sync, feed refresh and discovery,
 backups, restore and imports, the read API and browser client, the browser media
-relay and service operation. Integration acceptance with the real clients
+relay, the service page and the container image. Integration acceptance with the real clients
 ([PROTOCOL §16](docs/PROTOCOL.md#16-acceptance-scenarios)) is under way. On first start the server logs a setup code (also in `setup-code` in
 its data directory) that the first administrator enters to set it up.
 
 ## Stack
 
-Go, standard-library HTTP, and SQLite. Supported deployment targets are macOS and
-Linux on ARM64 and x86-64, and a Docker image for `linux/arm64` and `linux/amd64`
-([Running in Docker](docs/OPERATIONS.md#running-in-docker)). The language and
+Go, standard-library HTTP, and SQLite. A household runs the server as a Docker
+image for `linux/arm64` and `linux/amd64` ([Running in Docker](docs/OPERATIONS.md#running-in-docker));
+the binary also runs directly on macOS and Linux, for development and the clients'
+test harnesses. The language and
 protocol are independent of the phone platforms. [ARCHITECTURE](docs/ARCHITECTURE.md) describes the code layout and
 [OPERATIONS](docs/OPERATIONS.md) how to run the server for a household.
 
@@ -32,7 +33,7 @@ Go 1.27.1. A server that a browser can set up also needs Node 24 or later and np
 this directory:
 
 ```sh
-make check
+make short
 make build
 .work/bin/nottennapod-server -listen 127.0.0.1:8080 -data-dir .work/data
 curl --fail http://127.0.0.1:8080/healthz
@@ -102,76 +103,16 @@ of a stopped server's data directory (which it never writes) it checks the
 database's integrity, authenticates the archive and the sealed values with the
 directory's own keys as a restore does, verifies every account's log digest chain
 and runs the rebuild invariant, and names the account and the first divergence of
-anything that fails. `make check` never runs it.
+anything that fails. `make short`, `make medium` and `make full` never run it.
 
-`GO=/absolute/path/to/go make check` selects a local toolchain. Cross-compilation
-checks build portability; release readiness also requires runtime tests on Linux.
+`GO=/absolute/path/to/go make short` selects a local toolchain. `make cross-build`
+builds the binary for the platforms the image runs, `linux/arm64` and `linux/amd64`;
+release readiness also requires runtime tests on Linux.
 The external Go modules the server uses directly are the pure-Go SQLite driver
 `modernc.org/sqlite`, `golang.org/x/crypto` (Argon2) and `golang.org/x/text` (feed
 encodings).
 
-`make check` runs packages other than `internal/ops` with the race detector, then
-runs ops serially in bounded shards. Every invocation runs with `-count=1` and
-`-timeout 0`: no invocation has a time limit. Ops test names come from
-fresh compiled race and nonrace inventories, which must agree. All non-rule-parent tests run once under race;
-rule bodies are inventoried independently from shared vectors, Server testdata
-and any `NTP_RULE_CASES` directory. Exact, escaped selectors run each selected
-body once per recipe phase. Shards balance top-level test counts and rule arrival
-counts, with at most eight top-level tests or 24 rule bodies per shard (384
-arrivals, except a single larger case). Sharding changes no test assertion.
-
-Every runner phase retains raw Go JSON, stderr, commands and a fresh
-`coverage.json` under a unique `.work/check-ops/` directory, including on failure.
-Missing, extra or duplicate receipts, unexpected ops skips, empty selections,
-changed inputs and failed invocations fail the command. Repeated rule
-parents are setup receipts, separate from unique case-body receipts. A change to
-the rule parent's input-discovery algorithm fails explicitly until the runner's
-small source contract and roots are updated; adding files or cases to existing
-roots needs no runner change.
-
-The eight default load tests intentionally skip under race and then each run
-without race at their source defaults: unsubscribe scopes, clear/reset listening
-history, offline session upload, rebuild, identity rotation, long queue history,
-concentrated staged history and a queue edit's work as the history grows. The
-runner rejects their size/staging environment overrides. `TestQueueReplayMeasure` is a separate opt-in measurement; leave
-`NTP_QUEUE_MEASURE` unset for `make check`, and invoke it directly when needed.
-Other packages keep their platform, media and witness skips. Two groups skip or
-run smaller under race and then run without race at full size as the last steps:
-the 26,271-episode library of `TestCatalogRevisionsResultsUnchanged`
-(`internal/storage`), and the queue admission and rank placement budgets and
-oracles of `internal/storage` and `internal/importer` (`FULL_SIZE_TESTS` in the
-`Makefile`).
-
-The read model's tests (`internal/views`) run only under race in `make check`,
-and smaller there: the randomized commit sequences run a tenth of their steps
-(`internal/views/race_test.go`), and the single-goroutine tests at scale skip
-(`TestIncrementalEqualsFullBuildAtScale`, `TestApplyBudget`, `TestScreenBudget`,
-`TestBoundaryChangePagesAndBatches`, `TestTwoTabsAnchoredDeep`,
-`TestQueueSkipsHiddenPodcasts`, and the 49,908-episode part of
-`TestContinueWitnesses`). Run them in full without race after changing the read
-model:
-
-```sh
-go test -count=1 -timeout 0 ./internal/views
-```
-
-The power user's library is opt-in, also outside `make check`:
-
-```sh
-NTP_READMODEL_SCALE=1 go test -count=1 -timeout 0 -run '^(TestCacheElectionAtScale|TestCacheBroadChangesHeldState)$' ./internal/views
-NTP_READMODEL_SCALE=1 go test -count=1 -timeout 0 -run '^TestReadModelRandomCommits$' ./internal/api
-```
-
-Model/reference checks, randomized vectors, their reported `CONTRACT_SEED`, and
-fixed-seed recovery vectors remain downstream checks. The recovery phase retains
-its `rules_random_` subset and records the excluded input cases explicitly.
-
-The runner's focused selection and failure-path tests use a fake Go process,
-without compiling or executing the Server tests:
-
-```sh
-python3 -m unittest discover -s scripts -p 'test_check_ops.py'
-```
+[TESTING](docs/TESTING.md) gives the tests a change runs (the tests of what it touches and of every consumer) and the three wider runs, made only when asked: `make short` (the fundamentals, at most 20 minutes), `make medium` (everything at its default size, about 2 hours) and `make full` (everything, with the long race run and the long and power-user sizes, as before a release).
 
 ## Completion
 

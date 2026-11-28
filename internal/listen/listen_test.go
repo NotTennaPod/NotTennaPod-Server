@@ -59,9 +59,6 @@ func TestPlainHTTPOnlyOnLoopbackOrVerifiedTailscale(t *testing.T) {
 	if _, err := Check(ctx, "100.101.102.103:8080", unknown); err == nil || !strings.Contains(err.Error(), "cannot be checked") {
 		t.Errorf("an unverifiable Tailscale address: %v", err)
 	}
-	if got := parseAddrs("100.101.102.103\nfd7a:115c:a1e0::1\n"); len(got) != 2 {
-		t.Errorf("parse %v", got)
-	}
 }
 
 func writeCert(t *testing.T, dir, name string, serial int64, notAfter time.Time) (string, string) {

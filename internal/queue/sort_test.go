@@ -88,7 +88,10 @@ func TestSmartShuffleMatchesAndroid(t *testing.T) {
 	}
 }
 
-func TestRekeyKeepsALongestIncreasingRun(t *testing.T) {
+// Materialize over random candidate keys, every member with one: the keys
+// increase, the order is the replay's, and exactly a longest increasing run of
+// the candidates keeps its keys and position IDs.
+func TestMaterializeKeepsALongestIncreasingRun(t *testing.T) {
 	r := rand.New(rand.NewPCG(5, 6))
 	newID := func() [16]byte {
 		var u [16]byte
@@ -98,49 +101,56 @@ func TestRekeyKeepsALongestIncreasingRun(t *testing.T) {
 		return u
 	}
 	for trial := 0; trial < 200; trial++ {
-		// A queue of random keys, in key order; then a random sorted order.
+		// A queue of random keys, in key order; then a random replay order.
 		n := 1 + r.IntN(30)
-		var ps []Placed
+		order := make([]Entry, n)
+		cands := map[Entry]Candidate{}
 		var low *contract.QueueKey
-		for i := 0; i < n; i++ {
+		for i := range order {
 			u := newID()
 			k, err := contract.QueueKeyBetween(low, nil, u)
 			if err != nil {
 				t.Fatal(err)
 			}
-			ps = append(ps, Placed{Item: Item{EpisodeID: fmt.Sprint(i)}, Key: k, PositionID: u})
-			low = &ps[len(ps)-1].Key
+			order[i] = Entry(fmt.Sprint(i))
+			cands[order[i]] = Candidate{Key: k, PositionID: u, OK: true}
+			low = &k
 		}
-		r.Shuffle(len(ps), func(i, j int) { ps[i], ps[j] = ps[j], ps[i] })
-		out, err := Rekey(ps, newID)
+		r.Shuffle(n, func(i, j int) { order[i], order[j] = order[j], order[i] })
+		out, err := Materialize(order, cands, newID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		kept := 0
-		for i := range out {
-			if i > 0 && contract.CompareQueueKeys(out[i-1].Key, out[i].Key) >= 0 {
+		for i, a := range out {
+			if i > 0 && contract.CompareQueueKeys(out[i-1].Key, a.Key) >= 0 {
 				t.Fatalf("trial %d: keys not increasing at %d", trial, i)
 			}
-			if out[i].EpisodeID != ps[i].EpisodeID {
+			if a.Entry != order[i] {
 				t.Fatalf("trial %d: order changed", trial)
 			}
-			if contract.CompareQueueKeys(out[i].Key, ps[i].Key) == 0 && out[i].PositionID == ps[i].PositionID {
+			c := cands[a.Entry]
+			same := contract.CompareQueueKeys(a.Key, c.Key) == 0 && a.PositionID == c.PositionID
+			if same != a.Kept {
+				t.Fatalf("trial %d: member %d reports kept %v, its key kept %v", trial, i, a.Kept, same)
+			}
+			if same {
 				kept++
 			}
 		}
-		if want := lisLength(ps); kept != want {
+		if want := lisLength(order, cands); kept != want {
 			t.Fatalf("trial %d: kept %d keys, longest increasing run %d", trial, kept, want)
 		}
 	}
 }
 
-func lisLength(ps []Placed) int {
-	best := make([]int, len(ps))
+func lisLength(order []Entry, cands map[Entry]Candidate) int {
+	best := make([]int, len(order))
 	longest := 0
-	for i := range ps {
+	for i := range order {
 		best[i] = 1
 		for j := 0; j < i; j++ {
-			if contract.CompareQueueKeys(ps[j].Key, ps[i].Key) < 0 && best[j]+1 > best[i] {
+			if contract.CompareQueueKeys(cands[order[j]].Key, cands[order[i]].Key) < 0 && best[j]+1 > best[i] {
 				best[i] = best[j] + 1
 			}
 		}

@@ -26,7 +26,6 @@ func registerAdmits(r *protocol.Registry) {
 	r.RegisterAdmit("episode.merge", admitEpisodeMerge)
 	r.RegisterAdmit("episode.occurrence_mapping", admitOccurrenceMapping)
 	r.RegisterAdmit("podcast.merge", admitPodcastMerge)
-	r.RegisterAdmit("queue.resolved_add", admitResolvedAdd)
 	r.RegisterAdmit("queue.layout", admitLayout)
 	r.RegisterAdmit("podcast.resolution", admitProvisionalResolution)
 	r.RegisterAdmit("import.podcast", admitImportPodcast)

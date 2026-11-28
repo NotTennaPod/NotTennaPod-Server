@@ -36,7 +36,4 @@ func TestTheOffsetMovesOnlyTheWallClock(t *testing.T) {
 			t.Errorf("offset %v: Elapsed moved %v over a wait of %v", offset, d, waited)
 		}
 	}
-	if System() != Offset(0) {
-		t.Error("System() is not the unmoved clock")
-	}
 }

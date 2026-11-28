@@ -46,12 +46,7 @@ func serverHosts(address, publicURL string, allow hostList, tailscale string) *h
 		names = append(names, u.Host)
 	}
 	return httpserver.NewHosts(names, func(ctx context.Context) ([]netip.Addr, string, error) {
-		bin, err := tailscale, error(nil)
-		if bin == "" {
-			bin, err = listen.FindTailscale()
-		} else {
-			bin, err = listen.ResolveTool(bin) // run the verified file, not the spelling
-		}
+		bin, err := listen.TailscaleCommand(tailscale) // the verified file, not the spelling
 		if err != nil {
 			return nil, "", err
 		}

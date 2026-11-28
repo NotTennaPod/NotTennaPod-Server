@@ -3,7 +3,6 @@ package ops
 import (
 	"fmt"
 	"os"
-	"regexp"
 	"strconv"
 	"testing"
 	"time"
@@ -16,31 +15,14 @@ import (
 // test environment and rule vector (rebuildtest.Check).
 func checkRebuild(t testing.TB, svc *protocol.Service, account string) {
 	t.Helper()
-	rebuildtest.Check(t, svc, account, nil)
-}
-
-// effectRef is the episode reference in stored contribution effects. Data in
-// the upgrade fixtures has none, and a rebuild writes it, so their derived
-// state is compared without it; no stored data needs a backfill.
-var effectRef = regexp.MustCompile(`"ref":\{[^{}]*\},?`)
-
-// registeredBy is the episode's registering node the queue replay added
-// (migration 0023, no backfill); a rebuild writes it.
-var registeredBy = regexp.MustCompile(` registered_by=\S*`)
-
-// checkRebuildUpgraded is the rebuild invariant for the upgrade fixtures.
-func checkRebuildUpgraded(t testing.TB, svc *protocol.Service, account string) {
-	t.Helper()
-	rebuildtest.Check(t, svc, account, func(row string) string {
-		return registeredBy.ReplaceAllString(effectRef.ReplaceAllString(row, ""), "")
-	})
+	rebuildtest.Check(t, svc, account)
 }
 
 func describeRebuild(r protocol.RebuildReport) string { return rebuildtest.Describe(r) }
 
 // The rebuild holds the account's write transaction (PROTOCOL §6.11), so its cost
 // matters: an account of listening sessions, favorites and queue changes,
-// pushed in small batches as phones push them, with resolved adds at random
+// pushed in small batches as phones push them, with play bundles at varying
 // places and keep-sorted sort results. NTP_REBUILD_LOAD sets the number of
 // facts (default 2,000), NTP_REBUILD_EPISODES the episodes they are spread
 // over (default 100), NTP_REBUILD_STAGING the staging threshold (-1: in
@@ -71,9 +53,6 @@ func TestRebuildLoad(t *testing.T) {
 	q.svc.StagingThreshold = staging
 	a, b := q.device("A"), q.device("B")
 	q.seed(t, a, titles[:min(10, episodes)]...)
-	q.pushOK(t, a, q.policy(a, map[string]any{"enqueue_location": "random"}), "applied")
-	// B plays without the queue capability: its starts get resolved adds.
-	q.setCapabilities(t, b, `["favorites","history","inbox","statistics"]`)
 	facts, pushes := 0, 0
 	var pushTime time.Duration
 	push := func(d *device, batch []map[string]any) {
@@ -100,7 +79,18 @@ func TestRebuildLoad(t *testing.T) {
 		}
 		s := newID()
 		q.clock += minute
-		batch := []map[string]any{q.lfactRef(d, "session.start", ref, start(s, 0, true))}
+		st := start(s, 0, true)
+		if d == b {
+			// B's plays queue their episode with a bundle: at the start, at the
+			// end or after another episode.
+			k, id := keyBetween(t, "", "")
+			at := []map[string]any{atStart(), atEnd(), q.after(titles[(i+1)%episodes])}[(i/3)%3]
+			if episodes == 1 {
+				at = atEnd()
+			}
+			st["queue_bundle"] = map[string]any{"key": k, "position_id": id, "place": at}
+		}
+		batch := []map[string]any{q.lfactRef(d, "session.start", ref, st)}
 		for o := int64(1); o <= 20; o++ {
 			q.clock += minute
 			batch = append(batch, q.lfactRef(d, "session.checkpoint", ref, checkpoint(s, o, o*minute, minute)))

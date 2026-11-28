@@ -5,8 +5,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
-	"net/url"
-	"strconv"
 
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/feed"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/media"
@@ -79,18 +77,10 @@ func (s *Server) dropEndedMediaSessions(ctx context.Context) {
 	})
 }
 
-// checkCaller checks the caller again in a read of its own, for work that
-// reads nothing from the database (a token's status, a verification).
-func (req *request) checkCaller() error {
-	return req.read(func(*storage.ReadTx) error { return nil })
-}
-
 // mediaFail writes a media error in PROTOCOL §10 form, its message in
 // Android's wording; the label is in the token's status.
 func (req *request) mediaFail(e *media.Error) (int, any, error) {
-	if e.RetryAfter > 0 {
-		req.w.Header().Set("Retry-After", strconv.FormatInt(e.RetrySeconds(), 10))
-	}
+	e.SetRetryAfter(req.w.Header())
 	writeJSON(req.w, nil, e.Status, e.Body()) // media responses are never compressed
 	return 0, streamed{}, nil
 }
@@ -202,31 +192,17 @@ func (req *request) feedCredentials(p *views.PodcastItem) (*feed.Credentials, er
 	if err != nil {
 		return nil, nil // as the refresh does: without credentials the publisher says what it wants
 	}
-	c := &feed.Credentials{Revision: id}
-	c.Username, _ = v["username"].(string)
-	c.Password, _ = v["password"].(string)
-	if list, ok := v["approved_origins"].([]any); ok {
-		c.ApprovedOrigins = []string{}
-		for _, o := range list {
-			if s, ok := o.(string); ok {
-				c.ApprovedOrigins = append(c.ApprovedOrigins, s)
-			}
-		}
-		return c, nil
-	}
-	var credURL string
-	err = svc.ServerCommit(req.ctx, account, func(ac *protocol.ApplyContext) error {
-		var err error
-		credURL, err = ops.CredentialURL(ac, p.ID)
-		return err
+	// The URL set with the secret is read only for a secret without approved
+	// origins; a failure to read it is the request's error.
+	return feed.SecretCredentials(id, v, func() (string, error) {
+		var credURL string
+		err := svc.ServerCommit(req.ctx, account, func(ac *protocol.ApplyContext) error {
+			var err error
+			credURL, err = ops.CredentialURL(ac, p.ID)
+			return err
+		})
+		return credURL, err
 	})
-	if err != nil {
-		return nil, err
-	}
-	if u, err := url.Parse(credURL); err == nil && u.Host != "" {
-		c.ApprovedOrigins = []string{feed.Origin(u)}
-	}
-	return c, nil
 }
 
 func (req *request) mediaGet() (int, any, error) {
@@ -245,19 +221,8 @@ func (req *request) mediaGet() (int, any, error) {
 // sent: again from a new snapshot if a purge made the library invalid
 // meanwhile (views.Cache.Valid).
 func (req *request) resolve(find func(lib *views.Library) error) error {
-	for range 3 {
-		lib, h, err := req.admitted(nil)
-		if err != nil {
-			return err
-		}
-		err = find(lib)
-		valid := req.s.libraries.Valid(req.principal.accountID(), lib)
-		h.Release()
-		if valid {
-			return err
-		}
-	}
-	return errBusy
+	_, _, err := req.screen(nil, func(lib *views.Library) (int, any, error) { return 0, nil, find(lib) })
+	return err
 }
 
 // mediaToken finds the session's token and re-checks it: the episode must

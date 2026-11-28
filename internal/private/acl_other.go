@@ -7,8 +7,7 @@ import (
 	"syscall"
 )
 
-// The server runs as a service only on macOS and Linux; elsewhere ACLs are
-// not checked.
+// The server runs on macOS and Linux; elsewhere ACLs are not checked.
 
 func aclOf(*os.File) ([]ace, error)        { return nil, nil }
 func aclAt(string) ([]ace, error)          { return nil, nil }

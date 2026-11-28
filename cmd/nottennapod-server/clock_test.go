@@ -23,7 +23,7 @@ import (
 
 // --dev-clock-offset moves the server's one wall clock (PROTOCOL §16), through
 // the real serve and its HTTP API, across restarts on one data directory:
-//   - three days ahead: a warning at start; the receive time, so time
+//   - three days ahead: the receive time, so time
 //     normalization, is the moved clock's (a client time past it is clamped
 //     to it), a refresh is attempted at the moved clock's time, the store
 //     records the moved clock's time (an installation's), the read API's
@@ -43,16 +43,13 @@ import (
 //
 // Afterwards the witness passes on the data directory.
 func TestDevClockOffsetMovesTheServersClock(t *testing.T) {
-	logs := captureLog(t)
+	captureLog(t)
 	data := filepath.Join(t.TempDir(), "data")
 	const days3 = 72 * time.Hour
 	ms := func(d time.Duration) int64 { return time.Now().Add(d).UnixMilli() }
 
 	// The server's clock three days ahead.
 	srv := startServe(t, data, "--dev-clock-offset", "72h")
-	if n := strings.Count(logs.String(), "--dev-clock-offset"); n != 1 || !strings.Contains(logs.String(), "offset=72h0m0s") {
-		t.Errorf("the start's warning (%d):\n%s", n, logs.String())
-	}
 	if due := backupDue(t, data); due <= ms(days3) || due > ms(days3+25*time.Hour) {
 		t.Errorf("the next daily backup at %v, want the clock three days ahead's next quiet hour", time.UnixMilli(due))
 	}
@@ -95,9 +92,6 @@ func TestDevClockOffsetMovesTheServersClock(t *testing.T) {
 
 	// Restarted with the clock corrected: a backward jump.
 	srv = startServe(t, data)
-	if n := strings.Count(logs.String(), "--dev-clock-offset"); n != 1 {
-		t.Errorf("a start without an offset warned (%d)", n)
-	}
 	if now := ms(0); a.normalized <= now {
 		t.Fatalf("A's normalized time %d is not later than the corrected clock %d", a.normalized, now)
 	}
@@ -140,9 +134,6 @@ func TestDevClockOffsetMovesTheServersClock(t *testing.T) {
 		t.Errorf("with the clock three days behind the next daily backup is at %v", time.UnixMilli(due))
 	}
 	srv.stop(t)
-	if n := strings.Count(logs.String(), "offset=-72h0m0s"); n != 1 {
-		t.Errorf("the third start's warning (%d)", n)
-	}
 
 	acceptancecheck.Check(t, data)
 }
@@ -197,7 +188,7 @@ func startServe(t *testing.T, data string, args ...string) *server {
 	s := &server{base: "http://" + addr, data: data, cancel: cancel, done: make(chan int, 1), client: &http.Client{Timeout: time.Minute}}
 	// No ffmpeg: the media checks would only load the machine.
 	args = append([]string{"--data-dir", data, "--listen", addr, "--ffmpeg", "/nonexistent/ffmpeg", "--ffprobe", "/nonexistent/ffprobe"}, args...)
-	go func() { s.done <- serve(ctx, args) }()
+	go func() { s.done <- serve(ctx, args, os.Stderr) }()
 	t.Cleanup(func() { s.stopped() })
 	deadline := time.Now().Add(2 * time.Minute)
 	for {

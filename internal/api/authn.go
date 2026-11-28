@@ -379,8 +379,15 @@ func (req *request) afterAuthentication(e endpoint) error {
 	}
 	if renewed && req.principal.viaWeb {
 		// The browser keeps the cookie only for its Max-Age: renew it with
-		// the session, under the name it came in.
-		req.setSessionCookie(req.principal.cookie, req.principal.secret)
+		// the session, under the name it came in. A session an earlier
+		// server issued moves to a cookie of its own (one name still holds
+		// one session) and its legacy cookie is cleared.
+		if req.principal.cookie == legacySessionCookie {
+			req.issueSessionCookie(req.principal.secret)
+			req.clearCookie(legacySessionCookie)
+		} else {
+			req.setSessionCookie(req.principal.cookie, req.principal.secret)
+		}
 	}
 	return nil
 }
@@ -423,4 +430,10 @@ func (req *request) recheck(cred storage.Credential, err error) (storage.Credent
 		return storage.Credential{}, fail(http.StatusConflict, "installation_superseded", "This installation was replaced; use its successor.")
 	}
 	return cred, nil
+}
+
+// checkCaller checks the caller again in a read of its own, for work that
+// reads nothing from the database (a token's status, a verification).
+func (req *request) checkCaller() error {
+	return req.read(func(*storage.ReadTx) error { return nil })
 }

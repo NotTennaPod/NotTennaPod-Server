@@ -1134,7 +1134,7 @@ func (r *rebuilder) DecisionID(kind string) string {
 	if !r.recovery {
 		r.mismatch("a %s ID drawn for %s without a recorded choice", kind, describe(d))
 	}
-	return randomUUID()
+	return contract.NewUUID()
 }
 
 // PositionID serves the current decision's next fresh position ID.

@@ -3,7 +3,7 @@
 Written only from docs/PROTOCOL.md and docs/CONTRACT.md ("Rule vectors"), never from the
 Go code: subscriptions, generations and episode state (§7.1–§7.3), listening sessions,
 position ownership, completion, last played, history and statistics (§8), the queue's
-membership, operations, policy and `queue.resolved_add` decisions (§7.6), and copied
+membership, operations, policy and server-resolved filing placements (§7.6), and copied
 installations: receipt order, chain positions and derived authors, `installation.fork`,
 session continuations, save identities, the save tree, cuts and claims (§6.10, §8.5).
 Standard library only; reuses ntp_contract for canonical JSON, IDs, URL normalization,
@@ -187,7 +187,6 @@ ENQUEUE_LOCATIONS = ("back", "front", "after_current", "random")
 QUEUE_REMOVE_REASONS = ("user", "download_deleted")
 SORT_ORDERS = qs.SORT_ORDERS
 DEFAULT_QUEUE_POLICY = {"enqueue_location": "back", "keep_sorted": False, "sort_order": "date_new_old"}
-RESOLVED_ADD = "queue.resolved_add"
 # PROTOCOL §7.6: the keys the server publishes for the replay's order (it replaces
 # `queue.sort_result`, which is not a decision type).
 LAYOUT = "queue.layout"
@@ -219,7 +218,7 @@ IMPORT_EPISODE = "import.episode"
 IMPORT_MANIFEST = "import.manifest"
 IMPORT_DECISIONS = (IMPORT_PODCAST, IMPORT_EPISODE, IMPORT_MANIFEST)
 IMPORT_STATES = ("subscribed", "not_subscribed", "archived")
-DECISION_TYPES = (RESOLVED_ADD, LAYOUT) + CATALOG_DECISIONS + SUBSCRIPTION_DECISIONS + IMPORT_DECISIONS
+DECISION_TYPES = (LAYOUT,) + CATALOG_DECISIONS + SUBSCRIPTION_DECISIONS + IMPORT_DECISIONS
 # PROTOCOL §6.11: identity decisions never split anything; equivalents are unified by a merge.
 UNIFIED_BY = (ALIAS, RESOLUTION) + IDENTITY_DECISIONS
 # PROTOCOL §9.7: two dates "more than 7 days apart" are different releases.
@@ -1410,8 +1409,8 @@ def _check_subscription_decision_body(obj):
 
 
 def _decision_place(v, what):
-    """A server-resolved `place` (PROTOCOL §7.6: server-resolved adds and server
-    filings carry it in the decision). CHOICE: an `after` anchor is the server's own
+    """A server-resolved `place` (PROTOCOL §7.6: a server filing carries it in its
+    decision). CHOICE: an `after` anchor is the server's own
     reference to a queued episode, `{episode_id, generation_id}`."""
     if not isinstance(v, dict) or "kind" not in v:
         raise _Invalid("%s is not a place" % what)
@@ -2088,6 +2087,10 @@ class Engine(object):
         # "manifest": decision ID}) and the PROTOCOL §7.6 diagnostics (anchors with no entry).
         self.qsteps = {}
         self.recorded = {}
+        # The sort values each live receipt answered (PROTOCOL §7.6; op -> list): what the
+        # device saw at acceptance. A later recovered original receipt replaces `recorded`
+        # for the replay, never what the live push answered (docs/CONTRACT.md, "Sort values").
+        self.live_values = {}
         self.fixed_values = fixed_values
         self.has_child = set()
         # PROTOCOL §7.6: the published key of each scope, its latest key write
@@ -2400,6 +2403,9 @@ class Engine(object):
                     given = self.fixed_values.get(op)
                 if given:
                     self.recorded[op] = copy.deepcopy(given)
+            if not recovery and op in self.recorded:
+                # What this push answered (a replay's: its persisted receipt's).
+                self.live_values[op] = copy.deepcopy(self.recorded[op])
         self._after_placement(op, moved)
 
     def _receipt(self, arrival, recovery, op):
@@ -3505,7 +3511,7 @@ class Engine(object):
             raise RuleInputError("the next supplied decision choice is not a %s: %s" % (dtype, ch))
         # An admission supplies a position ID (and a draw for `random`) exactly when
         # the server resolves its queue placement; refresh parts and moves supply nothing.
-        resolves = dtype == RESOLVED_ADD or (dtype == ADMISSION and info.get("resolve"))
+        resolves = dtype == ADMISSION and info.get("resolve")
         allowed = {"decision_type", "decision_id", "epoch", "seq"}
         if dtype == LAYOUT:
             allowed |= {"position_ids"}
@@ -3536,7 +3542,7 @@ class Engine(object):
                                      % info["fresh"])
         elif resolves:
             if not c.is_uuid(ch.get("position_id")):
-                raise RuleInputError("a resolved add supplies its position_id")
+                raise RuleInputError("a resolved placement supplies its position_id")
             if info["random"]:
                 d = ch.get("draw")
                 if not _is_plain_int(d) or not 0 <= d <= info["size"]:
@@ -3615,7 +3621,7 @@ class Engine(object):
         observed. CHOICE: that frontier is the set of admitted nodes holding a queue
         membership or position contribution in any episode scope of the account (queue
         facts, play starts with a bundle, ends, finalizations and leaves carrying a
-        completion or skip removal, resolved adds), minus those having such a node as
+        completion or skip removal, queue filings), minus those having such a node as
         descendant; the trigger is always listed."""
         return sorted(set(q for q in self.qnodes if q not in self.qflag) | {trigger}, key=_bkey)
 
@@ -3659,24 +3665,6 @@ class Engine(object):
         self.created.append(copy.deepcopy(obj))
         self._admit_decision(obj)
         return obj
-
-    def _make_resolved_add(self, start, ref):
-        """PROTOCOL §7.6: the start of a client without the queue
-        capability, for an episode not in the queue at acceptance: the server resolves the
-        add once from the account's enqueue location, as a phone without current episode or
-        download state would (`back` and `after_current` are the end, `front` the start,
-        `random` a drawn index i in [0, size]: 0 is the start, else after the queue's
-        (i-1)th episode, the tail too), records the `place`, a key prediction between its
-        neighbours' keys and the canonical sort values (PROTOCOL §7.6). The add is the start's own
-        queue effect, a replay step at the start's place (under keep-sorted the replay
-        sorts there; no sort result is recorded)."""
-        loc, cur = self._policy_now()["enqueue_location"], self._current_queue()
-        ch = self._choice(RESOLVED_ADD, {"random": loc == "random", "size": len(cur)})
-        place, key = self._resolve_place(loc, cur, ch)
-        E, G = ref["episode_id"], ref["generation_id"]
-        self._new_decision(RESOLVED_ADD, start, ch, {"trigger": start, "enqueue_location": loc},
-                           {"episode_id": E, "generation_id": G, "key": key, "position_id": ch["position_id"],
-                            "place": place, "values": self._values_list([(E, G)], start)})
 
     @staticmethod
     def _resolve_place(loc, cur, ch):
@@ -3840,8 +3828,8 @@ class Engine(object):
 
     def _replay_steps(self):
         """The queue commands in the deterministic order (PROTOCOL §7.6): facts at their own place;
-        a filing at its proposal's place (the server's own admission at its own); a resolved
-        add at its start's; the import at its manifest's; the account's `sorting` writes.
+        a filing at its proposal's place (the server's own admission at its own); the import
+        at its manifest's; the account's `sorting` writes.
         CHOICE: several steps at one place (two admissions of one proposal) keep their
         decisions' rank order, after the place's own fact."""
         steps = []
@@ -3855,8 +3843,6 @@ class Engine(object):
                 place = o["result"]["proposal_id"] or did
                 if place in self.rank:
                     steps.append((self.rank[place], 1, d["rank"], "admission", did))
-            elif t == RESOLVED_ADD and self._effective(did) and o["subject"] in self.rank:
-                steps.append((self.rank[o["subject"]], 1, d["rank"], "resolved", did))
             elif t == IMPORT_MANIFEST and self._effective(did) and self._import_complete(did):
                 steps.append((self.rank[did], 1, d["rank"], "import", did))
         for ct in self._sorted(("account",)):
@@ -3885,7 +3871,7 @@ class Engine(object):
         if kind == "fact":
             return self._map_values(self.recorded.get(x))
         o = self.decisions[x]["obj"]
-        if kind in ("admission", "resolved"):
+        if kind == "admission":
             return self._map_values(o["result"].get("values"))
         lst = []
         for did in self.imports.get(o["inputs"]["import_id"], {}).get("episodes", ()):
@@ -3978,7 +3964,7 @@ class Engine(object):
         PROTOCOL §7.6 executes them; with `snapshots` (a list) it appends a copy of
         the state before each step it runs (snapshots).
 
-        * add, restore, play bundle, filing, resolved add, import: only the members not in
+        * add, restore, play bundle, filing, import: only the members not in
           the queue immediately before the step are placed (taken out, inserted at `place`
           in their requested order); a member that does not apply (an automatic add an
           explicit decision suppresses, a losing admission, a closed generation) leaves a
@@ -4115,7 +4101,7 @@ class Engine(object):
           fact comes first, then its decisions, then the layout. Neither the replay's
           command order nor the arrival order is the rank.
         * Which members write: a placement step (an add, a restore, a play bundle, a
-          filing, a resolved add, the import) writes only for the members it actually
+          filing, the import) writes only for the members it actually
           places, absent from the queue immediately before the step as the replay decides
           (an add or restore member already in the queue, or an automatic filing that does
           not apply, writes nothing); a move or run move writes for every member that
@@ -4125,7 +4111,7 @@ class Engine(object):
           writes nothing; a replaced receipt's writes are the original receipt's (the
           archive holds the fact at its original position); a recorded layout is an
           independent write.
-        * Scopes: device keys and resolved-add, filing and import keys route through their
+        * Scopes: device keys and filing and import keys route through their
           references and decision scopes (_ref_key, _decision_key), through merges; a
           layout's keys stay on their exact (episode, generation); generation classes stay
           separate; an import writes only when its single step places its members (PROTOCOL §7.6).
@@ -4170,7 +4156,7 @@ class Engine(object):
             if t == LAYOUT:
                 for m in res["members"]:
                     put((m["episode_id"], m["generation_id"]), pos, m["key"], m["position_id"])
-            elif (t == ADMISSION and res["action"] == "queue") or t == RESOLVED_ADD:
+            elif t == ADMISSION and res["action"] == "queue":
                 k = self._decision_key(res["episode_id"], res["generation_id"])
                 if (did, k) in placed:
                     put(k, pos, res["key"], res["position_id"])
@@ -4257,8 +4243,7 @@ class Engine(object):
 
     def _admit_decision(self, obj):
         """Admits a decision (created here, or recovered): a causal node with its
-        dependencies as edges, its contributions (a resolved add: the start's own queue
-        effect, contributed under the start's node in the started episode's scope; a layout:
+        dependencies as edges, its contributions (a layout:
         the published keys of the scopes it lists; the import's decisions), and the refolds
         of every scope a competitor of the same subject touches (only the smallest rank is
         effective; layouts never compete: they are materializations, PROTOCOL §7.6)."""
@@ -4266,9 +4251,8 @@ class Engine(object):
         dtype = obj["decision_type"]
         self._insert_node(did, obj["normalized_time"], obj["dependencies"])
         # Queue membership/position nodes (PROTOCOL §7.6). CHOICE (PROTOCOL §9.4): an admission
-        # whose filing is a queue add counts, as a resolved add does; refresh parts and
-        # moves do not.
-        if dtype in (LAYOUT, RESOLVED_ADD) or (dtype == ADMISSION and obj["result"]["action"] == "queue") or (
+        # whose filing is a queue add counts; refresh parts and moves do not.
+        if dtype == LAYOUT or (dtype == ADMISSION and obj["result"]["action"] == "queue") or (
                 dtype == IMPORT_EPISODE and "queue_key" in obj["result"]):
             self._mark_queue_node(did)
         self.decisions[did] = {"obj": obj, "rank": (obj["epoch"], obj["seq"], _bkey(did))}
@@ -4285,13 +4269,6 @@ class Engine(object):
             self.pub_dirty = True  # its keys are key writes (PROTOCOL §7.6)
         elif dtype in IMPORT_DECISIONS:
             self._admit_import(obj)
-        elif dtype == RESOLVED_ADD:
-            r = obj["result"]
-            E, G = self._route_scope(r["episode_id"], r["generation_id"])
-            self._add(("episode", E, G),
-                      _Contribution(obj["subject"], "q_resolved", G,
-                                    {"key": r["key"], "pid": r["position_id"], "decision": did},
-                                    orig=r["episode_id"]))
         elif dtype == CATALOG_REFRESH:
             self._admit_refresh(obj)
         elif dtype == ADMISSION:
@@ -4325,8 +4302,6 @@ class Engine(object):
         t, r = o["decision_type"], o["result"]
         if t == LAYOUT:
             return set(m["episode_id"] for m in r["members"]), set()
-        if t == RESOLVED_ADD:
-            return {r["episode_id"]}, set()
         if t == IMPORT_PODCAST:
             return set(), {r["podcast_id"]}
         if t == IMPORT_EPISODE:
@@ -4517,8 +4492,7 @@ class Engine(object):
 
     def _admit_admission(self, obj):
         """PROTOCOL §9.4: the one filing of an episode in a generation. It acts at its place with
-        that place as its writes' origin: a device proposal's own node (as a resolved add
-        acts at its start), or, for the server's own discovery, the
+        that place as its writes' origin: a device proposal's own node, or, for the server's own discovery, the
         admission itself. Every contribution names the admission, so only the effective
         one (the smallest rank of its subject, PROTOCOL §9.5) takes effect.
 
@@ -4662,13 +4636,6 @@ class Engine(object):
             return
         if subj not in deps or ((sf is None or not sf["admitted"]) and subj not in self.prio):
             raise RuleInputError("the subject must be an admitted trigger among the dependencies")
-        if obj["decision_type"] == RESOLVED_ADD:
-            st = sf["fact"] if sf is not None else None
-            r = obj["result"]
-            if st is None or st["type"] != "session.start":
-                raise RuleInputError("a resolved add's subject is the start of the episode it adds")
-            # CHOICE: the episode is not compared with the start's: it is where the
-            # start routed when the add was resolved, which recovery may reach only later.
         self._admit_decision(copy.deepcopy(obj))
 
     # -- PROTOCOL §6.11: recovery ------------------------------------------------------
@@ -5009,8 +4976,6 @@ class Engine(object):
         elif t not in CATALOG_DECISIONS + IMPORT_DECISIONS + (LAYOUT,):
             if subj not in deps or ((sf is None or not sf["node"]) and subj not in self.ar_nodes):
                 raise RuleInputError("the subject must be an admitted trigger among the dependencies")
-            if t == RESOLVED_ADD and (sf is None or sf["arrival"]["fact"]["type"] != "session.start"):
-                raise RuleInputError("a resolved add's subject is the start of the episode it adds")
         rt = arrival.get("receive_time", obj["normalized_time"])
         if not _is_plain_int(rt) or abs(rt) > c.MAX_SAFE_INTEGER:
             raise RuleInputError("receive_time is not a safe integer")
@@ -5144,8 +5109,8 @@ class Engine(object):
             # stays pending until what it names arrives.
             if w[1] == "fact":
                 self._rebuild_run(inner, w)
-        keep = ("ar_facts", "ar_dec", "ar_nodes", "ar_rejected", "outcomes", "created", "transport", "narrivals",
-                "epoch", "high_water", "status_live", "status_logged", "stored", "fetch_pending", "_ctx", "archiving")
+        keep = ("ar_facts", "ar_dec", "ar_nodes", "ar_rejected", "outcomes", "live_values", "created", "transport",
+                "narrivals", "epoch", "high_water", "status_live", "status_logged", "stored", "fetch_pending", "_ctx", "archiving")
         saved = dict((k, self.__dict__[k]) for k in keep)
         rids = self.refresh_ids
         self.__dict__.clear()
@@ -6318,14 +6283,9 @@ class Engine(object):
                 # The started episode's add (membership in, its key prediction) under the
                 # start's node (PROTOCOL §7.6); its place is the replay's (PROTOCOL §7.6).
                 self._add(key, self._ctb(op, "q_add", ref, {"key": bundle["key"], "pid": bundle["pid"]}))
+            # PROTOCOL §7.6: a start without a bundle, from any client, is the device's
+            # statement that the episode is queued: it adds nothing.
             self._refresh_episode(E)
-            if (typ == "session.start" and self._ctx is not None and self._ctx["live"] and bundle is None
-                    and "queue" not in self._ctx["caps"]):
-                # CHOICE: only a client without the queue capability gets a resolved add; a
-                # queue client's start without a bundle saw the episode queued.
-                mem = self.proj.get(("episode", E), {}).get("queue_membership")
-                if mem is None or not mem["in_queue"]:
-                    self._make_resolved_add(op, ref)
             if typ != "session.finalize":
                 # PROTOCOL §8: start, checkpoint and end are applied whenever admitted.
                 return _outcome(APPLIED)
@@ -6925,13 +6885,11 @@ class Engine(object):
     # -- folds -------------------------------------------------------------------
 
     def _sorted(self, key):
-        # PROTOCOL §7.6: a resolved add is folded at its start's place, right after the start's
-        # own effects (CHOICE: the same rank, after every other contribution of that node).
         # PROTOCOL §9.7: several effects of one node in one scope (a compound, after a merge or
         # mapping) apply membership effects before position-only effects, then by original
         # episode ID; otherwise in the order they were made.
-        return sorted(self.scopes.get(key, ()), key=lambda ct: (self.rank[ct.node], ct.kind == "q_resolved",
-                                                                ct.kind in _POSITION_ONLY, _bkey(ct.orig or "")))
+        return sorted(self.scopes.get(key, ()), key=lambda ct: (self.rank[ct.node], ct.kind in _POSITION_ONLY,
+                                                                _bkey(ct.orig or "")))
 
     def _live_contribution(self, ct):
         """False for a contribution of a catalog decision that is not the effective one of its
@@ -7452,13 +7410,6 @@ class Engine(object):
                 else:
                     f.status[n] = "wrote"
                 mem_events.append((n, True, True, None, None))
-            elif k == "q_resolved":
-                # The start's own queue effect (PROTOCOL §7.6), if its decision is the effective one.
-                d = ct.data
-                if self._effective(d["decision"]):
-                    if play == "new":
-                        play, det_play = "unplayed", n
-                    mem_events.append((n, True, True, None, None))
             elif k == "q_move":
                 f.status.setdefault(n, "wrote")  # a replay step only (it never writes membership)
             elif k == "q_remove":
@@ -7863,8 +7814,8 @@ class Engine(object):
             # Absent when the case makes no decision (older vectors have no member).
             out["decisions"] = self.created_decisions()
         # PROTOCOL §7.6: the canonical sort values the live receipts recorded (absent
-        # when none did).
-        sv = dict((op, copy.deepcopy(v)) for op, v in self.recorded.items() if v and op in self.outcomes)
+        # when none did), as each live push answered them.
+        sv = dict((op, copy.deepcopy(v)) for op, v in self.live_values.items() if v and op in self.outcomes)
         if sv:
             out["sort_values"] = sv
         return out

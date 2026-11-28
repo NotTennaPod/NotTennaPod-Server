@@ -14,13 +14,15 @@ const (
 	// allowed as long as the largest the API accepts.
 	bodyRate    = 32 << 10
 	bodyUnknown = 8 << 20
-	// WriteTimeout bounds an ordinary response from its first byte. Streams
-	// (events, media) set their own deadline before every write instead, so
-	// a healthy long stream is never cut.
-	WriteTimeout = 2 * time.Minute
 )
 
-var bodyGrace = 30 * time.Second // a variable for tests
+var (
+	bodyGrace = 30 * time.Second // a variable for tests
+	// WriteTimeout bounds an ordinary response from its first byte. Streams
+	// (events, media) set their own deadline before every write instead, so
+	// a healthy long stream is never cut. A variable for tests.
+	WriteTimeout = 2 * time.Minute
+)
 
 // bodyDeadline is the read deadline of a request body of length n (-1:
 // unknown).

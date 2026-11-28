@@ -13,7 +13,9 @@ import (
 // commit observer (viewstest.Main).
 func TestMain(m *testing.M) {
 	storage.AuditViewCaptureForTesting()
-	os.Exit(viewstest.Main(m))
+	code := viewstest.Main(m)
+	removeShapedFixtures()
+	os.Exit(code)
 }
 
 func TestReadModelObserverActive(t *testing.T) { viewstest.RequireActive(t) }

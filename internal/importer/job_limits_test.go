@@ -70,7 +70,8 @@ func TestOutOfRangeBackupFailsItsImport(t *testing.T) {
 			if done.Status != "failed" || done.Reason != "invalid_file: Feeds.id holds 9223372036854775807, a number out of range" {
 				t.Fatalf("an out-of-range backup: %+v", done)
 			}
-			good, gfp := fileOf(t, fixtureDB)
+			// The unmodified file: another fingerprint than the failed one's.
+			good, gfp := fileOf(t, firstJourney)
 			if done := waitFor(t, r, e.account, upload(t, r, e.account, good, gfp, "android_db").ImportID); done.Status != "published" {
 				t.Fatalf("the account after the failed import: %+v", done)
 			}
@@ -203,7 +204,7 @@ func TestUploadStaysWithinItsReservation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	data, fp := fileOf(t, fixtureDB)
+	data, fp := fileOf(t, firstJourney)
 	im, _, err := r.Reserve(ctx, allow, e.account, "android_db", fp, int64(len(data)), "a.db")
 	if err != nil {
 		t.Fatal(err)
@@ -357,7 +358,7 @@ func TestOneImportAtATime(t *testing.T) {
 		}
 		return StagingOpener(e.svc.Store)(ctx, dir)
 	}
-	first, ffp := fileOf(t, fixtureDB)
+	first, ffp := fileOf(t, firstJourney) // two accounts may import the same file
 	second, sfp := fileOf(t, firstJourney)
 	a := upload(t, r, e.account, first, ffp, "android_db")
 	b := upload(t, r, other, second, sfp, "android_db")
@@ -370,7 +371,7 @@ func TestOneImportAtATime(t *testing.T) {
 	if most.Load() != 1 {
 		t.Fatalf("%d imports staged at once", most.Load())
 	}
-	t.Cleanup(func() { rebuildtest.Check(t, e.svc, other, nil) })
+	t.Cleanup(func() { rebuildtest.Check(t, e.svc, other) })
 }
 
 // Feeds and imports note: a try's deadline covers staging. A try that runs
@@ -398,7 +399,7 @@ func TestImportDeadlineCoversStaging(t *testing.T) {
 func TestImportedGUIDLosesItsCredentials(t *testing.T) {
 	e := newEnv(t)
 	r := e.runner(t)
-	data, fp := craftedFile(t, fixtureDB, "UPDATE FeedItems SET item_identifier = 'https://alice:secret_pw@example.org/episode' WHERE id = 1")
+	data, fp := craftedFile(t, firstJourney, "UPDATE FeedItems SET item_identifier = 'https://alice:secret_pw@example.org/episode' WHERE id = 1")
 	im := upload(t, r, e.account, data, fp, "android_db")
 	r.wg.Wait()
 	got, err := r.Get(context.Background(), e.account, im.ImportID)
@@ -438,7 +439,7 @@ func TestImportedGUIDLosesItsCredentials(t *testing.T) {
 func TestImportedFeedURLLosesEncodedCredentials(t *testing.T) {
 	e := newEnv(t)
 	r := e.runner(t)
-	data, fp := craftedFile(t, fixtureDB,
+	data, fp := craftedFile(t, firstJourney,
 		"UPDATE Feeds SET download_url = 'https://alice:secret_pw&#64;example.org/feed', username = NULL, password = NULL WHERE id = 1")
 	im := upload(t, r, e.account, data, fp, "android_db")
 	r.wg.Wait()

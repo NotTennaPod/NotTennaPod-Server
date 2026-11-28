@@ -10,14 +10,15 @@ import (
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/views"
 )
 
-// Two tabs on one snapshot anchor the same list near rows 5,000 and
-// 40,000 of 50,400; their previous, next, repeated and out-of-order pages,
+// Two tabs on one snapshot anchor the same list near two rows deep in the
+// large budget library (budgetSizes); their previous, next, repeated and out-of-order pages,
 // read one after another and concurrently, are the oracle's rows, each
-// read within the seek budget whatever its depth; the registry holds one
+// read within the seek budget whatever its depth (at full size); the registry holds one
 // view, with no rows.
 func TestTwoTabsAnchoredDeep(t *testing.T) {
 	skipUnderRace(t)
-	s := openShaped(t, "g", budgetLargeShapes)
+	b := budgets(t)
+	s := openShaped(t, "l", b.large)
 	lib, ref := libOf(t, s)
 	want, _, _ := ref.ListItems("/v1/read/episodes", "", everyEpisode)
 	var ids []string
@@ -30,7 +31,7 @@ func TestTwoTabsAnchoredDeep(t *testing.T) {
 		offset int
 	}
 	var tabs []tab
-	for _, at := range []int{5000, 40000} {
+	for _, at := range b.tabs {
 		list := everyEpisodeList(lib)
 		id, err := reg.Put(s.account, 0, lib, "q", list, map[string]any{})
 		if err != nil {
@@ -51,6 +52,11 @@ func TestTwoTabsAnchoredDeep(t *testing.T) {
 		t.Fatalf("two identical first requests made %d views", reg.Views())
 	}
 	ranges := everyEpisodeList(lib).Ranges()
+	// The seek budget is checked at full size only: in the ordinary library
+	// it is larger than the whole list (and a correct seek there costs more
+	// nodes than the list has rows), so no bound there could fail a page
+	// that walks to its offset; TestScreenBudget's deep and shallow seeks
+	// catch that at both sizes.
 	budget := int64(ranges)*2*lg(len(want))*(2*lg(len(want))+2) + 100*(lg(ranges)+4)
 	r := rand.New(rand.NewPCG(1, 2))
 	read := func(offset int) {
@@ -63,7 +69,7 @@ func TestTwoTabsAnchoredDeep(t *testing.T) {
 			}
 		})
 		expect(t, fmt.Sprintf("a page at %d", offset), page, want, offset, 100)
-		if w.NodesVisited > budget {
+		if b.tabsSeekBudget && w.NodesVisited > budget {
 			t.Fatalf("a page at %d visited %d nodes, budget %d", offset, w.NodesVisited, budget)
 		}
 	}

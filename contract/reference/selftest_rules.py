@@ -26,20 +26,18 @@ permutation (with duplicate deliveries) of random multi-device fact sets (with l
 and queue activity, gen_rule_cases.py), with the persisted decisions held fixed (the queue
 decisions replayed as decision arrivals), yields identical final records.
 
-The queue (PROTOCOL §7.6): scenarios 8, 9, 25 and 35 (with a queue-less client and
-metadata changes that do not sort); automatic vs explicit membership in both orders
-(discovery filings, suppressed ones leaving ghosts); Undo of a removal under keep-sorted
-(at the saved index, no sort); moves of out entries; completion and skip removals inside
-the episode fold (a takeover suppressing the whole bundle in both delivery orders);
-keep-sorted with ties and missing metadata; the offline add -> disable keep-sorted -> move
-sequence live and in two recovery orders; a delayed older move before a sorting add; an
-add under a concurrent disable of keep-sorted (the policy at the add's place decides);
-concurrent policy writes (`sorting` as one register); queue-less play at every enqueue
-location and under keep-sorted; queue-less play then completion while offline in every
-causal delivery order of the resolved add; competing decisions in recovery; payload
-rejections (`place` required, `moves` invalid) and capabilities; bulk members and closed
-generations; malformed decision supplies; nested and concurrent keys; the canonical
-comparators.
+The queue (PROTOCOL §7.6): scenarios 8, 9, 25 (a client without the queue capability: its
+starts add nothing, its completion removes) and 35 (with metadata changes that do not
+sort); automatic vs explicit membership in both orders (discovery filings, suppressed ones
+leaving ghosts); Undo of a removal under keep-sorted (at the saved index, no sort); moves
+of out entries; completion and skip removals inside the episode fold (a takeover
+suppressing the whole bundle in both delivery orders); keep-sorted with ties and missing
+metadata; the offline add -> disable keep-sorted -> move sequence live and in two recovery
+orders; a delayed older move before a sorting add; an add under a concurrent disable of
+keep-sorted (the policy at the add's place decides); concurrent policy writes (`sorting` as
+one register); payload rejections (`place` required, `moves` invalid) and capabilities;
+bulk members and closed generations; malformed decision supplies; nested and concurrent
+keys; the canonical comparators.
 
 Copied installations (PROTOCOL §6.10): scenario 33's table (380, 120, 350, 360, 30 and
 380 s without a tail) in both detection paths and every arrival order; ownership (a tail
@@ -59,8 +57,8 @@ admission in every arrival order of two devices' and the server's proposals (eli
 first population not sent, eligible vs eligible, gained media); an observation without its
 proposal followed by a server fetch; Inbox filing by a device and by the server against
 every barrier in both orders; queue filing against explicit membership, a device's
-complete result under keep-sorted, queue-less resolution at every enqueue location,
-several server admissions in one fetch in item order; the replacement rule (base,
+complete result under keep-sorted, a proposal without a bundle resolved at every enqueue
+location, several server admissions in one fetch in item order; the replacement rule (base,
 concurrent and later or earlier fetch time, clamping, rank order, server vs device with
 bases captured at the fetch's start, re-parse with the original base and time); closed
 generations, preview-to-subscribe, failed and emptied first fetches; moves, aliases and a
@@ -231,7 +229,7 @@ class B(object):
         ch = {"decision_type": dtype, "decision_id": self.server_uuid("decision"), "epoch": ep, "seq": sq}
         if dtype == rules.LAYOUT:
             ch["position_ids"] = [self.server_uuid("position") for _ in range(info["fresh"])]
-        elif dtype == rules.RESOLVED_ADD or (dtype == rules.ADMISSION and info.get("resolve")):
+        elif dtype == rules.ADMISSION and info.get("resolve"):
             ch["position_id"] = self.server_uuid("position")
             if info["random"]:
                 ch["draw"] = self.draws.pop(0) if self.draws else 0
@@ -2301,8 +2299,8 @@ def AFTER(r):
 
 def upload_with_deps(b, live, obj):
     """Uploads a decision of `live` in recovery, after the decisions of `live` it depends on
-    (a resolved add depends on the queue frontier, which holds the layouts) that `b` does
-    not hold."""
+    (a decision depends on the queue frontier, which holds the layouts) that `b` does not
+    hold."""
     made = dict((d["decision_id"], d) for d in live.engine.created)
     need, stack = [], [obj["decision_id"]]
     while stack:
@@ -2391,29 +2389,27 @@ def test_scenario9_clear_vs_offline_add():
 
 
 def test_scenario25_queueless_play():
+    """Scenario 25: a client without the queue capability plays an episode. A start without a
+    bundle, from any client, is the device's statement that the episode is queued (PROTOCOL
+    §7.6): the server adds nothing. A completion still takes a queued episode out, whatever the
+    client declared (PROTOCOL §10.1)."""
     b = B("6b scenario 25: a client without the queue capability plays an episode")
     P, G, (x, e) = setup_listening(b, 2)
     b.qadd("A", [(x, K(None, None, "s25/x"))], place=END)
     s = b.uuid()
     st = b.start("W", e, s, 0, duration=D, caps=NOQ)
     eq(b.out(st), ("applied", None), "the start")
-    ra = b.decision(rules.RESOLVED_ADD, st)
-    check(ra is not None, "the server resolved the add once")
-    eq(ra["inputs"], {"trigger": st, "enqueue_location": "back"}, "account default: back")
-    eq(ra["result"]["place"], END, "back is the end (PROTOCOL §7.6)")
-    eq(b.queue(), ["Episode 1", "Episode 2"], "added at the back")
-    eq(MEM(b, e), mem(G, True), "in (explicit)")
-    check(b.keyof(e) is not None, "a layout published its key")
-    b.cp("W", e, s, 1, 30 * MIN, 30 * MIN, caps=NOQ)
-    end = b.end("W", e, s, 2, D, D, completed=True, caps=NOQ)
-    eq(MEM(b, e), mem(G, False, "completed"), "the completion removes it")
-    eq(b.queue(), ["Episode 1"], "every phone shows it gone")
-    eq(L(b, e, "play_state"), {"generation_id": G, "play_state": "played"}, "played")
-    eq(b.out(end), ("applied", None), "end")
-    # A start of an episode already queued resolves nothing.
+    eq(b.engine.created, [], "the server decides nothing")
+    eq(b.queue(), ["Episode 1"], "the queue is as it was")
+    eq(MEM(b, e), None, "never queued")
     s2 = b.uuid()
-    st2 = b.start("W", x, s2, 0, caps=NOQ)
-    check(b.decision(rules.RESOLVED_ADD, st2) is None, "nothing to resolve")
+    st2 = b.start("W", x, s2, 0, duration=D, caps=NOQ)
+    b.cp("W", x, s2, 1, 30 * MIN, 30 * MIN, caps=NOQ)
+    end = b.end("W", x, s2, 2, D, D, completed=True, caps=NOQ)
+    eq(MEM(b, x), mem(G, False, "completed"), "the completion removes the queued episode")
+    eq(b.queue(), [], "every phone shows it gone")
+    eq(L(b, x, "play_state"), {"generation_id": G, "play_state": "played"}, "played")
+    eq((b.out(st2), b.out(end)), (("applied", None), ("applied", None)), "start and end")
 
 
 def _ordered_pair(low, high, l1, l2):
@@ -2453,22 +2449,6 @@ def test_scenario35_concurrent_sorted_adds():
         eq((b.out(add), b.out(pol), b.out(ro), b.out(t1), b.out(t2)), (("applied", None),) * 5, "outcomes")
         finals.append(qstate(b))
     eq(finals[0], finals[1], "scenario 35 converges")
-    # The same with a client without the queue capability (its resolved add is sorted at
-    # its start's place).
-    b = B("6b scenario 35: a queue-less play and a concurrent sorted add")
-    s = b.subscribe("A", U1)
-    P, G = pg(s)
-    ea, eb, ec, ez = (ref(P, G, t.lower(), t) for t in ("A", "B", "C", "Z"))
-    ka, kz = keys_in_order(["s35q/a", "s35q/z"])
-    b.qadd("A", [(ea, ka), (ez, kz)], place=END)
-    b.qpolicy("A", keep_sorted=True, sort_order="episode_title_a_z")
-    ro = b.qsort("A", "episode_title_a_z")
-    base = b.now
-    st = b.start("W", eb, b.uuid(), 0, after=[ro], caps=NOQ, t=base + 1000, rt=base + 5000)
-    eq(b.queue(), ["A", "B", "Z"], "resolved at the back, then sorted (the start's place)")
-    b.qadd("C", [(ec, K(ka[0], kz[0], "s35q/c"))], place=END, after=[ro], t=base + 1500, rt=base + 6000)
-    eq(b.queue(), ["A", "B", "C", "Z"], "converged")
-    check(b.decision(rules.RESOLVED_ADD, st) is not None, "the start's resolved add")
     # Metadata changes alone never sort; the next add sorts with the values its receipt
     # recorded (PROTOCOL §7.6).
     b = B("6b: metadata changes alone do not reorder")
@@ -2639,10 +2619,9 @@ def test_completion_and_skip_removals():
 
 
 def test_sort_results_ties_and_missing():
-    # Queue-less plays under keep-sorted: the server resolves the add and the replay sorts
-    # the in-members at the start's place with the values the server recorded, missing
-    # values as Android's defaults, ties stable.
-    def build(name, order, items, play, location="back"):
+    # Adds under keep-sorted: the replay sorts the in-members at the add's place with the
+    # values its receipt recorded, missing values as Android's defaults, ties stable.
+    def build(name, order, items, play, place=END):
         b = B("6b keep-sorted with ties and missing values: " + name)
         s = b.subscribe("A", U1)
         P, G = pg(s)
@@ -2652,27 +2631,27 @@ def test_sort_results_ties_and_missing():
         for r, (_, _, dur) in zip(refs, items):
             if dur is not None:
                 b.start("A", r, b.uuid(), 0, duration=dur)
-        if location != "back":
-            b.qpolicy("A", enqueue_location=location)
         b.qpolicy("A", keep_sorted=True, sort_order=order)
         b.qsort("A", order)
         title, pub, dur = play
         p = qref(P, G, "played", title, pub)
-        st = b.start("W", p, b.uuid(), 0, caps=NOQ, duration=dur)
+        if dur is not None:
+            b.start("A", p, b.uuid(), 0, duration=dur)
+        st = b.qadd("A", [(p, K(None, None, "ties/%s/played" % name))], place=place)
         return b, st
     b, st = build("date_new_old", "date_new_old",
                   [("Tie one", 5000, None), ("No date", None, None), ("Tie two", 5000, None), ("Newer", 9000, None)],
                   ("Played tie", 5000, None))
     eq(b.queue(), ["Newer", "Tie one", "Tie two", "Played tie", "No date"], "ties keep the queue order; missing is 0")
-    vals = b.decision(rules.RESOLVED_ADD, st)["result"]["values"]
+    vals = b.engine.recorded[st]
     eq(sorted(v["values"]["publication_time"] for v in vals), [0, 5000, 5000, 5000, 9000],
-       "the resolved add recorded every member's values, defaults filled in")
+       "the add recorded every member's values, defaults filled in")
     b, st = build("titles", "episode_title_a_z",
                   [("Zoo", None, None), (None, None, None), ("émile", None, None), ("Apple", None, None)],
-                  ("ÉMILE", None, None), location="front")
+                  ("ÉMILE", None, None), place=START)
     untitled = qref(pg(b.arrivals[0]["fact"]["op_id"])[0], pg(b.arrivals[0]["fact"]["op_id"])[1], "g1")["episode_id"][:12]
     eq(b.queue(), [untitled, "Apple", "Zoo", "ÉMILE", "émile"],
-       "missing title first; simple lowercase then code points (é after z); the front-resolved tie stays first")
+       "missing title first; simple lowercase then code points (é after z); the tie added at the front stays first")
     b, st = build("durations", "duration_long_short",
                   [("Short", None, 10 * MIN), ("Unknown", None, None), ("Long", None, 50 * MIN), ("Tie", None, 10 * MIN)],
                   ("Played", None, 10 * MIN))
@@ -2838,137 +2817,6 @@ def test_concurrent_policy_writes():
     b.qpolicy("A", enqueue_location="after_current")
     eq(b.rec("account", ACC, "queue_policy"),
        {"enqueue_location": "after_current", "keep_sorted": False, "sort_order": "date_new_old"}, "Android's defaults")
-
-
-def test_queueless_play_locations():
-    for loc, draw, want, place in (("back", None, ["X", "Y", "Z", "New"], END), ("front", None, ["New", "X", "Y", "Z"], START),
-                                   ("after_current", None, ["X", "Y", "Z", "New"], END),
-                                   ("random", 2, ["X", "Y", "New", "Z"], "Y"), ("random", 0, ["New", "X", "Y", "Z"], START),
-                                   ("random", 3, ["X", "Y", "Z", "New"], "Z")):
-        b = B("6b: queue-less play, enqueue location %s%s" % (loc, "" if draw is None else " (draw %d)" % draw))
-        s = b.subscribe("A", U1)
-        P, G = pg(s)
-        xs = [ref(P, G, t.lower(), t) for t in ("X", "Y", "Z")]
-        b.qadd("A", list(zip(xs, keys_in_order(["loc/%s/%d/%d" % (loc, draw or 0, i) for i in range(3)]))), place=END)
-        b.qpolicy("A", enqueue_location=loc)
-        if draw is not None:
-            b.draws = [draw]
-        st = b.start("W", ref(P, G, "new", "New"), b.uuid(), 0, caps=NOQ)
-        eq(b.queue(), want, "resolved at %s" % loc)
-        ra = b.decision(rules.RESOLVED_ADD, st)
-        eq(ra["inputs"]["enqueue_location"], loc, "inputs")
-        if isinstance(place, str):
-            r = xs[("X", "Y", "Z").index(place)]
-            place = {"kind": "after", "after": {"episode_id": r["episode_id"], "generation_id": G}}
-        eq(ra["result"]["place"], place, "the resolved place (random's tail is after the last, never the end)")
-        if draw is not None:
-            eq(b.arrivals[-1]["decisions"][0]["draw"], draw, "the draw is the vector's")
-    b = B("6b: queue-less play under keep-sorted, front")
-    s = b.subscribe("A", U1)
-    P, G = pg(s)
-    xs = [ref(P, G, t.lower(), t) for t in ("A", "C")]
-    kk = keys_in_order(["locks/a", "locks/c"])
-    b.qadd("A", list(zip(xs, kk)), place=END)
-    b.qpolicy("A", enqueue_location="front", keep_sorted=True, sort_order="episode_title_a_z")
-    b.qsort("A", "episode_title_a_z")
-    st = b.start("W", ref(P, G, "b", "B"), b.uuid(), 0, caps=NOQ)
-    ra = b.decision(rules.RESOLVED_ADD, st)
-    eq(ra["result"]["place"], START, "resolved at the front")
-    eq(b.queue(), ["A", "B", "C"], "then sorted at the start's place")
-    lay = layouts(b)[-1]
-    check(ra["decision_id"] in lay["dependencies"], "the layout depends on the resolved add (the account's frontier)")
-    eq(MEM(b, ref(P, G, "b", "B")), mem(G, True), "in")
-
-
-def _queueless_completion_setup(b, prefix):
-    s = b.subscribe("A", U1, op=fixed_op(prefix, 1))
-    P, G = pg(s)
-    x, e, y = ref(P, G, "x", "X"), ref(P, G, "e", "E"), ref(P, G, "y", "Y")
-    kx = K(None, None, "qc/x")
-    add = b.qadd("A", [(x, kx)], place=END, op=fixed_op(prefix, 2))
-    base = b.now
-    sid = fixed_op(prefix, 100)
-    plan = {
-        "start": lambda rt, rec: b.start("W", e, sid, 0, duration=D, after=[add], caps=NOQ, t=base + 1000, rt=rt,
-                                         op=fixed_op(prefix, 3), recovery=rec),
-        "cp": lambda rt, rec: b.cp("W", e, sid, 1, 30 * MIN, 30 * MIN, caps=NOQ, t=base + 2000, rt=rt,
-                                   op=fixed_op(prefix, 4), recovery=rec),
-        "end": lambda rt, rec: b.end("W", e, sid, 2, D, D, completed=True, caps=NOQ, t=base + 3000, rt=rt,
-                                     op=fixed_op(prefix, 5), recovery=rec),
-        # Another device adds Y meanwhile (intervening writes are preserved).
-        "other": lambda rt, rec: b.qadd("A", [(y, K(kx[0], None, "qc/y"))], place=AFTER(x), t=base + 1500, rt=rt,
-                                        op=fixed_op(prefix, 6), recovery=rec),
-    }
-    return base, plan, (x, e, y, G)
-
-
-def test_queueless_play_then_completion_offline():
-    prefix = B.count + 1
-    live = B("queue-less play then completion while offline (live: one push)", prefix)
-    live.server_label = "queue-less completion"
-    base, plan, (x, e, y, G) = _queueless_completion_setup(live, prefix)
-    st = plan["start"](base + 50000, False)
-    plan["cp"](base + 50001, False)
-    plan["end"](base + 50002, False)
-    plan["other"](base + 50003, False)
-    ra = live.decision(rules.RESOLVED_ADD, st)
-    check(live.engine.rank[ra["decision_id"]] > live.engine.rank[fixed_op(prefix, 5)],
-          "the resolved add decision is ranked after the completion")
-    eq(MEM(live, e), mem(G, False, "completed"), "but it acts at its start: the episode ends out")
-    eq(live.queue(), ["X", "Y"], "queue")
-    want = qstate(live)
-    facts = ["start", "cp", "end", "other"]
-    orders = []
-    for i in range(len(facts)):  # the decision uploaded at every causal place after its start
-        orders.append(facts[:i + 1] + ["R"] + facts[i + 1:])
-    orders.append(["other", "start", "cp", "R", "end"])
-    for k, order in enumerate(orders):
-        b = B("queue-less play then completion while offline, recovery order %d: %s" % (k + 1, " ".join(order)),
-              prefix)
-        b.server_label = "queue-less completion"  # the same server: the setup's layouts are the live run's
-        base, plan, _ = _queueless_completion_setup(b, prefix)
-        b.server_label = "queue-less completion/recovered"  # its own later choices
-        for i, step in enumerate(order):
-            if step == "R":
-                b.upload_decision(ra)
-            else:
-                plan[step](base + 50000 + i, True)
-        rend(b)
-        eq(MEM(b, e), mem(G, False, "completed"), "out in recovery order %d" % (k + 1))
-        eq(qstate(b), want, "recovery order %d converges" % (k + 1))
-
-
-def test_competing_decisions():
-    prefix = B.count + 1
-
-    def setup(b):
-        s = b.subscribe("A", U1, op=fixed_op(prefix, 1))
-        P, G = pg(s)
-        al, be, ga = (ref(P, G, t.lower(), t) for t in ("Alpha", "Beta", "Gamma"))
-        ka, kg = keys_in_order(["comp/a", "comp/g"])
-        add = b.qadd("A", [(al, ka), (ga, kg)], place=END, op=fixed_op(prefix, 2))
-        b.qpolicy("A", enqueue_location="random", op=fixed_op(prefix, 3))
-        b.qmove("F", al, K(kg[0], None, "comp/a2"), place=AFTER(ga), after=[add], op=fixed_op(prefix, 5))
-        st = b.start("W", be, fixed_op(prefix, 100), 0, caps=NOQ, op=fixed_op(prefix, 6))
-        return st, (al, be, ga)
-    orig = B("6b: competing decisions: the original server's resolved add (epoch 1, draw 0)", prefix)
-    orig.draws = [0]
-    st, (al, be, ga) = setup(orig)
-    r1 = orig.decision(rules.RESOLVED_ADD, st)
-    eq(orig.queue(), ["Beta", "Gamma", "Alpha"], "drawn at the front")
-    b = B("competing decisions: a restored server decides again (epoch 2, draw 2), then the original is recovered",
-          prefix)
-    b.epoch, b.server_label = 2, "restored"
-    b.draws = [2]
-    st2, _ = setup(b)
-    r2 = b.decision(rules.RESOLVED_ADD, st2)
-    eq(b.queue(), ["Gamma", "Alpha", "Beta"], "drawn at the tail")
-    check(r2["decision_id"] != r1["decision_id"], "different choices")
-    upload_with_deps(b, orig, r1)
-    rend(b)
-    eq(b.decision(rules.RESOLVED_ADD, st)["decision_id"], r1["decision_id"], "the smallest rank (epoch 1) is effective")
-    eq(b.queue(), ["Beta", "Gamma", "Alpha"], "the recovered decision decides; the competitor is evidence only")
-    check(r2["decision_id"] in b.engine.decisions, "kept as evidence")
 
 
 def test_payload_rejections_and_capabilities():
@@ -3147,7 +2995,7 @@ def test_queue_input_errors():
     expect_input_error(lambda: replay(lambda a: a["decisions"][0].__setitem__("position_ids", [])),
                        "a wrong number of position IDs")
     expect_input_error(lambda: replay(lambda a: a["decisions"][0].__setitem__("decision_id", ok)), "a known node ID")
-    expect_input_error(lambda: replay(lambda a: a["decisions"][0].__setitem__("decision_type", rules.RESOLVED_ADD)),
+    expect_input_error(lambda: replay(lambda a: a["decisions"][0].__setitem__("decision_type", rules.ADMISSION)),
                        "the wrong decision type")
     d = layouts(b)[-1]
     other = B("decision arrival errors (not a vector)")
@@ -4116,28 +3964,27 @@ def test_copied_branches():
         b.cp("A", e, s, 2, 30 * SEC, 30 * SEC, save=sv("r1e-a2", 2, "r1e-a", first="r1e-a2"))
         b.end("C", e, s, 2, 20 * SEC, 20 * SEC, reason="suspended", activity=False, history=False,
               save=sv("r1e-a1", 1, "r1e-a", passive=True))
-        eq(L(b, e, "position"), posv(G, 30 * SEC, acp), "the later copy changes nothing")    # A queue-less start ordered before a completion it supersedes needs no
-    # resolved add, whichever arrives first.
+        eq(L(b, e, "position"), posv(G, 30 * SEC, acp), "the later copy changes nothing")    # A start ordered before a completion it supersedes leaves the episode where it was,
+    # whichever arrives first.
     for start_first in (False, True):
-        b = B("a queue-less start before a completion it supersedes, %s first"
+        b = B("a start before a completion it supersedes, %s first"
               % ("start" if start_first else "completion"))
         P, G, (e, x) = setup_listening(b, 2)
         ke = K(None, None, "r1q/e")
         b.qadd("A", [(e, ke), (x, K(ke[0], None, "r1q/x"))])
         s = b.uuid()
-        st = b.start("A", e, s, 0, caps=NOQ)
-        b.cp("A", e, s, 1, 300 * SEC, 300 * SEC, caps=NOQ)
+        st = b.start("A", e, s, 0)
+        b.cp("A", e, s, 1, 300 * SEC, 300 * SEC)
         b.clone("A", "B")
         t = b.now
-        mk_s = lambda rt: b.start("B", e, b.uuid(), 300 * SEC, caps=NOQ, t=t + 1000, rt=rt)  # noqa: E731
-        mk_f = lambda rt: b.fin("A", e, s, 1, st, caps=NOQ, t=t + 2000, rt=rt)  # noqa: E731
+        mk_s = lambda rt: b.start("B", e, b.uuid(), 300 * SEC, t=t + 1000, rt=rt)  # noqa: E731
+        mk_f = lambda rt: b.fin("A", e, s, 1, st, t=t + 2000, rt=rt)  # noqa: E731
         if start_first:
-            bs = mk_s(t + 5000)
+            mk_s(t + 5000)
             mk_f(t + 6000)
         else:
             mk_f(t + 5000)
-            bs = mk_s(t + 6000)
-        check(b.decision(rules.RESOLVED_ADD, bs) is None, "no add resolved")
+            mk_s(t + 6000)
         eq(b.queue(), ["Episode 1", "Episode 2"], "the episode stays where it was")
 
 
@@ -4554,7 +4401,7 @@ def test_queue_filing():
     b.qpolicy("B", keep_sorted=True, sort_order="episode_title_a_z")
     nw = ref(P, G, "new", "Alpha")
     p = b.discover("W", nw, action="queue", pub=T0, newest=T0 - DAY, caps=NOQ)
-    eq(b.queue(), ["Alpha", "Beta", "Delta"], "the resolved add is sorted at the proposal's place")
+    eq(b.queue(), ["Alpha", "Beta", "Delta"], "the resolved filing is sorted at the proposal's place")
     # Several server admissions in one fetch: each is its own place, in the fetch's item
     # order (CHOICE: each depends on the fetch's previous queue admission, so the replay
     # keeps that order), sorted under keep-sorted; one layout ends the commit.
@@ -6477,6 +6324,52 @@ def test_provisional_receipt():
     eq(rs.rec("episode", f["episode_id"], "favorite")["on"], True, "the descendant applies")
 
 
+def test_live_sort_values_after_replacement():
+    """PROTOCOL §7.6, §6.11: a live sort records every member queued at its admission, and a
+    later recovered original receipt replaces its receipt for the replay only. The example:
+    S sorts [X, Y] and P, concurrently, adds Z; the server is restored before both. P's add is
+    recovered, then S, which never got its receipt, pushes the sort again (a provisional
+    receipt recording X, Y and Z, all queued then), then the original receipt (X and Y)
+    arrives. The live push answered X, Y and Z (`expected.sort_values`); the replay uses
+    X and Y."""
+    prefix = B.count + 1
+    live = B("a sort and a concurrent add, original timeline", prefix)
+    s = live.subscribe("A", U1, op=fixed_op(prefix, 1))
+    P, G = pg(s)
+    x, y, z = ref(P, G, "x", "X"), ref(P, G, "y", "Y"), ref(P, G, "z", "Z")
+    kx, ky = keys_in_order(["lsv/x", "lsv/y"])
+    add = live.qadd("A", [(x, kx), (y, ky)], place=END, op=fixed_op(prefix, 2))
+    srt = live.qsort("S", "episode_title_z_a", after=[add], op=fixed_op(prefix, 3))
+    eq(sorted(v["episode_id"] for v in live.engine.recorded[srt]), sorted([x["episode_id"], y["episode_id"]]),
+       "the original sort recorded X and Y")
+    live.qadd("P", [(z, K(ky[0], None, "lsv/z"))], place=END, after=[add], op=fixed_op(prefix, 4))
+    rs = restored(live, 2, "8b: the add recovered, the sort pushed again live, then its original receipt")
+    rs.server_label = "live sort values after replacement"
+    rs.fav("B", x, True, op=fixed_op(prefix, 5), receipt={"epoch": 2, "seq": 3, "index": 0})
+    upload(rs, [e for e in uploads(live, 3)[0] if "fact" in e])  # P's own add, with its receipt
+    rend(rs)
+    eq(rs.queue(), ["X", "Y", "Z"], "Z is queued again")
+    a = json.loads(json.dumps([v for v in live.arrivals if "fact" in v and v["fact"]["op_id"] == srt][0]))
+    a.pop("decisions", None)
+    rt = rs.now + 1000
+    a.update(receive_time=rt, normalized_time=c.normalize_time(a["fact"]["client_time"], rt, [rs.nt(add)]),
+             receipt={"epoch": 2, "seq": len(rs.arrivals) + 1, "index": 0})
+    rs.accept(a)
+    rs.now = rt
+    eq(rs.queue(), ["Y", "X", "Z"], "ranked at its client time, before Z's add, the sort leaves Z at the end")
+    three = sorted([x["episode_id"], y["episode_id"], z["episode_id"]])
+    eq(sorted(v["episode_id"] for v in rs.engine.result()["sort_values"][srt]), three,
+       "the live push answered X, Y and Z")
+    upload(rs, [e for e in uploads(live, 2)[0] if "fact" in e])
+    eq(rs.engine.transport[-1], (srt, "replaced"), "the original replaced the provisional receipt")
+    rend(rs)
+    eq(sorted(v["episode_id"] for v in rs.engine.recorded[srt]), sorted([x["episode_id"], y["episode_id"]]),
+       "the replay uses the original receipt's X and Y")
+    eq(sorted(v["episode_id"] for v in rs.engine.result()["sort_values"][srt]), three,
+       "what the live push answered stays X, Y and Z")
+    eq(rs.queue(), ["Y", "X", "Z"], "the original sort, then Z's add at the end")
+
+
 def test_recovery_end_reconciliation():
     """PROTOCOL §7.6 replaces PROTOCOL §6.11's sort reconciliation: the replay's order is a
     function of the recovered facts (no decision needed), and the end of a recovery request
@@ -7081,9 +6974,6 @@ def main(argv):
         ("queue: a delayed older move before a sorting add", test_delayed_older_move_vs_sort),
         ("queue: an add under a concurrent disable (the policy at the add's place decides)", test_add_under_a_concurrent_disable),
         ("queue: concurrent policy writes", test_concurrent_policy_writes),
-        ("queue: queue-less play, enqueue locations", test_queueless_play_locations),
-        ("queue: queue-less play then completion offline", test_queueless_play_then_completion_offline),
-        ("queue: competing decisions in recovery", test_competing_decisions),
         ("queue: payload rejections and capabilities", test_payload_rejections_and_capabilities),
         ("queue: bulk members and closed generations", test_bulk_members_and_closed_generations),
         ("queue: malformed supplies and decision arrivals", test_queue_input_errors),
@@ -7178,6 +7068,7 @@ def main(argv):
     tests += selftest_claims.TESTS + selftest_queue_replay.TESTS
     # Last, with prefixes of their own, so that every earlier case keeps its IDs.
     tests += PENDING_TESTS
+    tests += [("recovery: a live sort's values after its receipt is replaced", test_live_sort_values_after_replacement)]
     failed = 0
     for name, fn in tests:
         try:

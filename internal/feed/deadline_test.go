@@ -75,21 +75,23 @@ func TestLongTextStopsAtCancellation(t *testing.T) {
 	}
 }
 
-// Entity declarations were read and their character references replaced
-// without a check: a 10 MiB declaration ran 0.7 s past a 300 ms deadline,
-// and with a malformed tail the expired parse reported parser_exception,
-// which a re-parse takes as final. Reading the prolog, the declarations'
-// scan and their references now check the context.
+// A 10 MiB entity declaration stops at a 300 ms deadline: reading the
+// prolog, the declarations' scan and their character references check the
+// context, so an expired parse never reports a refusal, which a re-parse
+// would take as final. (With the malformed tail the
+// document is a website: TypeGetter's pull parser refuses the reference in
+// the declaration, as Android does, rule-t03-entity-invalid-char-reference.)
 func TestLongEntityDeclarationStopsAtCancellation(t *testing.T) {
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 	value := strings.Repeat("&#65;", 1<<20)
 	for name, tail := range map[string]string{"valid": "", "invalid tail": "&#invalid;"} {
 		doc := `<!DOCTYPE rss [<!ENTITY e "` + value + tail + `">]><rss><channel><title>T</title></channel></rss>`
-		if _, err := budgetParse(context.Background(), doc); (tail == "") != (err == nil) || tail != "" && !budgetIsParserException(err) {
+		var pe *ParseError
+		if _, err := budgetParse(context.Background(), doc); (tail == "") != (err == nil) || tail != "" && !(errors.As(err, &pe) && pe.Label == "unsupported_type_html") {
 			t.Errorf("%s, not cancelled: %v", name, err)
 		}
-		if _, err := expandDocument(cancelled, doc); !errors.Is(err, context.Canceled) {
+		if _, _, err := expandDocument(cancelled, doc, false); !errors.Is(err, context.Canceled) {
 			t.Errorf("%s: expanding: %v", name, err)
 		}
 		// The parse's first check, reading the prolog for the type, passes.

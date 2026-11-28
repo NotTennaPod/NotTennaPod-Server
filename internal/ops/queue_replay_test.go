@@ -112,12 +112,10 @@ func checkReplay(t testing.TB, svc *protocol.Service, account string) {
 		}
 		return nil
 	})
-	if err != nil && !errorsIsClosed(err) {
+	if err != nil {
 		t.Errorf("replay check: %v", err)
 	}
 }
-
-func errorsIsClosed(err error) bool { return err == storage.ErrClosed }
 
 func replayEntries(es []queue.Entry) string {
 	out := make([]string, len(es))

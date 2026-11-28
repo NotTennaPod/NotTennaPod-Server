@@ -80,7 +80,7 @@ func writeReceiptKeysFile(dir, serverID string, ks []ReceiptKey) error {
 	if err != nil {
 		return err
 	}
-	if err := keys.WriteFile(filepath.Join(dir, receiptKeysName), append(data, '\n')); err != nil {
+	if err := private.WriteFile(filepath.Join(dir, receiptKeysName), append(data, '\n')); err != nil {
 		return fmt.Errorf("storage: writing %s: %w", receiptKeysName, err)
 	}
 	return nil
@@ -255,7 +255,7 @@ func (s *Store) ExportKeys(ctx context.Context, path string, passphrase []byte) 
 	if err != nil {
 		return err
 	}
-	if err := keys.WriteFile(path, data); err != nil {
+	if err := private.WriteFile(path, data); err != nil {
 		return fmt.Errorf("storage: writing the key bundle: %w", err)
 	}
 	return s.RecordKeysExported(at)

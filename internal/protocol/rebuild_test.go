@@ -20,21 +20,22 @@ func checkRebuild(t testing.TB, svc *Service, account string) {
 		return
 	}
 	ctx := context.Background()
+	// A store closed before the check fails it too: the check runs on the
+	// store the test ends with, before it closes.
 	before, err := svc.Store.DerivedState(ctx, account)
-	if errors.Is(err, storage.ErrClosed) {
-		return
-	}
 	if err != nil {
 		t.Errorf("rebuild invariant: %v", err)
 		return
 	}
 	headBefore := headSeq(t, svc.Store, account)
+	ranksInCausalOrder(t, svc.Store, account, "before the rebuild")
 	report, err := svc.Rebuild(ctx, account)
 	after, derr := svc.Store.DerivedState(ctx, account)
 	if derr != nil {
 		t.Errorf("rebuild invariant: %v", derr)
 		return
 	}
+	ranksInCausalOrder(t, svc.Store, account, "after the rebuild")
 	headAfter := headSeq(t, svc.Store, account)
 	switch {
 	case err != nil:
@@ -54,6 +55,22 @@ func checkRebuild(t testing.TB, svc *Service, account string) {
 	}
 }
 
+// ranksInCausalOrder checks that the account's causal nodes in rank order
+// are their causal order, the order a snapshot sends them in.
+func ranksInCausalOrder(t testing.TB, store *storage.Store, account, when string) {
+	t.Helper()
+	var differs string
+	if err := store.Read(context.Background(), func(r *storage.ReadTx) error {
+		var err error
+		differs, err = r.Account(account).RankOrderDiffers()
+		return err
+	}); err != nil {
+		t.Errorf("rebuild invariant: causal order %s: %v", when, err)
+	} else if differs != "" {
+		t.Errorf("rebuild invariant: %s, the nodes in rank order are not their causal order: %s", when, differs)
+	}
+}
+
 func headSeq(t testing.TB, store *storage.Store, account string) int64 {
 	var seq int64
 	if err := store.Read(context.Background(), func(r *storage.ReadTx) error {
@@ -64,15 +81,6 @@ func headSeq(t testing.TB, store *storage.Store, account string) int64 {
 		t.Errorf("rebuild invariant: head: %v", err)
 	}
 	return seq
-}
-
-func unsupportedTypes(r RebuildReport) []string {
-	var types []string
-	for _, u := range r.Unsupported {
-		types = append(types, strings.Fields(u)[0])
-	}
-	slices.Sort(types)
-	return slices.Compact(types)
 }
 
 func describeReport(r RebuildReport) string {

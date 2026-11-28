@@ -24,9 +24,8 @@ import (
 type Rules struct {
 	TLS           bool
 	AllowInsecure bool
-	// Tailscale is the tailscale command to ask: an absolute path that
-	// service install verified and recorded (FindTailscale). Empty finds and
-	// verifies it now.
+	// Tailscale is the tailscale command to ask, an absolute path
+	// (--tailscale); empty finds and verifies it now (TailscaleCommand).
 	Tailscale string
 	// TailscaleAddrs lists this machine's Tailscale addresses; nil asks the
 	// tailscale command. An error means they cannot be verified.
@@ -94,16 +93,12 @@ func tailscaleOwns(ctx context.Context, ip netip.Addr, r Rules) (bool, error) {
 	list := r.TailscaleAddrs
 	if list == nil {
 		list = func(ctx context.Context) ([]netip.Addr, error) {
-			bin, err := r.Tailscale, error(nil)
-			if bin == "" {
-				bin, err = FindTailscale()
-			} else {
-				bin, err = ResolveTool(bin)
-			}
+			bin, err := TailscaleCommand(r.Tailscale)
 			if err != nil {
 				return nil, err
 			}
-			return TailscaleIP(ctx, bin)
+			addrs, _, err := TailscaleSelf(ctx, bin)
+			return addrs, err
 		}
 	}
 	addrs, err := list(ctx)
@@ -121,9 +116,18 @@ func tailscaleOwns(ctx context.Context, ip netip.Addr, r Rules) (bool, error) {
 // cliPaths are where the tailscale command lives: on PATH, or inside the Mac app.
 var cliPaths = []string{"tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"}
 
+// TailscaleCommand is the verified tailscale command to run: the one given
+// (--tailscale, an absolute path), or else the one FindTailscale finds.
+func TailscaleCommand(given string) (string, error) {
+	if given == "" {
+		return FindTailscale()
+	}
+	return ResolveTool(given)
+}
+
 // FindTailscale finds the tailscale command (on PATH, or inside the Mac app)
-// and returns its absolute path, symlinks resolved, once VerifyTool accepts
-// it. service install records the path, and the service uses only that one.
+// and returns its absolute path, symlinks resolved, once ResolveTool accepts
+// it.
 func FindTailscale() (string, error) {
 	var firstErr error
 	for _, p := range cliPaths {
@@ -147,17 +151,12 @@ func FindTailscale() (string, error) {
 	return "", errors.New("the tailscale command is not installed")
 }
 
-// VerifyTool checks a command the server runs with authority over where it
+// ResolveTool checks a command the server runs with authority over where it
 // listens: an absolute path to a regular file that no user but root and the
 // server's own can replace, nor anything on the way to it, symlinks and
-// their targets included (private.TrustedExecutable).
-func VerifyTool(bin string) error {
-	_, err := ResolveTool(bin)
-	return err
-}
-
-// ResolveTool is VerifyTool returning the verified file's resolved path: the
-// command runs from it, never from the spelling given.
+// their targets included (private.TrustedExecutable). It returns the verified
+// file's resolved path: the command runs from it, never from the spelling
+// given.
 func ResolveTool(bin string) (string, error) {
 	if !filepath.IsAbs(bin) {
 		return "", fmt.Errorf("the tailscale command %q is not an absolute path", bin)
@@ -167,17 +166,6 @@ func ResolveTool(bin string) (string, error) {
 		return "", fmt.Errorf("the tailscale command: %w", err)
 	}
 	return real, nil
-}
-
-// TailscaleIP asks `bin ip` for this machine's Tailscale addresses (read-only).
-func TailscaleIP(ctx context.Context, bin string) ([]netip.Addr, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "ip").Output()
-	if err != nil {
-		return nil, fmt.Errorf("tailscale ip: %w", err)
-	}
-	return parseAddrs(string(out)), nil
 }
 
 // TailscaleSelf asks `bin status --json` for this machine's Tailscale
@@ -211,14 +199,4 @@ func parseStatus(out []byte) ([]netip.Addr, string, error) {
 		}
 	}
 	return addrs, strings.TrimSuffix(st.Self.DNSName, "."), nil
-}
-
-func parseAddrs(out string) []netip.Addr {
-	var addrs []netip.Addr
-	for _, line := range strings.Fields(out) {
-		if a, err := netip.ParseAddr(line); err == nil {
-			addrs = append(addrs, a)
-		}
-	}
-	return addrs
 }

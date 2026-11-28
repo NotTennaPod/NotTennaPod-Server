@@ -6,7 +6,6 @@ package refresh
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -65,10 +64,10 @@ type Config struct {
 	Random      func() float64 // [0, 1), safe for concurrent use (default math/rand/v2)
 	Logger      *slog.Logger
 	// AfterAttempt, when set, is called once for each fetch that ended,
-	// outside every lock: success is a fetch applied without an error; a
-	// failed fetch, one whose outcome could not be written and one a panic
-	// stopped are failures. A fetch a stop cut short, or of a podcast that no
-	// longer exists, is no attempt. The import's first-refresh progress
+	// outside every lock: success is a fetch whose success committed (even
+	// if a panic followed its commit); a failed fetch, one whose outcome
+	// could not be written and one a panic stopped are failures. A fetch a
+	// stop cut short, or of a podcast that no longer exists, is no attempt. The import's first-refresh progress
 	// counts with it (importer.Runner.AfterAttempt).
 	AfterAttempt func(account, podcast string, success bool)
 }
@@ -145,7 +144,7 @@ type Refresher struct {
 	lastWake   int64         // ms: the last pass after a wake or clock jump (the service page)
 
 	beforeRequestWrite func()                   // tests: in a refresh request, between reading its candidates and its write
-	fault              func(stage string) error // tests: an error (or a panic) at "capture", in the "outcome" commit or its fallback ("defer")
+	fault              func(stage string) error // tests: an error (or a panic) at "capture" or in the "outcome" commit
 	beforeFinish       func(k key)              // tests: after an attempt's outcome, before it leaves the running fetches
 }
 
@@ -695,17 +694,15 @@ func (r *Refresher) startLocked(ctx context.Context, d dueItem) {
 			ended, err = r.refreshAttempt(ctx, d.k, false, &rec)
 			return err
 		})
-		var p *panicked
-		switch {
-		case errors.As(err, &p):
-			// A panic the refresh did not turn into a failed refresh itself
-			// (reading its context, or applying its fetch).
-			r.logPanic(d.k, p)
-			r.failAfterPanic(ctx, d.k, &rec)
+		// Any error or panic of the attempt (a context not read, an outcome
+		// not written, a panic after its commit) is handled in one place; an
+		// outcome that committed is the attempt's result.
+		if err != nil && ctx.Err() == nil {
+			r.recordFailure(ctx, d.k, &rec, err)
 			ended = failedAttempt
-		case err != nil && ctx.Err() == nil:
-			r.log.Error("refresh: fetch failed to apply", "account", d.k.account, "podcast", d.k.podcast, "error", err)
-			ended = failedAttempt
+			if rec.committed && rec.succeeded {
+				ended = succeededAttempt
+			}
 		}
 		if ctx.Err() != nil {
 			ended = noAttempt // a stop cut it short: it records nothing
@@ -714,12 +711,12 @@ func (r *Refresher) startLocked(ctx context.Context, d dueItem) {
 			r.beforeFinish(d.k)
 		}
 		r.mu.Lock()
-		// An attempt whose outcome could not be written (nor its fallback)
-		// is held, its requests left pending, and runs again when the hold
+		// An attempt whose outcome could not be written (nor the failure in
+		// its place) is held, its requests left pending, and runs again when the hold
 		// ends (a stop records nothing and holds nothing).
 		if ctx.Err() == nil && ended != noAttempt && !rec.finished {
 			n := r.held[d.k].n + 1
-			r.held[d.k] = hold{until: r.nowMs() + holdAfter(n).Milliseconds(), seq: max(d.seq, rec.seq), n: n}
+			r.held[d.k] = hold{until: r.nowMs() + holdAfter(n).Milliseconds(), seq: max(d.seq, rec.seq()), n: n}
 		} else {
 			delete(r.held, d.k)
 		}
@@ -740,7 +737,7 @@ type attempt int
 
 const (
 	noAttempt        attempt = iota // a stop cut it short, or its podcast is gone
-	succeededAttempt                // applied without an error
+	succeededAttempt                // its success committed
 	failedAttempt                   // a failed fetch, an outcome not written, or a panic
 )
 
@@ -806,16 +803,6 @@ func safely(f func() error) (err error) {
 		}
 	}()
 	return f()
-}
-
-func newRefreshID() string {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		panic(err)
-	}
-	b[6] = b[6]&0x0f | 0x40
-	b[8] = b[8]&0x3f | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
 // ScheduleStatus is what the service page shows about the schedule.

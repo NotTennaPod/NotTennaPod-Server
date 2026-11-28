@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"testing"
+
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
 )
 
 // A browser's sign-out ends the web sessions along its same-nonce
@@ -14,13 +16,13 @@ func TestSignOutPathEndsOnlyTheSuccessorsWebSessions(t *testing.T) {
 	ctx := context.Background()
 	s := openTest(t, config{dataDir: t.TempDir()})
 	account := createAccounts(t, s, 1)[0]
-	nonce := newUUID()
-	t1, y, z, other := newUUID(), newUUID(), newUUID(), newUUID()
+	nonce := contract.NewUUID()
+	t1, y, z, other := contract.NewUUID(), contract.NewUUID(), contract.NewUUID(), contract.NewUUID()
 	cred := func(b byte) []byte { return bytes.Repeat([]byte{b}, 32) }
 	if err := s.Write(ctx, func(w *WriteTx) error {
 		a := w.Account(account)
 		for _, i := range []Installation{{InstallID: t1, InstanceNonce: nonce}, {InstallID: y, InstanceNonce: nonce},
-			{InstallID: z, InstanceNonce: nonce}, {InstallID: other, InstanceNonce: newUUID()}} {
+			{InstallID: z, InstanceNonce: nonce}, {InstallID: other, InstanceNonce: contract.NewUUID()}} {
 			i.Name, i.Platform, i.AppVersion, i.Capabilities = "browser", "web", "1", "[]"
 			if err := a.InsertInstallation(i); err != nil {
 				return err

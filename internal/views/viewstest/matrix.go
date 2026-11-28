@@ -27,8 +27,6 @@ type Query struct {
 	Q             url.Values
 }
 
-func (q Query) String() string { return q.Path + "?" + q.Q.Encode() }
-
 // QueryMatrix is the query matrix's list queries over a library's podcasts: every filter
 // in every order over every podcast and over four fixed ones (the first,
 // the last and two between, by ID), the Inbox and Favourites in every

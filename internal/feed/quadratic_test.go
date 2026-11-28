@@ -89,7 +89,7 @@ func TestQuadraticStrayAmpersands(t *testing.T) {
 				t.Errorf("%s: %v", name, err)
 			}
 		})
-		if _, err := expandDocument(cancelled, doc); !errors.Is(err, context.Canceled) {
+		if _, _, err := expandDocument(cancelled, doc, false); !errors.Is(err, context.Canceled) {
 			t.Errorf("%s cancelled: %v", name, err)
 		}
 	}
@@ -97,6 +97,42 @@ func TestQuadraticStrayAmpersands(t *testing.T) {
 	f, err := budgetParse(context.Background(), prolog+`&e;&#65;&e;&amp;&e;</title></channel></rss>`)
 	if err != nil || *f.Title != "xAx&x" {
 		t.Fatalf("uses: %v %v", err, f)
+	}
+}
+
+// After an external DTD, Expat skips undeclared entities, and the reader
+// collects their names for the decoder. The collection reads each byte once
+// however the references are made (a run of '&', a name as long as the
+// document, a million different names), checks the context, and gives
+// Expat's result.
+func TestQuadraticSkippedEntities(t *testing.T) {
+	const prolog = `<?xml version="1.0"?><!DOCTYPE rss SYSTEM "x.dtd"><rss version="2.0"><channel><title>A`
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	var names strings.Builder
+	for i := range 1 << 20 {
+		fmt.Fprintf(&names, "&n%d;", i)
+	}
+	for name, c := range map[string]struct {
+		title string
+		ok    bool
+	}{
+		"run of ampersands":   {strings.Repeat("&", 2<<20) + ";", false},
+		"long name":           {"&" + strings.Repeat("a", 4<<20) + ";", true},
+		"long name, no end":   {"&" + strings.Repeat("a", 4<<20), false},
+		"many names":          {names.String(), true},
+		"names in a long run": {strings.Repeat("&a&b;", 1<<20), false},
+	} {
+		doc := prolog + c.title + `B</title></channel></rss>`
+		quadraticWithin(t, 10*time.Second, name, func() {
+			f, err := budgetParse(context.Background(), doc)
+			if c.ok && (err != nil || *f.Title != "AB") || !c.ok && !budgetIsParserException(err) {
+				t.Errorf("%s: %v", name, err)
+			}
+		})
+		if _, _, err := expandDocument(cancelled, doc, false); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s cancelled: %v", name, err)
+		}
 	}
 }
 
@@ -279,7 +315,7 @@ func TestQuadraticEntityCandidates(t *testing.T) {
 // on doc.
 func expandDocumentChecks(doc string) int {
 	ctx := &budgetCancelAfter{Context: context.Background(), checks: math.MaxInt}
-	expandDocument(ctx, doc)
+	expandDocument(ctx, doc, false)
 	return math.MaxInt - ctx.checks
 }
 
@@ -295,7 +331,7 @@ func TestEntityCandidateFilterIsCounted(t *testing.T) {
 	hostile := strings.Replace(doc, "RUN", "&"+strings.Repeat("y", k)+";", 1)
 	baseline := strings.Replace(doc, "RUN", strings.Repeat("y", k)+"&;", 1)
 	ctx := &budgetCancelAfter{Context: context.Background(), checks: expandDocumentChecks(baseline)}
-	if _, err := expandDocument(ctx, hostile); !errors.Is(err, context.Canceled) {
+	if _, _, err := expandDocument(ctx, hostile, false); !errors.Is(err, context.Canceled) {
 		t.Errorf("the filter's pass was not counted: %v", err)
 	}
 }
@@ -365,7 +401,7 @@ func TestEntityCandidateWorkIsLinear(t *testing.T) {
 	}
 	// A declared name among the runs is still found, and expands.
 	use := strings.Replace(doc, strings.Repeat("&", w)+";", "&&"+strings.Repeat("n", w/2)+";", 1)
-	if out, err := expandDocument(context.Background(), use); err != nil || !strings.Contains(out, "<description>&v") {
+	if out, _, err := expandDocument(context.Background(), use, false); err != nil || !strings.Contains(out, "<description>&v") {
 		t.Errorf("a use among the runs: %v", err)
 	}
 }

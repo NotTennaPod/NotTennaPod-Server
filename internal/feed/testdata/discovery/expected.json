@@ -1,5 +1,5 @@
 {
- "_comment": "From NotTennaPod-iOS TestSupport/Data/add-podcast-discovery/expected/discovery.json (checked against Android 3.12.1's FeedDiscoverer, TypeGetter and UrlChecker with the pinned jsoup 1.15.1; java-crosscheck.json there): the page outcomes and the address preparations. The pages are copied beside this file.",
+ "_comment": "From NotTennaPod-iOS TestSupport/Data/add-podcast-discovery/expected/discovery.json (checked against Android 3.12.1's FeedDiscoverer, TypeGetter and UrlChecker with the pinned jsoup 1.15.1; java-crosscheck.json there), with plain.txt and data.json the outcome on the device (android_device; contract/vectors/feeds/expected.jsonl, hostile-plain-text.xml and hostile-json.xml): the page outcomes and the address preparations. The pages are copied beside this file.",
  "base": "http://127.0.0.1:18820",
  "pages": [
   {
@@ -178,14 +178,15 @@
     "outcome": "error_dialog",
     "dialog": {
      "title": "Error",
-     "message": "The podcast host's server sent a broken podcast feed. We recommend checking with a podcast validator such as castfeedvalidator.com and contacting the podcast creator to let them know. \n\nTechnical reason: \nUnknown problem when trying to determine feed type \n\nFile URL:\nhttp://127.0.0.1:18820/pages/plain.txt",
-     "secondary_text_from": 183,
+     "message": "The address you entered is a website address, not a podcast RSS address. \n\nTechnical reason: \nServer returned html \n\nFile URL:\nhttp://127.0.0.1:18820/pages/plain.txt",
+     "secondary_text_from": 72,
      "buttons_start_to_end": [
       "Edit feed URL",
       "OK"
      ]
     }
-   }
+   },
+   "android_device": "Android 3.12.1 on the device reads text before the first tag as a website (vectors/feeds hostile-plain-text.xml, hostile-json.xml); the oracle's JVM kxml2 called it an unknown type"
   },
   {
    "page": "data.json",
@@ -194,14 +195,15 @@
     "outcome": "error_dialog",
     "dialog": {
      "title": "Error",
-     "message": "The podcast host's server sent a broken podcast feed. We recommend checking with a podcast validator such as castfeedvalidator.com and contacting the podcast creator to let them know. \n\nTechnical reason: \nUnknown problem when trying to determine feed type \n\nFile URL:\nhttp://127.0.0.1:18820/pages/data.json",
-     "secondary_text_from": 183,
+     "message": "The address you entered is a website address, not a podcast RSS address. \n\nTechnical reason: \nServer returned html \n\nFile URL:\nhttp://127.0.0.1:18820/pages/data.json",
+     "secondary_text_from": 72,
      "buttons_start_to_end": [
       "Edit feed URL",
       "OK"
      ]
     }
-   }
+   },
+   "android_device": "Android 3.12.1 on the device reads text before the first tag as a website (vectors/feeds hostile-plain-text.xml, hostile-json.xml); the oracle's JVM kxml2 called it an unknown type"
   },
   {
    "page": "subscriptions.opml",

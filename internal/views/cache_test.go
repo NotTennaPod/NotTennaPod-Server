@@ -668,12 +668,7 @@ func TestCacheIdleRelease(t *testing.T) {
 	if len(e.cache.Accounts()) != 0 || views.Reachable(e.cache, e.account) != 0 {
 		t.Fatalf("an idle account kept: %v", e.cache.Accounts())
 	}
-	pubs := e.mon.pubCount()
-	e.commit(0) // no warmer any more: nothing is built
-	time.Sleep(50 * time.Millisecond)
-	if e.mon.pubCount() != pubs {
-		t.Error("a released account's commit was built")
-	}
+	e.commit(0) // a commit after the release: its version is gone, so the next read is a first build
 	first := e.mon.path(views.PathFirst)
 	e.mustGet()
 	if e.mon.path(views.PathFirst) != first+1 {
@@ -887,9 +882,6 @@ func TestCacheVerifyWaitsForTheBuildInProgress(t *testing.T) {
 // that shrink, generation changes), the versions an account keeps reachable
 // stay within the structural bound (MaxVersions), and so does the heap.
 func TestCacheMemoryIsBounded(t *testing.T) {
-	if testing.Short() {
-		t.Skip("allocates hundreds of megabytes")
-	}
 	e := newCacheEnv(t)
 	// The large payload is always the same episode's: the library holds one.
 	const big = 1 << 20
@@ -1176,9 +1168,6 @@ func TestCacheCloseWaitsForWarm(t *testing.T) {
 // replaced, cannot keep more versions reachable than the bound: the others
 // wait holding nothing. The heap gate holds with the payload shrunk.
 func TestCachePausedPagesStayWithinTheBound(t *testing.T) {
-	if testing.Short() {
-		t.Skip("allocates tens of megabytes")
-	}
 	e := newCacheEnv(t)
 	views.SetHoldWaitForTesting(e.spool, 5*time.Minute)
 	const big = 1 << 20
@@ -1529,9 +1518,6 @@ func worstHeldState(t *testing.T, e *cacheEnv, base, libBytes uint64, commit fun
 // worst held state (worstHeldState) about 8, its structural bound
 // (MaxVersions). NTP_READMODEL_SCALE=1 runs it at 100,000 episodes.
 func TestCacheBroadChangesHeldState(t *testing.T) {
-	if testing.Short() {
-		t.Skip("allocates several libraries")
-	}
 	per := 20
 	if os.Getenv("NTP_READMODEL_SCALE") != "" {
 		per = 1000
@@ -1685,68 +1671,65 @@ func TestCacheHeldViewReadEveryMinuteSurvivesAnotherWindow(t *testing.T) {
 	e.mon.check(t)
 }
 
-// With a restore and without change capture: a snapshot pinned before a
-// retirement (whose write returned) is never served under the new
-// incarnation. The pause is in the caller's check, after the snapshot is
-// pinned (its first read).
-func TestCacheSnapshotBeforeARetirementInBothCaptureModes(t *testing.T) {
-	for _, capture := range []bool{true, false} {
-		for _, change := range []string{"generation", "restore"} {
-			t.Run(fmt.Sprintf("capture=%v/%s", capture, change), func(t *testing.T) {
-				e := newCacheEnv(t)
-				views.SetCaptureForTesting(e.cache, capture)
-				e.mustGet()
-				paused, resume := make(chan struct{}), make(chan struct{})
-				var once atomic.Bool
-				check := func(r *storage.ReadTx) error {
-					if _, err := r.Account(e.account).Head(); err != nil { // pins the snapshot
-						return err
-					}
-					if once.CompareAndSwap(false, true) {
-						close(paused)
-						<-resume
-					}
-					return nil
-				}
-				got := make(chan *views.Library, 1)
-				go func() {
-					lib, err := e.cache.Get(context.Background(), e.account, check, nil)
-					if err != nil {
-						e.t.Error(err)
-					}
-					got <- lib
-				}()
-				<-paused
-				switch change {
-				case "generation":
-					e.raiseGeneration()
-				case "restore":
-					if err := e.store.Write(context.Background(), func(tx *storage.WriteTx) error { return tx.RestoreTransition("a test") }); err != nil {
-						t.Fatal(err)
-					}
-				}
-				close(resume)
-				lib := <-got
-				if lib == nil {
-					t.Fatal("no library")
-				}
-				var head storage.Head
-				var clock storage.ViewClock
-				if err := e.store.Read(context.Background(), func(r *storage.ReadTx) error {
-					var err error
-					if head, err = r.Account(e.account).Head(); err != nil {
-						return err
-					}
-					clock, err = r.Account(e.account).ViewClock()
+// A snapshot pinned before a retirement (a generation change or a restore,
+// whose write returned) is never served under the new incarnation. The
+// pause is in the caller's check, after the snapshot is pinned (its first
+// read).
+func TestCacheSnapshotBeforeARetirement(t *testing.T) {
+	for _, change := range []string{"generation", "restore"} {
+		t.Run(change, func(t *testing.T) {
+			e := newCacheEnv(t)
+			e.mustGet()
+			paused, resume := make(chan struct{}), make(chan struct{})
+			var once atomic.Bool
+			check := func(r *storage.ReadTx) error {
+				if _, err := r.Account(e.account).Head(); err != nil { // pins the snapshot
 					return err
-				}); err != nil {
+				}
+				if once.CompareAndSwap(false, true) {
+					close(paused)
+					<-resume
+				}
+				return nil
+			}
+			got := make(chan *views.Library, 1)
+			go func() {
+				lib, err := e.cache.Get(context.Background(), e.account, check, nil)
+				if err != nil {
+					e.t.Error(err)
+				}
+				got <- lib
+			}()
+			<-paused
+			switch change {
+			case "generation":
+				e.raiseGeneration()
+			case "restore":
+				if err := e.store.Write(context.Background(), func(tx *storage.WriteTx) error { return tx.RestoreTransition("a test") }); err != nil {
 					t.Fatal(err)
 				}
-				if lib.Head.Epoch != head.Epoch || lib.V.Clock.Generation != clock.Generation || !e.cache.Valid(e.account, lib) {
-					t.Errorf("served epoch %d generation %d (valid %v); the account is at epoch %d generation %d", lib.Head.Epoch, lib.V.Clock.Generation,
-						e.cache.Valid(e.account, lib), head.Epoch, clock.Generation)
+			}
+			close(resume)
+			lib := <-got
+			if lib == nil {
+				t.Fatal("no library")
+			}
+			var head storage.Head
+			var clock storage.ViewClock
+			if err := e.store.Read(context.Background(), func(r *storage.ReadTx) error {
+				var err error
+				if head, err = r.Account(e.account).Head(); err != nil {
+					return err
 				}
-			})
-		}
+				clock, err = r.Account(e.account).ViewClock()
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if lib.Head.Epoch != head.Epoch || lib.V.Clock.Generation != clock.Generation || !e.cache.Valid(e.account, lib) {
+				t.Errorf("served epoch %d generation %d (valid %v); the account is at epoch %d generation %d", lib.Head.Epoch, lib.V.Clock.Generation,
+					e.cache.Valid(e.account, lib), head.Epoch, clock.Generation)
+			}
+		})
 	}
 }

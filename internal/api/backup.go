@@ -15,21 +15,14 @@ import (
 // (--backup-dir, mode 0700), kept free-space safe like the daily ones
 // (backupsched.Run). The answer names the file in that directory, its size and
 // when the copy was taken; too little free space is a 507 that says so. One
-// backup runs at a time: the store refuses a second one from any entry point,
-// and this handler refuses at once while its own is running.
+// backup runs at a time: the store refuses a second one from any entry point
+// (409 backup_running).
 
 var errBackupRunning = fail(http.StatusConflict, "backup_running", "A backup is already running; try again when it has finished.")
 
 func (req *request) adminBackup() (int, any, error) {
 	if err := req.decodeEmpty(); err != nil {
 		return 0, nil, err
-	}
-	if !req.s.backupBusy.CompareAndSwap(false, true) {
-		return 0, nil, errBackupRunning
-	}
-	defer req.s.backupBusy.Store(false)
-	if req.s.cfg.duringBackup != nil {
-		req.s.cfg.duringBackup()
 	}
 	// The administrator is checked again just before the backup starts, so a
 	// demotion that landed after authentication wins.

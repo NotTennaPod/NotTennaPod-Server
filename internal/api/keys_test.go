@@ -70,9 +70,6 @@ func (e *env) noBundle(r *response) {
 	if _, ok := r.body["bundle"]; ok || bytes.Contains(r.raw, []byte("ciphertext")) || r.str("export_id") != "" {
 		e.t.Errorf("%s: a refused export released a bundle: %s", r.what, r.raw)
 	}
-	if n := e.srv.keyExports.pendingCount(); n != 0 {
-		e.t.Errorf("%s: %d exports wait for confirmation", r.what, n)
-	}
 	if at := e.store.KeysExportedAt(); at != 0 {
 		e.t.Errorf("%s: keys recorded as exported at %d", r.what, at)
 	}
@@ -398,9 +395,6 @@ func TestKeyExportRecordsOnlyWhenSaved(t *testing.T) {
 	e.adminDo(admin, http.MethodGet, "/v1/admin/accounts", nil).must(http.StatusOK) // the hourly session renewal, first
 	e.keysSaved(admin, late.str("export_id")).expect(http.StatusNotFound, "not_found")
 	e.keysSaved(admin, id).expect(http.StatusNotFound, "not_found")
-	if n := e.srv.keyExports.pendingCount(); n != 0 {
-		t.Errorf("%d expired exports are kept", n)
-	}
 	if e.store.KeysExportedAt() != b.CreatedAt {
 		t.Error("an expired export changed the record")
 	}

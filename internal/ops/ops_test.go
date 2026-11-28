@@ -27,6 +27,9 @@ type env struct {
 	replayCheck bool
 	// storeOpts are the options reopen opens the data directory with.
 	storeOpts []storage.OpenOption
+	// stores are the stores reopen opened; they close after the end-of-test
+	// rebuild invariant.
+	stores []*storage.Store
 }
 
 // derivedWithoutArchive exempts a test from the rebuild invariant: it seeds
@@ -40,7 +43,6 @@ type device struct {
 	author   int64
 	authorID string // the author it writes as ("": its installation; a copy writes as its original)
 	last     string
-	pending  []protocol.PushOp
 }
 
 func newEnv(t *testing.T) *env {
@@ -72,8 +74,14 @@ func newEnv(t *testing.T) *env {
 	}
 	e.svc = &protocol.Service{Store: store, Registry: reg, Views: views, Box: box, Now: func() time.Time { return time.UnixMilli(e.clock) }}
 	// Every test ends with the rebuild invariant (PROTOCOL §6.11) on the env's account
-	// as it is then (before the store closes).
+	// as it is then, on the store the env ends with (a reopen replaces it), before
+	// that store closes.
 	t.Cleanup(func() {
+		defer func() {
+			for _, s := range e.stores {
+				s.Close()
+			}
+		}()
 		if e.noRebuild != "" {
 			t.Logf("rebuild invariant: not applicable: %s", e.noRebuild)
 			return

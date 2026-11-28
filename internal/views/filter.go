@@ -125,13 +125,3 @@ func (f Filter) StateOK(state string) bool {
 		return f.NotSubscribed
 	}
 }
-
-// Sort orders of Android's episode lists (SortOrder, FeedItemSortQuery).
-var Orders = map[string]bool{
-	"date_old_new": true, "date_new_old": true,
-	"episode_title_a_z": true, "episode_title_z_a": true,
-	"duration_short_long": true, "duration_long_short": true,
-	"size_small_large": true, "size_large_small": true,
-	"episode_filename_a_z": true, "episode_filename_z_a": true,
-	"completion_date_new_old": true,
-}

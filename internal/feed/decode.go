@@ -11,6 +11,7 @@ import (
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/htmlindex"
 	"golang.org/x/text/encoding/ianaindex"
+	"golang.org/x/text/encoding/japanese"
 )
 
 // How Android turns a downloaded feed file into characters: FeedHandler and
@@ -182,6 +183,9 @@ func decodeCharset(b []byte, name string) (string, error) {
 	if err != nil {
 		return "", errEncoding
 	}
+	if enc == japanese.ISO2022JP {
+		return decodeISO2022JP(b)
+	}
 	out, err := enc.NewDecoder().Bytes(b)
 	if err != nil {
 		return "", errEncoding
@@ -189,8 +193,116 @@ func decodeCharset(b []byte, name string) (string, error) {
 	return strings.ToValidUTF8(string(out), "�"), nil
 }
 
+// decodeISO2022JP reads ISO-2022-JP as Java's decoder does (Android's): x/text's
+// decoder, state for state, except that ESC ( J selects JIS X 0201 Roman, whose
+// 0x5C is the yen sign and 0x7E the overline (x/text reads that set as ASCII).
+// The two-byte sets' runs are x/text's own, each decoded after the escape that
+// selected its set.
+func decodeISO2022JP(b []byte) (string, error) {
+	const (
+		ascii = iota
+		roman
+		katakana
+		twoByte
+	)
+	var sb strings.Builder
+	state := ascii
+	var selected []byte // the escape that selected the two-byte set
+	run := -1           // start of the pending two-byte run
+	flush := func(end int) error {
+		if run < 0 {
+			return nil
+		}
+		out, err := japanese.ISO2022JP.NewDecoder().Bytes(append(append([]byte{}, selected...), b[run:end]...))
+		if err != nil {
+			return errEncoding
+		}
+		sb.Write(out)
+		run = -1
+		return nil
+	}
+	for i := 0; i < len(b); {
+		c := b[i]
+		if c == 0x1b && i+2 < len(b) {
+			c1, c2 := b[i+1], b[i+2]
+			size, next := 0, state
+			switch {
+			case c1 == '$' && (c2 == '@' || c2 == 'B'):
+				size, next = 3, twoByte
+			case c1 == '$' && c2 == '(' && i+3 < len(b) && b[i+3] == 'D':
+				size, next = 4, twoByte
+			case c1 == '(' && c2 == 'B':
+				size, next = 3, ascii
+			case c1 == '(' && c2 == 'J':
+				size, next = 3, roman
+			case c1 == '(' && c2 == 'I':
+				size, next = 3, katakana
+			}
+			if size > 0 {
+				if err := flush(i); err != nil {
+					return "", err
+				}
+				state = next
+				if state == twoByte {
+					selected = b[i : i+size]
+					run = i + size
+				}
+				i += size
+				continue
+			}
+		}
+		if state == twoByte {
+			// x/text's two-byte state: a newline returns to ASCII; any other byte
+			// starts a pair (an escape, a byte past ASCII and the last byte as its
+			// decoder reads them).
+			switch {
+			case c == '\n':
+				if err := flush(i + 1); err != nil {
+					return "", err
+				}
+				state = ascii
+				i++
+			case c >= utf8.RuneSelf || c == 0x1b || i+1 >= len(b):
+				i++
+			default:
+				i += 2
+			}
+			continue
+		}
+		r := rune(c)
+		switch {
+		case c >= utf8.RuneSelf || c == 0x1b:
+			r = utf8.RuneError
+		case state == roman && c == 0x5c:
+			r = '\u00a5'
+		case state == roman && c == 0x7e:
+			r = '\u203e'
+		case state == katakana:
+			if c >= 0x21 && c < 0x60 {
+				r = rune(c) + (0xff61 - 0x21)
+			} else {
+				r = utf8.RuneError
+			}
+		}
+		sb.WriteRune(r)
+		i++
+	}
+	if err := flush(len(b)); err != nil {
+		return "", err
+	}
+	return strings.ToValidUTF8(sb.String(), "\ufffd"), nil
+}
+
+// androidCharsetAliases are charset names Android's Java charsets know and the
+// tables below do not, each with the name the tables know; each was confirmed
+// on the device (contract/vectors/feeds/rule-t29-declaration-encoding-digit.xml).
+var androidCharsetAliases = map[string]string{"8859-1": "ISO-8859-1"}
+
 // charset resolves a Java charset name.
 func charset(name string) (encoding.Encoding, error) {
+	if alias, ok := androidCharsetAliases[strings.ToUpper(strings.TrimSpace(name))]; ok {
+		name = alias
+	}
 	if e, err := ianaindex.IANA.Encoding(name); err == nil && e != nil {
 		return e, nil
 	}

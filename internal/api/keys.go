@@ -2,10 +2,8 @@ package api
 
 import (
 	"bytes"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -15,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/storage"
 )
 
@@ -120,22 +119,6 @@ func (k *keyExports) find(id, account string, now time.Time) (pendingExport, boo
 		return pendingExport{}, false
 	}
 	return p, true
-}
-
-func (k *keyExports) pendingCount() int {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	return len(k.pending)
-}
-
-func newExportID() string {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		panic(err)
-	}
-	b[6] = b[6]&0x0f | 0x40
-	b[8] = b[8]&0x3f | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
 type keysBody struct {
@@ -320,7 +303,7 @@ func (req *request) adminKeys() (int, any, error) {
 		return 0, nil, err
 	}
 	now := req.s.cfg.Now()
-	id := newExportID()
+	id := contract.NewUUID()
 	k.note(id, pendingExport{account: account, createdAt: createdAt, expires: now.Add(keyExportLife)}, now)
 	return http.StatusOK, map[string]any{
 		"export_id":  id,

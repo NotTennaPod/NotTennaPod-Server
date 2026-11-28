@@ -66,13 +66,16 @@ func TestAdministratorBackup(t *testing.T) {
 	t.Parallel()
 	running := make(chan struct{})
 	release := make(chan struct{})
+	// The first backup is held where it checks the free space: only a
+	// backup that has started, holding the store's backup lock, checks it.
 	e := newEnv(t, func(c *Config) {
-		c.duringBackup = func() {
+		c.freeBytes = func(string) (int64, error) {
 			select {
 			case running <- struct{}{}:
 				<-release
 			default:
 			}
+			return 100 << 30, nil
 		}
 	})
 	admin, _ := e.setupAdmin("root", "root-password-1")

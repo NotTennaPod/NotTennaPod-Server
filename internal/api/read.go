@@ -96,10 +96,6 @@ func (req *request) read(f func(r *storage.ReadTx) error) error {
 	})
 }
 
-// library loads the account's library at one snapshot: its version at the
-// snapshot's view key (views.Cache).
-func (req *request) library() (*views.Library, error) { return req.libraryRead(nil) }
-
 // libraryRead runs f in a read transaction that checked the caller again at
 // its start and waited for nothing, with the account's library at that
 // snapshot (views.Cache.Get; a request that finds another building the
@@ -427,7 +423,7 @@ func parseSort(s, def string) (string, error) {
 	if s == "" {
 		return def, nil
 	}
-	if !views.Orders[s] {
+	if _, ok := views.OrderIndex(s); !ok {
 		return "", invalid("Unknown sort order.")
 	}
 	return s, nil

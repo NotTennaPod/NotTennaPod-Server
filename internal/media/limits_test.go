@@ -95,7 +95,7 @@ func TestAssetSlotIsFreedBeforeWriting(t *testing.T) {
 	f.AllowLoopback(func(h string) bool { return h == "127.0.0.1" })
 	limits := DefaultLimits()
 	limits.AssetsPerAccount = 1
-	s, err := New(Config{Fetcher: f, NoTools: true, SpoolDir: t.TempDir(), Limits: limits})
+	s, err := New(Config{Fetcher: f, FFmpeg: missingFFmpeg(t), SpoolDir: t.TempDir(), Limits: limits})
 	if err != nil {
 		t.Fatal(err)
 	}

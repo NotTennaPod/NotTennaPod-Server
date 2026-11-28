@@ -160,18 +160,6 @@ func restore(ctx context.Context, cfg config, opts RestoreOptions) (*RestoreRepo
 	defer lock.Close()
 	// What an interrupted verification left.
 	removeTemps(dir, restoreTempPrefix)
-	// An unfinished service update owns the database until it is resolved:
-	// its marker is there from its first step to the end of its cleanup,
-	// and its copy's record while the copy is kept.
-	pending, err := UpdatePending(dir)
-	if err != nil {
-		return nil, err
-	}
-	if rec, err := readUpdateRecord(dir); err != nil {
-		return nil, err
-	} else if rec != nil || pending {
-		return nil, fmt.Errorf("%w: an update is unfinished; run `nottennapod-server service update` to finish it first", ErrRestoreRefused)
-	}
 	m, err := loadMeta(dir, &cfg.hooks)
 	if err != nil {
 		return nil, err
@@ -239,7 +227,7 @@ func restore(ctx context.Context, cfg config, opts RestoreOptions) (*RestoreRepo
 			st.ServerID = serverID
 		}
 		st.KeysExportedAt = max(st.KeysExportedAt, exported)
-		st.Restore = &restoreProgress{Step: stepStage, Backup: backup, BackupSHA256: digest, StartedAt: now.UnixMilli(), Incarnation: newUUID(),
+		st.Restore = &restoreProgress{Step: stepStage, Backup: backup, BackupSHA256: digest, StartedAt: now.UnixMilli(), Incarnation: contract.NewUUID(),
 			PreRestore: pre}
 	}); err != nil {
 		return nil, err
@@ -458,6 +446,40 @@ func (r *restorer) finish(out io.Writer) (*RestoreReport, error) {
 	return rep, nil
 }
 
+// guardRecorded runs the pending migrations' guards (migrate.go) on the
+// database a recorded restore is about to make live, before any of its steps
+// changes anything: the staged database before a pending swap, the installed
+// one before a swap already performed is finalized. A refusal leaves the live
+// database, the staged one and the restore's progress as they were, so the
+// server that recorded the restore can still finish it. Earlier steps stage
+// their copy again from the verified backup, and opening that copy runs the
+// same guards before it is migrated.
+func (r *restorer) guardRecorded(p *restoreProgress) error {
+	var path string
+	switch p.Step {
+	case stepSwap:
+		path = r.path(stagedName)
+		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+			path = r.path(databaseName) // swapped already
+		} else if err != nil {
+			return err
+		}
+	case stepDone:
+		path = r.path(databaseName)
+	default:
+		return nil
+	}
+	db, err := openReadOnly(path)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err := guardPendingMigrations(r.ctx, db, embeddedMigrations); err != nil {
+		return fmt.Errorf("%w: the restore from %s cannot be finished by this server: %w", ErrRestoreRefused, p.Backup, err)
+	}
+	return nil
+}
+
 func (r *restorer) fault(point string) error {
 	if h := r.cfg.hooks.restoreFault; h != nil {
 		if err := h(point); err != nil {
@@ -472,6 +494,9 @@ func (r *restorer) path(name string) string { return filepath.Join(r.dir, name) 
 
 // run performs the recorded step and every later one.
 func (r *restorer) run() error {
+	if err := r.guardRecorded(r.m.state().Restore); err != nil {
+		return err
+	}
 	for {
 		st := r.m.state()
 		p := st.Restore
@@ -664,6 +689,11 @@ func (r *restorer) verify(backup string, opts RestoreOptions, digest string) (_ 
 	}
 	if err := verifyMACs(ctx, db, keyByID); err != nil {
 		return refuse("%v", err)
+	}
+	// A database this server would refuse to migrate is refused before
+	// anything is recorded.
+	if err := guardPendingMigrations(ctx, db, embeddedMigrations); err != nil {
+		return keys.Bundle{}, "", fmt.Errorf("%w: %w", ErrRestoreRefused, err)
 	}
 	// The whole restore must fit (PROTOCOL §11.4), counted from the backup's
 	// own sizes: its copy, its database and what SQLite writes updating it,
@@ -996,7 +1026,7 @@ func (r *restorer) installKeys(b keys.Bundle) error {
 		}
 	}
 	if _, err := os.Stat(r.path(keysSecretName)); errors.Is(err, os.ErrNotExist) {
-		if err := keys.WriteFile(r.path(keysSecretName), b.SecretsKey); err != nil {
+		if err := private.WriteFile(r.path(keysSecretName), b.SecretsKey); err != nil {
 			return fmt.Errorf("storage: writing %s: %w", keysSecretName, err)
 		}
 	} else if err != nil {
@@ -1263,33 +1293,12 @@ func (r *restorer) openStaged(ctx context.Context) (*Store, error) {
 		hooks: hooks{duringMigration: r.cfg.hooks.duringMigration}})
 }
 
-func copyFile(from, to string) error {
-	in, err := os.Open(from)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		return err
-	}
-	if err := out.Sync(); err != nil {
-		out.Close()
-		return err
-	}
-	return out.Close()
-}
-
 // ---- free space (PROTOCOL §11.4): a restore never takes the data folder's
 // last restoreReserve bytes.
 
 func (c *config) restoreDefaults() {
 	if c.syncDir == nil {
-		c.syncDir = syncDir
+		c.syncDir = private.SyncDir
 	}
 	if c.free == nil {
 		c.free = freeBytes
@@ -1790,7 +1799,7 @@ func InstallKeys(ctx context.Context, dataDir string, bundleData, passphrase []b
 		}
 	}
 	if secretMissing {
-		if err := keys.WriteFile(secretPath, bundle.SecretsKey); err != nil {
+		if err := private.WriteFile(secretPath, bundle.SecretsKey); err != nil {
 			return err
 		}
 	}

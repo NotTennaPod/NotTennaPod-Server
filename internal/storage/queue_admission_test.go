@@ -69,7 +69,6 @@ type causalGraph struct {
 	a     *AccountTx
 	n     int
 	clock int64
-	last  int64 // the highest rank a bulk chain used
 }
 
 func (g *causalGraph) node(at int64, deps ...string) string {

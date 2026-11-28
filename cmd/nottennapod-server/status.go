@@ -3,8 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -49,12 +47,7 @@ func (si *serviceInfo) report(ctx context.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	var dbBytes int64
-	for _, f := range []string{"nottennapod.db", "nottennapod.db-wal"} {
-		if fi, err := os.Stat(filepath.Join(si.store.Dir(), f)); err == nil {
-			dbBytes += fi.Size()
-		}
-	}
+	dbBytes := backupsched.DatabaseSize(si.store.Dir())
 	si.mu.Lock()
 	warnings := append([]string{}, si.warnings...)
 	si.mu.Unlock()
@@ -93,7 +86,7 @@ func (si *serviceInfo) report(ctx context.Context) (any, error) {
 	if si.backups != nil {
 		backupDir = si.backups.Status().Dir
 	} else if backupDir == "" {
-		backupDir = filepath.Join(si.store.Dir(), "backups")
+		backupDir = backupsched.DefaultDir(si.store.Dir())
 	}
 	usage := backupsched.GetUsage(backupDir, si.store.Dir())
 	out["manual_backups"] = usage.Manual

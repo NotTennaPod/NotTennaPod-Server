@@ -8,65 +8,6 @@ import (
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
 )
 
-// Placed is a queue member with its position: a contract-v1 key and the
-// position-write ID it was allocated for.
-type Placed struct {
-	Item
-	Key        contract.QueueKey
-	PositionID [16]byte
-}
-
-// Rekey gives the members, in their sorted order, increasing keys (PROTOCOL §7.6 "Result"): members
-// along a longest increasing subsequence of their current keys keep their keys and position IDs;
-// the others get fresh keys between their sorted neighbours, from position IDs drawn by newID. Only
-// allocation is economised: the decision still asserts every member's key.
-func Rekey(sorted []Placed, newID func() [16]byte) ([]Placed, error) {
-	keep := lis(sorted)
-	out := append([]Placed(nil), sorted...)
-	for i := 0; i < len(out); {
-		if keep[i] {
-			i++
-			continue
-		}
-		// A run of members to re-key between the previous member's key and the
-		// next kept key.
-		j := i
-		for j < len(out) && !keep[j] {
-			j++
-		}
-		var high *contract.QueueKey
-		if j < len(out) {
-			high = &out[j].Key
-		}
-		for k := i; k < j; k++ {
-			var low *contract.QueueKey
-			if k > 0 {
-				low = &out[k-1].Key
-			}
-			u := newID()
-			key, err := contract.QueueKeyBetween(low, high, u)
-			if err != nil {
-				return nil, err
-			}
-			out[k].Key, out[k].PositionID = key, u
-		}
-		i = j
-	}
-	return out, nil
-}
-
-// lis marks the members along the lexicographically first longest strictly
-// increasing run of their keys (PROTOCOL §7.6, as in the independent
-// reference).
-func lis(ps []Placed) []bool {
-	keys := make([]*contract.QueueKey, len(ps))
-	for i := range ps {
-		keys[i] = &ps[i].Key
-	}
-	keep, _ := lisCounted(keys)
-	return keep
-}
-
 // Candidate is an in-member's key before materialization: its published key,
 // else the key its latest placement carried; OK is false when it has none.
 type Candidate struct {

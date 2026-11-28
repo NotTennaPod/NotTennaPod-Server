@@ -22,9 +22,6 @@ import "time"
 // Wall is the wall clock, moved by its offset.
 type Wall struct{ offset time.Duration }
 
-// System is the wall clock as the system keeps it.
-func System() Wall { return Wall{} }
-
 // Offset is the wall clock moved by d (positive: ahead).
 func Offset(d time.Duration) Wall { return Wall{offset: d} }
 

@@ -1199,7 +1199,7 @@ func (j *joiner) frames(in []RecoveryEntry) ([]RecoveryEntry, []RecoveryResult, 
 		isStored := map[int]bool{}
 		bad := false
 		for _, m := range stored {
-			if m.TransactionID != tx || m.Count != first.Count || m.ContentHash != first.ContentHash {
+			if m.TransactionID != tx || !first.sameFraming(m.Count, m.ContentHash) {
 				bad = true
 			}
 			isStored[m.Index] = true
@@ -1210,7 +1210,7 @@ func (j *joiner) frames(in []RecoveryEntry) ([]RecoveryEntry, []RecoveryResult, 
 		sent := map[int][]byte{}
 		for _, i := range f.entries {
 			p := in[i].Part
-			if p.Count != first.Count || p.ContentHash != first.ContentHash {
+			if !p.sameFraming(first.Count, first.ContentHash) {
 				bad = true
 			}
 			if d, dup := sent[p.Index]; dup {
@@ -1261,7 +1261,7 @@ func (j *joiner) frames(in []RecoveryEntry) ([]RecoveryEntry, []RecoveryResult, 
 		}
 		last := f.entries[len(f.entries)-1]
 		archived, ok := reassemble(buf.Bytes(), first.ContentHash)
-		if differs || !ok || buf.Len() > MaxFramedFact || ContainsCredentialURL(archived.Object) {
+		if differs || !ok {
 			// It can never complete: discard it, so it can be framed again.
 			if err := j.acct.DropRecoveryFrame(j.installID, tx); err != nil {
 				j.fail(err)

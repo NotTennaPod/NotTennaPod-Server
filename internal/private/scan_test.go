@@ -38,20 +38,16 @@ func TestScanMakesFilesPrivateAndRefusesOtherNames(t *testing.T) {
 		t.Fatalf("a symlink inside: %v", err)
 	}
 	os.Remove(filepath.Join(d, "views"))
-	// The binary pair.
-	bin := filepath.Join(d, "nottennapod-server")
-	prev := bin + ".prev"
-	os.WriteFile(bin, []byte("binary"), 0o700)
-	os.Link(bin, prev)
-	if err := Tree(d, bin, prev); err != nil {
-		t.Fatalf("the recorded pair: %v", err)
-	}
+	// A file with a second name, inside or outside.
+	file := filepath.Join(d, "receipt.keys")
+	os.WriteFile(file, []byte("keys"), 0o600)
+	os.Link(file, file+".copy")
 	if err := Tree(d); !errors.Is(err, ErrLinked) {
-		t.Fatalf("the pair without its exception: %v", err)
+		t.Fatalf("a file with two names inside: %v", err)
 	}
-	third := filepath.Join(t.TempDir(), "third")
-	os.Link(bin, third)
-	if err := Tree(d, bin, prev); !errors.Is(err, ErrLinked) {
-		t.Fatalf("the pair with a third name outside: %v", err)
+	os.Remove(file + ".copy")
+	os.Link(file, filepath.Join(t.TempDir(), "outside"))
+	if err := Tree(d); !errors.Is(err, ErrLinked) {
+		t.Fatalf("a file with a name outside: %v", err)
 	}
 }

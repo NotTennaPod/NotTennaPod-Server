@@ -12,14 +12,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
 
 	"golang.org/x/crypto/argon2"
 
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
-	"github.com/NotTennaPod/NotTennaPod-Server/internal/private"
 )
 
 // Format and Version identify a bundle file.
@@ -213,44 +210,4 @@ func Open(data, passphrase []byte) (Bundle, error) {
 		return Bundle{}, ErrFormat
 	}
 	return b, nil
-}
-
-// WriteFile writes data to path with mode 0600, durably: a temporary file in the
-// same directory is synced and renamed, then the directory is synced.
-func WriteFile(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return err
-	}
-	// No ACL entry, as its directory's inheritable ones would give.
-	if err := private.Protect(tmp); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		return err
-	}
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
 }

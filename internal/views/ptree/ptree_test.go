@@ -296,3 +296,31 @@ func TestPtreeUpdatesCopyOnlyTheirPath(t *testing.T) {
 	}
 	_ = math.MaxInt
 }
+
+// Shared counts the nodes two trees share (the same allocation): tests of
+// path copying.
+func Shared[K, V any](a, b Tree[K, V]) int {
+	seen := map[*node[K, V]]bool{}
+	var walk func(n *node[K, V])
+	walk = func(n *node[K, V]) {
+		if n != nil {
+			seen[n] = true
+			walk(n.left)
+			walk(n.right)
+		}
+	}
+	walk(a.root)
+	n := 0
+	var count func(x *node[K, V])
+	count = func(x *node[K, V]) {
+		if x != nil {
+			if seen[x] {
+				n++
+			}
+			count(x.left)
+			count(x.right)
+		}
+	}
+	count(b.root)
+	return n
+}

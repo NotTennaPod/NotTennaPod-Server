@@ -496,7 +496,3 @@ func (a *AccountReader) PodcastRanksFor(ids []string) (map[string]int64, error) 
 	})
 	return out, err
 }
-
-// ViewCapture reports whether the store captures changes to the read
-// views' inputs (its schema has the capture: every server's does).
-func (s *Store) ViewCapture() bool { return s.capture }

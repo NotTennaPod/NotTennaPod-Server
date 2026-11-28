@@ -9,8 +9,10 @@ import (
 	"encoding/hex"
 	"go/ast"
 	"go/parser"
+	"go/scanner"
 	"go/token"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -20,25 +22,40 @@ import (
 
 const module = "github.com/NotTennaPod/NotTennaPod-Server"
 
-// The oracle's files: library.go, filter.go, screens.go and encode.go are
-// views' at 9ee1e1d with only the package name and the reads changed;
-// queries.go holds its own copies of the four SQL reads (the json_remove
-// literal included); export.go its accessors for the tests; api.go the
-// read API's composition of responses at 9ee1e1d (api/read.go); surprise.go
-// a naive implementation of Surprise's specification.
+// The oracle's files, by the fingerprint of their code (codeFingerprint):
+// library.go, filter.go, screens.go and encode.go are views' at 9ee1e1d
+// with only the package name and the reads changed; queries.go holds its own
+// copies of the four SQL reads (the json_remove literal included); export.go
+// its accessors for the tests; api.go the read API's composition of
+// responses at 9ee1e1d (api/read.go); surprise.go a naive implementation of
+// Surprise's specification; statistics.go the statistics screen's rules,
+// moved unchanged from internal/stats, and statistics_test.go
+// their test, frozen with them.
 var referenceHashes = map[string]string{
-	"api.go":      "2f40c778cbf0080826b74a0ed79ad8250f62a358aa6a70f431a640b9facf1c1c",
-	"surprise.go": "6181ce52fa497e8f5a733561bde01d4c7feab5ba26bf24a397a1fd313c047074",
-	"encode.go":   "6b2bb28bb59eb1f963652cea4852a818ec2c28ae39cc2f9999c6f59a2c8a776a",
-	"export.go":   "a81afcdae16fe22ad8349af78a561d166dc358b48cfdf8f5d4cf3dcd46a13e3b",
-	"filter.go":   "975bbc5f5728150067eb0bdbeef3c1556118f55e26d3083802699a3baa91e310",
-	"library.go":  "54bf9966d78d4866f3edae80a10b8c0a8f723b5d90328cb85e2cb000c6765de5",
-	"queries.go":  "09c773523de58ea43355aaabbac7dd8a1dfa863cc4c6d486988fadc5efa0149e",
-	"screens.go":  "348e90ae63f135ccebea344ddd92a97ab96248a2066d6137aaeeb36166cec137",
+	"api.go":             "b893fa17c92d9133e607ba654517c249bda184c47b191c77580df452fb682d13",
+	"surprise.go":        "ee9844d009bc74fa37f1dcb4711c175095bdeb4e355bfd38a1f3548e58d5defc",
+	"encode.go":          "a202f0d2fe521cc529666b5d7593a75f8dd7656f866998f85f720d6fe3996bab",
+	"export.go":          "a119c17099d4193b8da3d083ad776102719414c42764af5b157e62959fe9fa90",
+	"filter.go":          "6478078804cb5d259e4193b3fc0f3bf41f531cf8450c4b3486f234f8c48343a0",
+	"library.go":         "2557747eed6b40c2b45072ac37c2ef2b2070bb46000d04fd4420ee6d3176c292",
+	"queries.go":         "0dd25a7e40259e2144a6f2c5b81d6b9830e1283014cdbdbf6d153cffa41695fe",
+	"screens.go":         "62413985d90785d7a68a6674e76906a41bb3eaba41e017d759e93aeecec3d2f2",
+	"statistics.go":      "cbefefd8575d2a9c1896660b2468714789f638310992565bd4d83a7bac72ae1c",
+	"statistics_test.go": "7c70d177f7cc31d80389832d94a8001a7eaccbd73eae72ca8417181ab35feb4c",
 }
 
 // The storage names the oracle may use: row types, and the raw read.
 var referenceStorageNames = []string{"CatalogRow", "EpisodeRow", "ErrNoAccount", "Head", "RawReadForTesting", "ReadTx", "RecordRow"}
+
+// The module's packages the oracle may import, with the names it may use
+// (nil: any): the contract's vector-bound primitives, storage's row types
+// and raw read, and the statistics units and row (stats.Parts is shared
+// with the read model; TestScreensMatchAndroid checks it against Android).
+var referenceImports = map[string][]string{
+	"internal/contract": nil,
+	"internal/storage":  referenceStorageNames,
+	"internal/stats":    {"Forever", "Part", "Parts", "Podcast"},
+}
 
 func moduleRoot(t *testing.T) string {
 	t.Helper()
@@ -58,10 +75,56 @@ func moduleRoot(t *testing.T) string {
 	}
 }
 
-// TestReferenceIsFrozen: the oracle's files are exactly the pinned ones; it
-// imports neither the read model nor its harness, reaches storage only
-// through its row types and the raw read, and reads records with its own
-// copy of the list views' projection.
+// codeFingerprint is the SHA-256 of a Go file's tokens without its comments
+// and layout: each token's kind, and the text of identifiers and literals.
+// Rewording a comment or reformatting keeps it; any change to the code
+// changes it.
+func codeFingerprint(t *testing.T, name string, src []byte) string {
+	t.Helper()
+	fset := token.NewFileSet()
+	var s scanner.Scanner
+	s.Init(fset.AddFile(name, -1, len(src)), src, func(pos token.Position, msg string) {
+		t.Fatalf("reference/%s: %s: %s", name, pos, msg)
+	}, 0)
+	h := sha256.New()
+	for {
+		_, tok, lit := s.Scan()
+		if tok == token.EOF {
+			break
+		}
+		h.Write([]byte(tok.String()))
+		if tok.IsLiteral() { // identifiers and basic literals
+			h.Write([]byte{0})
+			h.Write([]byte(lit))
+		}
+		h.Write([]byte{'\n'})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// directives are a file's build constraints and compiler directives
+// (//go:build, // +build, //go:..., //line): comments to the fingerprint, but
+// they change what the Go tool compiles, so the oracle has none.
+func directives(f *ast.File) []string {
+	var found []string
+	for _, group := range f.Comments {
+		for _, c := range group.List {
+			text := c.Text
+			if strings.HasPrefix(text, "//go:") || strings.HasPrefix(text, "//line ") || strings.HasPrefix(text, "/*line ") ||
+				strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(text, "//")), "+build") {
+				found = append(found, text)
+			}
+		}
+	}
+	return found
+}
+
+// TestReferenceIsFrozen: the oracle's code is exactly the pinned code
+// (its comments may be reworded, and it has no build constraint or compiler
+// directive, which a comment-free fingerprint would not see); of the module
+// it imports only what referenceImports lists, so neither the read model nor
+// its harness, and it reads records with its own copy of the list views'
+// projection.
 func TestReferenceIsFrozen(t *testing.T) {
 	dir := filepath.Join(moduleRoot(t), "internal", "views", "reference")
 	entries, err := os.ReadDir(dir)
@@ -76,24 +139,40 @@ func TestReferenceIsFrozen(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sum := sha256.Sum256(b)
-		if got := hex.EncodeToString(sum[:]); got != referenceHashes[e.Name()] {
-			t.Errorf("reference/%s changed (sha256 %s): the oracle is frozen", e.Name(), got)
+		if got := codeFingerprint(t, e.Name(), b); got != referenceHashes[e.Name()] {
+			t.Errorf("reference/%s changed (code fingerprint %s): the oracle is frozen", e.Name(), got)
 		}
-		f, err := parser.ParseFile(fset, e.Name(), b, 0)
+		f, err := parser.ParseFile(fset, e.Name(), b, parser.ParseComments)
 		if err != nil {
 			t.Fatal(err)
 		}
+		for _, d := range directives(f) {
+			t.Errorf("reference/%s has the directive %q: the oracle is frozen as it compiles", e.Name(), d)
+		}
+		allowed := map[string][]string{} // by the name the file imports a package as
 		for _, imp := range f.Imports {
 			p, _ := strconv.Unquote(imp.Path.Value)
-			if strings.HasPrefix(p, module+"/internal/views") {
-				t.Errorf("reference/%s imports %s", e.Name(), p)
+			rel, ok := strings.CutPrefix(p, module+"/")
+			if !ok {
+				continue
 			}
+			names, ok := referenceImports[rel]
+			name := path.Base(p)
+			if imp.Name != nil {
+				name = imp.Name.Name
+			}
+			if !ok || name == "." || name == "_" {
+				t.Errorf("reference/%s imports %s as %s", e.Name(), p, name)
+				continue
+			}
+			allowed[name] = names
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			if sel, ok := n.(*ast.SelectorExpr); ok {
-				if id, ok := sel.X.(*ast.Ident); ok && id.Name == "storage" && !slices.Contains(referenceStorageNames, sel.Sel.Name) {
-					t.Errorf("reference/%s uses storage.%s", e.Name(), sel.Sel.Name)
+				if id, ok := sel.X.(*ast.Ident); ok {
+					if names, ok := allowed[id.Name]; ok && names != nil && !slices.Contains(names, sel.Sel.Name) {
+						t.Errorf("reference/%s uses %s.%s", e.Name(), id.Name, sel.Sel.Name)
+					}
 				}
 			}
 			return true
@@ -105,6 +184,43 @@ func TestReferenceIsFrozen(t *testing.T) {
 	q, _ := os.ReadFile(filepath.Join(dir, "queries.go"))
 	if !strings.Contains(string(q), `json_remove(value, '$.description', '$.chapters')`) {
 		t.Error("the oracle's queries lost their own copy of the projection")
+	}
+}
+
+// TestFrozenCheckSeesCodeNotComments: what the frozen check ignores and what
+// it catches, on small sources: a reworded comment and a semicolon written out
+// keep the fingerprint; a moved statement boundary changes it; a build
+// constraint or compiler directive is found.
+func TestFrozenCheckSeesCodeNotComments(t *testing.T) {
+	const base = "package p\n\n// F returns x.\nfunc F(x int) int {\n\ty := x\n\treturn y\n}\n"
+	fp := func(src string) string { return codeFingerprint(t, "p.go", []byte(src)) }
+	same := map[string]string{
+		"reworded comment":   strings.Replace(base, "// F returns x.", "// F gives back its argument.", 1),
+		"explicit semicolon": strings.Replace(base, "\ty := x\n\treturn y", "\ty := x; return y", 1),
+	}
+	for name, src := range same {
+		if fp(src) != fp(base) {
+			t.Errorf("%s changed the fingerprint", name)
+		}
+	}
+	if fp(base) == fp(strings.Replace(base, "\treturn y", "\treturn\n\ty", 1)) {
+		t.Error("a statement boundary after return kept the fingerprint")
+	}
+	for _, directive := range []string{"//go:build ignore\n\n", "// +build ignore\n\n", "//go:generate echo\n", "//line other.go:1\n"} {
+		f, err := parser.ParseFile(token.NewFileSet(), "p.go", directive+base, parser.ParseComments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := directives(f); len(got) != 1 {
+			t.Errorf("%q: directives found %q", directive, got)
+		}
+	}
+	f, err := parser.ParseFile(token.NewFileSet(), "p.go", base, parser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := directives(f); len(got) != 0 {
+		t.Errorf("an ordinary comment was taken for a directive: %q", got)
 	}
 }
 

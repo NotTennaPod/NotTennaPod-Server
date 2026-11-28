@@ -9,7 +9,6 @@ package protocol
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
@@ -184,16 +183,7 @@ func acceptanceRegistry() *Registry {
 // uid returns a deterministic UUID whose leading group controls bytewise order.
 func uid(group, n int) string { return fmt.Sprintf("%08x-0000-4000-8000-%012x", group, n) }
 
-func randomID() string {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		panic(err)
-	}
-	b[6] = b[6]&0x0f | 0x40
-	b[8] = b[8]&0x3f | 0x80
-	h := hex.EncodeToString(b[:])
-	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
-}
+func randomID() string { return contract.NewUUID() }
 
 // ---- facts and parts
 

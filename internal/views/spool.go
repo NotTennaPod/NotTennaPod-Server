@@ -582,32 +582,6 @@ func (s *Spool) retain(account string, cur, prev *Library) {
 	}
 }
 
-// pinned lists what the account's views and admitted responses keep
-// reachable: the distinct publications, and the libraries made elsewhere
-// (each counted alone).
-func (s *Spool) pinned(account string) (pubs map[uint64]bool, others int) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	pubs = map[uint64]bool{}
-	for _, v := range s.views {
-		if v.account == account {
-			pubs[v.pub] = true
-		}
-	}
-	if a := s.accounts[account]; a != nil {
-		for _, pub := range a.holds {
-			pubs[pub] = true
-		}
-	}
-	delete(pubs, 0)
-	for _, v := range s.views {
-		if v.account == account && v.pub == 0 {
-			others++
-		}
-	}
-	return pubs, others
-}
-
 // HookPagesForTesting has f called before each page is encoded (after the
 // view was found live), for tests that act while a page is being made.
 func (s *Spool) HookPagesForTesting(f func()) {
@@ -625,13 +599,6 @@ func (s *Spool) Sweep() {
 			delete(s.views, id)
 		}
 	}
-}
-
-// Views counts the registered views (for tests).
-func (s *Spool) Views() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.views)
 }
 
 // PageToken is the opaque token of a view's page.

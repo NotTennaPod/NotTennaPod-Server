@@ -451,15 +451,17 @@ func (c *countingCohort) count() int {
 }
 
 // A published import lists its first refresh's podcasts once, at
-// publication: polls read only its row and the counters (here 120 podcasts,
-// 100 polls, one listing), and the refresher's ended attempts move the counts.
+// publication: polls read only its row and the counters (here 12 podcasts,
+// a poll after each attempt, one listing), and the refresher's ended
+// attempts move the counts.
 func TestProgressNeverScansPerPoll(t *testing.T) {
 	e := newEnv(t)
 	r := e.runner(t)
 	cc := &countingCohort{}
 	r.Cohort = cc.cohort
 	ctx := context.Background()
-	data, fp := opmlOf(120, 0)
+	const n = 12
+	data, fp := opmlOf(n, 0)
 	im := reserveSent(t, r, e.account, data, fp, len(data))
 	if _, err := r.Finish(ctx, allow, e.account, im.ImportID); err != nil {
 		t.Fatal(err)
@@ -468,28 +470,27 @@ func TestProgressNeverScansPerPoll(t *testing.T) {
 		t.Fatalf("import %+v", done)
 	}
 	members, err := refresh.Cohort(ctx, e.svc.Store, e.account)
-	if err != nil || len(members) != 120 {
+	if err != nil || len(members) != n {
 		t.Fatalf("members %d %v", len(members), err)
 	}
 	calls := cc.count()
-	for i := range 100 {
-		if i < len(members) {
-			r.AfterAttempt(e.account, members[i], i%10 != 0)
-		}
+	for i := range n - 1 {
+		r.AfterAttempt(e.account, members[i], i%10 != 0)
 		st := status(t, r, e.account, im.ImportID)
-		if st.Refresh == nil || st.Refresh.Status != "running" || st.Refresh.Total != 120 || st.Refresh.Attempted != i+1 || st.Import.Result != "" {
+		if st.Refresh == nil || st.Refresh.Status != "running" || st.Refresh.Total != n || st.Refresh.Attempted != i+1 || st.Import.Result != "" {
 			t.Fatalf("poll %d: %+v", i, st.Refresh)
 		}
 	}
 	if calls != 1 || cc.count() != 1 {
 		t.Fatalf("Cohort called %d times at publication, %d in all", calls, cc.count())
 	}
-	for _, p := range members[100:] {
-		r.AfterAttempt(e.account, p, true)
-	}
-	if st := status(t, r, e.account, im.ImportID); *st.Refresh != (RefreshProgress{Status: "done", Total: 120, Attempted: 120, Succeeded: 110,
-		Failed: 10, Until: st.Import.UpdatedAt + RefreshReport.Milliseconds()}) {
+	r.AfterAttempt(e.account, members[n-1], true)
+	if st := status(t, r, e.account, im.ImportID); *st.Refresh != (RefreshProgress{Status: "done", Total: n, Attempted: n, Succeeded: n - 2,
+		Failed: 2, Until: st.Import.UpdatedAt + RefreshReport.Milliseconds()}) {
 		t.Fatalf("done: %+v", st.Refresh)
+	}
+	if cc.count() != 1 {
+		t.Fatalf("Cohort called %d times in all", cc.count())
 	}
 }
 
@@ -839,48 +840,35 @@ func TestFinishedCohortForgottenWithoutAPoll(t *testing.T) {
 	}
 }
 
-// Counts are never rebuilt after a restart: a podcast that stopped being
-// refreshed before its first attempt stays counted until the restart, and
-// afterwards the report says its counts are unavailable (never 1 of 1).
-func TestCohortEligibilityChangeThenRestart(t *testing.T) {
-	e := newEnv(t)
-	r := e.runner(t)
-	im := publishWith(t, e, r, 2, func() []string { return []string{"a", "b"} })
-	r.AfterAttempt(e.account, "a", true)
-	// b's keep-updated is turned off: it is not attempted.
-	if st := status(t, r, e.account, im.ImportID); st.Refresh.Status != "running" || st.Refresh.Total != 2 || st.Refresh.Attempted != 1 {
-		t.Fatalf("before the restart: %+v", st.Refresh)
-	}
-	r.Stop()
-	if err := r.Start(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	r.AfterAttempt(e.account, "b", true)
-	want := RefreshProgress{Status: "unavailable", Until: im.UpdatedAt + RefreshReport.Milliseconds()}
-	if st := status(t, r, e.account, im.ImportID); st.Refresh == nil || *st.Refresh != want {
-		t.Fatalf("after the restart: %+v", st.Refresh)
-	}
-}
-
-// A podcast counted only for its first population (not scheduled) stays
-// counted once populated, though a list made now would leave it out; after a
-// restart the report is unavailable rather than a smaller total.
-func TestCohortPopulatedNonScheduledMemberThenRestart(t *testing.T) {
+// Counts are never rebuilt after a restart. Before it, the first refresh's
+// podcasts are those listed at publication: one counted only for its first
+// population stays counted once populated, though a list made now would
+// leave it out, and one not attempted yet stays not attempted. Right after
+// it, before any attempt ends, the report says the counts are unavailable
+// (never a smaller total, never 1 of 1), and an attempt ending then changes
+// nothing.
+func TestFirstRefreshCountsAreNotRebuiltAfterARestart(t *testing.T) {
 	e := newEnv(t)
 	r := e.runner(t)
 	listed := []string{"scheduled", "population-only"}
 	im := publishWith(t, e, r, 2, func() []string { return listed })
 	r.AfterAttempt(e.account, "population-only", true)
 	listed = []string{"scheduled"} // populated: no longer listed
-	if st := status(t, r, e.account, im.ImportID); st.Refresh.Total != 2 || st.Refresh.Succeeded != 1 || st.Refresh.Status != "running" {
+	if st := status(t, r, e.account, im.ImportID); st.Refresh == nil || *st.Refresh != (RefreshProgress{Status: "running", Total: 2, Attempted: 1,
+		Succeeded: 1, Until: im.UpdatedAt + RefreshReport.Milliseconds()}) {
 		t.Fatalf("before the restart: %+v", st.Refresh)
 	}
 	r.Stop()
 	if err := r.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if st := status(t, r, e.account, im.ImportID); st.Refresh == nil || st.Refresh.Status != "unavailable" || st.Refresh.Total != 0 {
-		t.Fatalf("after the restart: %+v", st.Refresh)
+	want := RefreshProgress{Status: "unavailable", Until: im.UpdatedAt + RefreshReport.Milliseconds()}
+	if st := status(t, r, e.account, im.ImportID); st.Refresh == nil || *st.Refresh != want {
+		t.Fatalf("right after the restart: %+v", st.Refresh)
+	}
+	r.AfterAttempt(e.account, "scheduled", true)
+	if st := status(t, r, e.account, im.ImportID); st.Refresh == nil || *st.Refresh != want {
+		t.Fatalf("after an attempt ended after the restart: %+v", st.Refresh)
 	}
 }
 

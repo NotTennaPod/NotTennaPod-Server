@@ -175,17 +175,10 @@ func (req *request) recoveryUpload() (int, any, error) {
 			}
 			e.Decision = decision
 		case hasFact && hasReceipt && len(m) == 2:
-			if contract.Depth(m["fact"]) > protocol.MaxFactDepth {
-				return 0, nil, invalid("A fact nests deeper than the advertised bound.")
+			if e.Fact, err = wholeFact(m["fact"], "An entry's"); err != nil {
+				return 0, nil, err
 			}
-			archived, err := protocol.ParseFact(m["fact"])
-			if err != nil {
-				return 0, nil, invalid("An entry's fact cannot be archived: " + err.Error())
-			}
-			if len(archived.Canonical) > protocol.MaxUnframedFact {
-				return 0, nil, fail(http.StatusRequestEntityTooLarge, "payload_too_large", "Facts above the advertised size must be framed as parts.")
-			}
-			e.Fact, e.Receipt = archived, receipt
+			e.Receipt = receipt
 		case hasPart && hasReceipt && len(m) == 2:
 			part, err := protocol.DecodePart(partObj)
 			if err != nil {

@@ -27,16 +27,18 @@ import (
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/views/viewstest"
 )
 
-// matrixFilters are the matrix's filters: the Android filter screens'
-// properties (androidFilters, checked here), then the combinations.
-var matrixFilters = func() []string {
+// The matrix's filters begin with the Android filter screens' properties
+// (androidFilters), then the combinations.
+func TestMatrixFiltersBeginWithAndroidsScreens(t *testing.T) {
+	if len(viewstest.MatrixFilters) < len(androidFilters) {
+		t.Fatalf("the matrix has %d filters, fewer than the %d Android screens", len(viewstest.MatrixFilters), len(androidFilters))
+	}
 	for i, f := range androidFilters {
-		if viewstest.MatrixFilters[i] != strings.Join(f.props, ",") {
-			panic("the matrix's filters are not the Android screens'")
+		if got, want := viewstest.MatrixFilters[i], strings.Join(f.props, ","); got != want {
+			t.Errorf("matrix filter %d is %q, the Android screen's is %q", i, got, want)
 		}
 	}
-	return viewstest.MatrixFilters
-}()
+}
 
 // matrixQuery is one list query: an endpoint and its parameters, as the API
 // maps them to a list.

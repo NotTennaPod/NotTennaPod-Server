@@ -40,6 +40,35 @@ type Credentials struct {
 	ApprovedOrigins    []string // scheme://host:port, normalized (Origin)
 }
 
+// SecretCredentials are a feed's credentials from its secret's value (PROTOCOL
+// §9.4): the username, the password and the approved origins, an explicit
+// empty list approving none; for a secret stored without them, the origin of
+// the URL the person had set when the secret was set, which setURL reads
+// (never one a move or a later edit set). An error from setURL is returned
+// with no credentials.
+func SecretCredentials(secretID string, value map[string]any, setURL func() (string, error)) (*Credentials, error) {
+	c := &Credentials{Revision: secretID}
+	c.Username, _ = value["username"].(string)
+	c.Password, _ = value["password"].(string)
+	if list, ok := value["approved_origins"].([]any); ok {
+		c.ApprovedOrigins = []string{}
+		for _, o := range list {
+			if s, ok := o.(string); ok {
+				c.ApprovedOrigins = append(c.ApprovedOrigins, s)
+			}
+		}
+		return c, nil
+	}
+	raw, err := setURL()
+	if err != nil {
+		return nil, err
+	}
+	if u, err := url.Parse(raw); err == nil && u.Host != "" {
+		c.ApprovedOrigins = []string{Origin(u)}
+	}
+	return c, nil
+}
+
 // Validators are a stored successful response's, for one representation key.
 type Validators struct {
 	Key                string // RepresentationKey of the stored response
@@ -87,7 +116,7 @@ func (e *FetchError) Error() string { return "feed: fetch: " + e.Label + " " + e
 type Fetcher struct {
 	client    *http.Client
 	now       func() time.Time
-	allowHost func(host string) bool // tests only: loopback hosts their servers listen on
+	allowHost func(host string) bool // loopback hosts allowed: the tests' servers, or --dev-allow-loopback-feeds
 	bodyLimit int64
 	total     time.Duration
 	self      atomic.Pointer[[]netip.AddrPort] // the server's own listening addresses (RefuseListener)
@@ -237,77 +266,12 @@ func (f *Fetcher) Fetch(ctx context.Context, req FetchRequest) (*FetchResult, er
 	ctx, cancel := context.WithTimeout(ctx, f.total)
 	defer cancel()
 	cur, err := requestURL(req.URL)
-	if err != nil || len(cur.String()) > maxURLBytes {
+	if err != nil {
 		return nil, &FetchError{Label: "io", Detail: "invalid feed URL"}
 	}
 	res := &FetchResult{}
 	first := cur
-	for hops := 0; ; hops++ {
-		if hops > maxRedirects {
-			return nil, &FetchError{Label: "too_many_redirects"}
-		}
-		resp, err := f.withCredentials(ctx, cur, req)
-		if err != nil {
-			return nil, transportError(ctx, err)
-		}
-		res.Trace = append(res.Trace, Hop{URL: cur.String(), Status: resp.StatusCode})
-		switch resp.StatusCode {
-		case 300, 301, 302, 303, 307, 308:
-			loc := resp.Header.Get("Location")
-			resp.Body.Close()
-			next, err := cur.Parse(loc)
-			if err != nil || loc == "" || (next.Scheme != "http" && next.Scheme != "https") {
-				return nil, &FetchError{Label: "http_status", Code: resp.StatusCode, Detail: "redirect without a usable Location"}
-			}
-			next.User, next.Fragment, next.RawFragment = nil, "", ""
-			if len(next.String()) > maxURLBytes {
-				return nil, &FetchError{Label: "http_status", Code: resp.StatusCode, Detail: "redirect without a usable Location"}
-			}
-			if hops == 0 && (resp.StatusCode == 301 || resp.StatusCode == 308 || upgraded(first, next)) {
-				res.PermanentMove = next.String()
-			}
-			cur = next
-			continue
-		}
-		defer resp.Body.Close()
-		res.FinalURL = cur.String()
-		res.RepresentationKey = RepresentationKey(cur, req.Credentials)
-		switch {
-		case resp.StatusCode == http.StatusNotModified:
-			if req.Force || req.Validators == nil || req.Validators.Key != res.RepresentationKey {
-				return nil, &FetchError{Label: "http_status", Code: 304, Detail: "not modified without a matching stored response"}
-			}
-			res.NotModified = true
-			return res, nil
-		case resp.StatusCode == 401:
-			return nil, &FetchError{Label: "unauthorized", Origin: Origin(cur)}
-		case resp.StatusCode == 403:
-			return nil, &FetchError{Label: "forbidden"}
-		case resp.StatusCode == 404 || resp.StatusCode == 410:
-			return nil, &FetchError{Label: "not_found"}
-		case resp.StatusCode < 200 || resp.StatusCode > 299:
-			return nil, &FetchError{Label: "http_status", Code: resp.StatusCode, RetryAfter: retryAfter(resp, f.now())}
-		}
-		body, err := io.ReadAll(io.LimitReader(resp.Body, f.bodyLimit+1))
-		if err != nil {
-			return nil, transportError(ctx, err)
-		}
-		if int64(len(body)) > f.bodyLimit {
-			return nil, &FetchError{Label: "size_limit"}
-		}
-		if !resp.Uncompressed && resp.ContentLength >= 0 && int64(len(body)) != resp.ContentLength {
-			return nil, &FetchError{Label: "io", Detail: "the body is not as long as declared"}
-		}
-		res.Body = body
-		res.ETag, res.LastModified = resp.Header.Get("ETag"), resp.Header.Get("Last-Modified")
-		return res, nil
-	}
-}
-
-// withCredentials sends one request, and on a 401 from an approved origin
-// retries it with Basic credentials, ISO-8859-1 then UTF-8, as Android does.
-func (f *Fetcher) withCredentials(ctx context.Context, u *url.URL, req FetchRequest) (*http.Response, error) {
-	send := func(auth string) (*http.Response, error) {
+	resp, cur, err := follow(ctx, cur, req.Credentials, func(u *url.URL, auth string) (*http.Response, error) {
 		r, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 		if err != nil {
 			return nil, err
@@ -327,19 +291,129 @@ func (f *Fetcher) withCredentials(ctx context.Context, u *url.URL, req FetchRequ
 			}
 		}
 		return f.client.Do(r)
+	}, func(hops int, cur *url.URL, status int, next *url.URL) {
+		res.Trace = append(res.Trace, Hop{URL: cur.String(), Status: status})
+		if next != nil && hops == 0 && (status == 301 || status == 308 || upgraded(first, next)) {
+			res.PermanentMove = next.String()
+		}
+	})
+	if err != nil {
+		return nil, err
 	}
-	resp, err := send("")
-	if err != nil || resp.StatusCode != 401 || req.Credentials == nil || !approved(req.Credentials, u) {
+	defer resp.Body.Close()
+	res.FinalURL = cur.String()
+	res.RepresentationKey = RepresentationKey(cur, req.Credentials)
+	switch {
+	case resp.StatusCode == http.StatusNotModified:
+		if req.Force || req.Validators == nil || req.Validators.Key != res.RepresentationKey {
+			return nil, &FetchError{Label: "http_status", Code: 304, Detail: "not modified without a matching stored response"}
+		}
+		res.NotModified = true
+		return res, nil
+	case resp.StatusCode < 200 || resp.StatusCode > 299:
+		e := StatusError(resp.StatusCode)
+		switch e.Label {
+		case "unauthorized":
+			e.Origin = Origin(cur)
+		case "http_status":
+			e.RetryAfter = retryAfter(resp, f.now())
+		}
+		return nil, e
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, f.bodyLimit+1))
+	if err != nil {
+		return nil, transportError(ctx, err)
+	}
+	if int64(len(body)) > f.bodyLimit {
+		return nil, &FetchError{Label: "size_limit"}
+	}
+	if !resp.Uncompressed && resp.ContentLength >= 0 && int64(len(body)) != resp.ContentLength {
+		return nil, &FetchError{Label: "io", Detail: "the body is not as long as declared"}
+	}
+	res.Body = body
+	res.ETag, res.LastModified = resp.Header.Get("ETag"), resp.Header.Get("Last-Modified")
+	return res, nil
+}
+
+// follow sends a request and follows its redirects by the fetch rules
+// (PROTOCOL §9.3), for feeds and media alike: manual and at most
+// maxRedirects; each Location resolved against the current URL and usable
+// only as http(s) with a host and at most maxURLBytes, sent without userinfo
+// or fragment; an unusable one fails with the redirect's status. On each hop
+// a 401 from an approved origin is retried with the credentials
+// (withCredentials). send builds and sends one request to u (auth: the
+// Authorization header, "" for none). seen, when set, is told each response
+// that is followed or returned, with the next URL for a redirect. follow
+// returns the first response that is not a redirect, its body open, and the
+// URL that answered; a transport failure is a *FetchError.
+func follow(ctx context.Context, cur *url.URL, creds *Credentials, send func(u *url.URL, auth string) (*http.Response, error),
+	seen func(hops int, cur *url.URL, status int, next *url.URL)) (*http.Response, *url.URL, error) {
+	for hops := 0; ; hops++ {
+		if hops > maxRedirects {
+			return nil, nil, &FetchError{Label: "too_many_redirects"}
+		}
+		resp, err := withCredentials(cur, creds, send)
+		if err != nil {
+			return nil, nil, transportError(ctx, err)
+		}
+		switch resp.StatusCode {
+		case 300, 301, 302, 303, 307, 308:
+		default:
+			if seen != nil {
+				seen(hops, cur, resp.StatusCode, nil)
+			}
+			return resp, cur, nil
+		}
+		// A redirect's body is closed unread: one that never comes must not
+		// hold the request (its connection is not kept).
+		loc := resp.Header.Get("Location")
+		resp.Body.Close()
+		unusable := &FetchError{Label: "http_status", Code: resp.StatusCode, Detail: "redirect without a usable Location"}
+		next, err := cur.Parse(loc)
+		if err != nil || loc == "" || (next.Scheme != "http" && next.Scheme != "https") || next.Host == "" {
+			return nil, nil, unusable
+		}
+		next.User, next.Fragment, next.RawFragment = nil, "", ""
+		if len(next.String()) > maxURLBytes {
+			return nil, nil, unusable
+		}
+		if seen != nil {
+			seen(hops, cur, resp.StatusCode, next)
+		}
+		cur = next
+	}
+}
+
+// withCredentials sends one request, and on a 401 from an approved origin
+// retries it with Basic credentials, ISO-8859-1 then UTF-8, as Android does.
+func withCredentials(u *url.URL, creds *Credentials, send func(u *url.URL, auth string) (*http.Response, error)) (*http.Response, error) {
+	resp, err := send(u, "")
+	if err != nil || resp.StatusCode != 401 || creds == nil || !approved(creds, u) {
 		return resp, err
 	}
 	for _, latin1 := range []bool{true, false} {
 		resp.Body.Close()
-		resp, err = send(basic(req.Credentials.Username, req.Credentials.Password, latin1))
+		resp, err = send(u, basic(creds.Username, creds.Password, latin1))
 		if err != nil || resp.StatusCode != 401 {
 			return resp, err
 		}
 	}
 	return resp, nil
+}
+
+// StatusError is a final answer that is not a success, labelled as Android's
+// download errors (PROTOCOL §9.3): 401 unauthorized, 403 forbidden, 404 and
+// 410 not found, any other status http_status with its code.
+func StatusError(code int) *FetchError {
+	switch code {
+	case 401:
+		return &FetchError{Label: "unauthorized"}
+	case 403:
+		return &FetchError{Label: "forbidden"}
+	case 404, 410:
+		return &FetchError{Label: "not_found"}
+	}
+	return &FetchError{Label: "http_status", Code: code}
 }
 
 func approved(c *Credentials, u *url.URL) bool {
@@ -375,13 +449,27 @@ func basic(user, pass string, latin1 bool) string {
 	return "Basic " + base64.StdEncoding.EncodeToString(b)
 }
 
-// requestURL is the URL sent on the wire: http(s) only, no userinfo or fragment.
-func requestURL(raw string) (*url.URL, error) {
+// WireURL is an address as the server would send it: http(s) with a host,
+// without userinfo or fragment (a media fragment like #t=0 is the player's,
+// never sent). ok is false for anything else.
+func WireURL(raw string) (u *url.URL, ok bool) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, errors.New("not an http(s) URL")
+		return nil, false
 	}
 	u.User, u.Fragment, u.RawFragment = nil, "", ""
+	return u, true
+}
+
+// requestURL is the URL a fetch sends: a WireURL of at most maxURLBytes.
+func requestURL(raw string) (*url.URL, error) {
+	u, ok := WireURL(raw)
+	if !ok {
+		return nil, errors.New("not an http(s) URL")
+	}
+	if len(u.String()) > maxURLBytes {
+		return nil, errors.New("the URL is too long")
+	}
 	return u, nil
 }
 

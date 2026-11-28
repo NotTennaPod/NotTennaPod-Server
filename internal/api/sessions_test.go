@@ -348,8 +348,8 @@ func TestManySessionCookies(t *testing.T) {
 	}
 }
 
-// A session issued by an earlier server, in ntp_session, keeps working and is
-// renewed under that name.
+// A session issued by an earlier server, in ntp_session, keeps working; its
+// renewal moves it to a cookie of its own and clears ntp_session.
 func TestLegacySessionCookieKeepsWorking(t *testing.T) {
 	t.Parallel()
 	e, _ := aliceEnv(t)
@@ -358,9 +358,13 @@ func TestLegacySessionCookieKeepsWorking(t *testing.T) {
 	e.list(legacy).must(http.StatusOK)
 	e.clock.Advance(2 * time.Hour)
 	r := e.list(legacy).must(http.StatusOK)
-	if len(r.cookies) != 1 || r.cookies[0].Name != "ntp_session" || r.cookies[0].Value != s || r.cookies[0].MaxAge != int(sessionLifetime/time.Second) {
-		t.Errorf("renewal of a legacy session set %v, want ntp_session for 30 days", r.cookies)
+	own := sessionCookieName(auth.HashCredential(s))
+	if len(r.cookies) != 2 || r.cookies[0].Name != own || r.cookies[0].Value != s || r.cookies[0].MaxAge != int(sessionLifetime/time.Second) ||
+		r.cookies[1].Name != "ntp_session" || r.cookies[1].MaxAge >= 0 {
+		t.Errorf("renewal of a legacy session set %v, want %s for 30 days and ntp_session cleared", r.cookies, own)
 	}
+	// The browser now sends the session under its own name.
+	e.list(cookies(&http.Cookie{Name: own, Value: s})).must(http.StatusOK)
 	out := e.do(http.MethodPost, "/v1/auth/web/sign-out", nil, legacy).must(http.StatusOK)
 	if got := clearedNames(out); !slices.Equal(got, []string{"ntp_session"}) {
 		t.Errorf("sign-out cleared %v", got)

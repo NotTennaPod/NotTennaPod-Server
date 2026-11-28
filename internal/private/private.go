@@ -19,7 +19,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"syscall"
 )
 
@@ -133,20 +132,11 @@ func mustAbs(p string) string {
 // each must belong to this user, a file must have no other name, group and
 // others lose any access, and every ACL entry goes (files a directory's
 // inheritable entries passed on before the server removed them). A symlink inside is
-// refused: the server's folders and files must be real. linked names files
-// that may share their one file with each other (the update's binary and
-// its kept previous name).
-func Tree(dir string, linked ...string) error {
+// refused: the server's folders and files must be real.
+func Tree(dir string) error {
 	real, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return err
-	}
-	// The walk sees resolved paths; so must the pair's names.
-	linked = slices.Clone(linked)
-	for i, l := range linked {
-		if d, err := filepath.EvalSymlinks(filepath.Dir(l)); err == nil {
-			linked[i] = filepath.Join(d, filepath.Base(l))
-		}
 	}
 	return filepath.WalkDir(real, func(path string, e fs.DirEntry, err error) error {
 		if err != nil {
@@ -178,7 +168,7 @@ func Tree(dir string, linked ...string) error {
 			return err
 		}
 		if fi.Mode().IsRegular() {
-			if err := oneName(path, fi, linked); err != nil {
+			if err := oneName(path, fi); err != nil {
 				return err
 			}
 		}
@@ -191,22 +181,9 @@ func Tree(dir string, linked ...string) error {
 	})
 }
 
-// oneName refuses a file with a name outside dir's own: its links must all
-// be among linked, when path is one of them.
-func oneName(path string, fi os.FileInfo, linked []string) error {
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok || uint64(st.Nlink) <= 1 {
-		return nil
-	}
-	names := 0
-	if slices.Contains(linked, path) {
-		for _, l := range linked {
-			if li, err := os.Lstat(l); err == nil && os.SameFile(li, fi) {
-				names++
-			}
-		}
-	}
-	if uint64(st.Nlink) > uint64(names) {
+// oneName refuses a file with another name.
+func oneName(path string, fi os.FileInfo) error {
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && uint64(st.Nlink) > 1 {
 		return fmt.Errorf("%s %w (%d names): another name gives access the server cannot take away; find it (ls -i shows the file number) and remove it, or replace this file with a copy",
 			path, ErrLinked, st.Nlink)
 	}

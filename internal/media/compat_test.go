@@ -11,6 +11,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -448,17 +449,26 @@ func TestVerifyMatrix(t *testing.T) {
 	}
 }
 
-// A new server's data directory has no spool folder yet: the startup check
-// creates it and the compatibility path is usable on the first run.
+// A new server's data directory has no spool folder yet: the service creates
+// it. A check that finds the folder gone (removed while the server runs; the
+// service page's recheck) creates it again, and the compatibility path is
+// usable after that check, not only after the next start.
 func TestVerifyOnANewDataDirectory(t *testing.T) {
 	ff := ffmpegBinary(t)
-	s, err := New(Config{FFmpeg: ff, SpoolDir: filepath.Join(t.TempDir(), "data", "media-spool"), Logger: quiet})
+	dir := filepath.Join(t.TempDir(), "data", "media-spool")
+	s, err := New(Config{FFmpeg: ff, SpoolDir: dir, Logger: quiet})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		t.Fatalf("a new data directory's spool folder: %v", err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
 	s.Verify(context.Background())
 	if st := s.MatrixStatus(); !st.Usable {
-		t.Fatalf("a new data directory: %+v", st)
+		t.Fatalf("a check after the spool folder went: %+v", st)
 	}
 }

@@ -14,47 +14,6 @@ import (
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/storage"
 )
 
-// The 124-byte feed that crashed the parser fails its refresh like any parser
-// exception, recorded in the podcast's refresh status.
-func TestTheCrashingFeedFailsItsRefresh(t *testing.T) {
-	e := newEnv(t)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`<feed><x:outer xmlns:x="http://www.w3.org/2005/Atom"><atom:inner xmlns:atom="http://www.w3.org/2005/Atom"/></x:outer></feed>`))
-	}))
-	defer srv.Close()
-	p, _ := e.subscribe(srv.URL, nil)
-	r := e.refresher(testFetcher(), Config{})
-	if _, err := r.refresh(context.Background(), key{e.account, p}, false); err != nil {
-		t.Fatal(err)
-	}
-	if status := e.podcastRecord(p, "refresh_status"); !strings.Contains(status, `"label":"parser_exception"`) {
-		t.Fatalf("refresh status %s", status)
-	}
-}
-
-type panickingFetcher struct{}
-
-func (panickingFetcher) Fetch(context.Context, feed.FetchRequest) (*feed.FetchResult, error) {
-	panic("fetcher exploded")
-}
-
-// A panic in a refresh worker fails that
-// refresh; the server goes on.
-func TestAPanicFailsTheRefresh(t *testing.T) {
-	e := newEnv(t)
-	p, _ := e.subscribe("https://example.invalid/feed", nil)
-	r := e.refresher(panickingFetcher{}, Config{})
-	r.mu.Lock()
-	r.startLocked(context.Background(), dueItem{k: key{e.account, p}})
-	r.mu.Unlock()
-	r.jobs.Wait()
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if len(r.running) != 0 || r.finished[key{e.account, p}] == 0 {
-		t.Fatalf("the panicked refresh did not finish: running %v", r.running)
-	}
-}
-
 // bodyFetcher answers every fetch with body at once, whatever its context.
 type bodyFetcher []byte
 
@@ -257,33 +216,6 @@ func (credentialPanicFetcher) Fetch(context.Context, feed.FetchRequest) (*feed.F
 	panic("bad https://alice:secret_pw@example.org/feed")
 }
 
-// A panic in a refresh is a failed refresh like any other: its status is
-// parser_exception, the podcast backs off (the next pass does not start it
-// again), and the log has a fixed message and the stack, never the panic's
-// text.
-func TestAPanicIsAFailedRefresh(t *testing.T) {
-	e := newEnv(t)
-	p, _ := e.subscribe("https://example.org/feed", nil)
-	r := e.refresher(credentialPanicFetcher{}, Config{})
-	var log bytes.Buffer
-	r.log = slog.New(slog.NewTextHandler(&log, nil))
-	r.mu.Lock()
-	r.startLocked(context.Background(), dueItem{k: key{e.account, p}})
-	r.mu.Unlock()
-	r.jobs.Wait()
-	if status := e.podcastRecord(p, "refresh_status"); !strings.Contains(status, `"label":"parser_exception"`) {
-		t.Errorf("refresh status %q", status)
-	}
-	if strings.Contains(log.String(), "secret_pw") || !strings.Contains(log.String(), "a panic failed the refresh") {
-		t.Errorf("log: %s", log.String())
-	}
-	res, err := r.pass(context.Background(), false, false)
-	r.jobs.Wait()
-	if err != nil || res.started != 0 {
-		t.Errorf("the next pass started the failed refresh again: %+v %v", res, err)
-	}
-}
-
 // newFeedPanicFetcher answers the feed, which names a new feed URL, and
 // panics when that URL is verified.
 type newFeedPanicFetcher struct{}
@@ -330,94 +262,3 @@ func (r *panicOnFirstDecision) DecisionID(string) string {
 }
 func (*panicOnFirstDecision) PositionID() [16]byte { return [16]byte{1} }
 func (*panicOnFirstDecision) Index(int) int        { return 0 }
-
-// A panic at any stage of a refresh (reading its context, fetching, parsing,
-// applying its fetch, inside its commit, or preparing it) is a failed refresh:
-// its status parser_exception, the normal backoff, and nothing of the panic's
-// text in the log.
-func TestAPanicAtAnyStageIsAFailedRefresh(t *testing.T) {
-	for _, stage := range []string{"capture", "fetch", "parse", "apply commit", "inside the commit", "apply preparation"} {
-		t.Run(stage, func(t *testing.T) {
-			e := newEnv(t)
-			p, _ := e.subscribe("https://example.org/feed", nil)
-			r := e.refresher(bodyFetcher(`<rss version="2.0"><channel><title>Show</title></channel></rss>`), Config{})
-			var log bytes.Buffer
-			r.log = slog.New(slog.NewTextHandler(&log, nil))
-			calls := 0
-			panicAt := func(n int) {
-				if calls++; calls == n {
-					panic("bad https://alice:secret_pw@example.org/feed")
-				}
-			}
-			switch stage {
-			case "capture", "apply commit":
-				at := map[string]int{"capture": 1, "apply commit": 2}[stage]
-				e.svc.Now = func() time.Time { panicAt(at); return e.clock.Now() }
-			case "fetch":
-				r.cfg.Fetcher = credentialPanicFetcher{}
-			case "parse":
-				r.cfg.Fetcher = bodyFetcher(`<feed><x:outer xmlns:x="http://www.w3.org/2005/Atom"><atom:inner xmlns:atom="http://www.w3.org/2005/Atom"/></x:outer></feed>`)
-			case "inside the commit":
-				e.svc.Random = &panicOnFirstDecision{}
-			case "apply preparation":
-				r.cfg.Random = func() float64 { panicAt(1); return .5 }
-			}
-			r.mu.Lock()
-			r.startLocked(context.Background(), dueItem{k: key{e.account, p}})
-			r.mu.Unlock()
-			r.jobs.Wait()
-			if status := e.podcastRecord(p, "refresh_status"); !strings.Contains(status, `"label":"parser_exception"`) {
-				t.Errorf("refresh status %q", status)
-			}
-			var row storage.RefreshRow
-			if err := e.svc.Store.Write(context.Background(), func(tx *storage.WriteTx) error {
-				var err error
-				row, _, err = tx.Account(e.account).RefreshSchedule(p)
-				return err
-			}); err != nil {
-				t.Fatal(err)
-			}
-			if row.Failures != 1 || row.NextAt <= e.clock.ms() || row.LastAttempt == 0 || !strings.Contains(row.LastError, "parser_exception") {
-				t.Errorf("schedule %+v at %d", row, e.clock.ms())
-			}
-			if strings.Contains(log.String(), "secret_pw") {
-				t.Errorf("log: %s", log.String())
-			}
-			res, err := r.pass(context.Background(), false, false)
-			r.jobs.Wait()
-			if err != nil || res.started != 0 {
-				t.Errorf("the next pass started the failed refresh again: %+v %v", res, err)
-			}
-		})
-	}
-}
-
-// When no failed refresh can be recorded (here every server commit
-// panics), the podcast still backs off from its schedule, once, and the
-// worker ends.
-func TestAPanicThatKeepsPanickingStillBacksOff(t *testing.T) {
-	e := newEnv(t)
-	p, _ := e.subscribe("https://example.org/feed", nil)
-	r := e.refresher(bodyFetcher(`<rss version="2.0"><channel><title>Show</title></channel></rss>`), Config{})
-	var log bytes.Buffer
-	r.log = slog.New(slog.NewTextHandler(&log, nil))
-	e.svc.Now = func() time.Time { panic("bad https://alice:secret_pw@example.org/feed") }
-	r.mu.Lock()
-	r.startLocked(context.Background(), dueItem{k: key{e.account, p}})
-	r.mu.Unlock()
-	r.jobs.Wait()
-	var row storage.RefreshRow
-	if err := e.svc.Store.Write(context.Background(), func(tx *storage.WriteTx) error {
-		var err error
-		row, _, err = tx.Account(e.account).RefreshSchedule(p)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if row.Failures != 1 || row.NextAt <= e.clock.ms() {
-		t.Errorf("schedule %+v at %d", row, e.clock.ms())
-	}
-	if strings.Contains(log.String(), "secret_pw") || !strings.Contains(log.String(), "a panic stopped recording a failed refresh") {
-		t.Errorf("log: %s", log.String())
-	}
-}

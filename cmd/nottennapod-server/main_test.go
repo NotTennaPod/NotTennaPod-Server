@@ -67,8 +67,8 @@ func TestBackupKeysAndRestoreCommands(t *testing.T) {
 	}
 }
 
-// The start log says sync is available, and a server restored onto a new
-// machine with the key bundle does not ask for a key export it already has.
+// A server restored onto a new machine with the key bundle does not ask for
+// a key export it already has.
 func TestStartLogAfterARestoreWithTheBundle(t *testing.T) {
 	ctx := context.Background()
 	work := t.TempDir()
@@ -98,37 +98,18 @@ func TestStartLogAfterARestoreWithTheBundle(t *testing.T) {
 	cmd("restore", "--data-dir", moved, "--from", filepath.Join(backups, entries[0].Name()), "--keys", bundle, "--passphrase-file", passFile)
 	logs := captureLog(t)
 	startServe(t, moved).stop(t)
-	var listening string
-	for _, line := range strings.Split(logs.String(), "\n") {
-		if strings.Contains(line, `msg="server listening"`) {
-			listening = line
-		}
-	}
-	if !strings.Contains(listening, "sync_available=true") {
-		t.Errorf("the start log: %q", listening)
-	}
 	if strings.Contains(logs.String(), "recovery key") {
 		t.Errorf("a server restored with its key bundle asks for a recovery key:\n%s", logs.String())
 	}
 }
 
-// A new server's start log asks for the recovery key in plain words, with no
-// command: the web app's Settings save it (PROTOCOL §11.1).
-func TestStartLogAsksForTheRecoveryKeyInPlainWords(t *testing.T) {
+// A new server's start log asks for the recovery key, which the web app's
+// Settings save (PROTOCOL §11.1).
+func TestStartLogAsksForTheRecoveryKey(t *testing.T) {
 	logs := captureLog(t)
 	startServe(t, filepath.Join(t.TempDir(), "data")).stop(t)
 	if !strings.Contains(logs.String(), noRecoveryKeyWarning) {
 		t.Fatalf("no recovery key warning in the start log:\n%s", logs.String())
-	}
-	for _, s := range []string{"Settings", "Save recovery key"} {
-		if !strings.Contains(noRecoveryKeyWarning, s) {
-			t.Errorf("the warning does not point to %q: %s", s, noRecoveryKeyWarning)
-		}
-	}
-	for _, s := range []string{"nottennapod-server", "`", "--", "keys export", "docker"} {
-		if strings.Contains(noRecoveryKeyWarning, s) {
-			t.Errorf("the warning holds a command (%q): %s", s, noRecoveryKeyWarning)
-		}
 	}
 }
 

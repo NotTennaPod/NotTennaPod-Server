@@ -73,8 +73,9 @@ func Apply(ctx context.Context, svc *protocol.Service, accountID string, plan Pl
 
 // Complete records the applied plan's manifest, the import's completing
 // decision (where its queue is placed, in the backup's global order:
-// PROTOCOL §7.6), as the import job does after Apply, and
-// returns the result as WriteManifest does.
+// PROTOCOL §7.6), and returns the result as WriteManifest does. The import
+// job calls it after Apply, in the staged store; so do tests that apply a
+// plan directly.
 func Complete(ctx context.Context, svc *protocol.Service, accountID, importID, fingerprint string, plan Plan) (string, error) {
 	res, err := Summarize(ctx, svc.Store, accountID, plan)
 	if err != nil {

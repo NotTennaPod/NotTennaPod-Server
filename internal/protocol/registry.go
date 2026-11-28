@@ -147,8 +147,6 @@ type ApplyContext struct {
 	ReceiveTime    int64
 	Revision       storage.Revision
 	OpID           string
-	// Capabilities are the pushing installation's declared capabilities.
-	Capabilities []string
 	// Author is the fact's effective author (PROTOCOL §6.10): its author_id, or the
 	// derived author of the divergent branch it belongs to.
 	Author string

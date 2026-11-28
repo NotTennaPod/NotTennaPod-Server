@@ -111,7 +111,7 @@ func FromAndroid(lib *androiddb.Library, importID string, now int64) (Plan, erro
 			plan.Skipped = append(plan.Skipped, Entry{Reason: ReasonUnusedPreview, Title: feedTitle(f), SourceFeedID: f.ID})
 			continue
 		}
-		n := contract.NormalizeURL(stripUserinfo(f.URL))
+		n := contract.NormalizeURL(ops.StripUserinfo(f.URL))
 		g := byURL[n]
 		if g == nil {
 			g = &group{}
@@ -144,11 +144,14 @@ func FromAndroid(lib *androiddb.Library, importID string, now int64) (Plan, erro
 				}
 			}
 			if names := changedSettings(f); len(names) > 0 {
-				plan.NotCarried = append(plan.NotCarried, SettingsEntry{Title: feedTitle(f), URL: stripUserinfo(f.URL), SourceFeedID: f.ID,
+				plan.NotCarried = append(plan.NotCarried, SettingsEntry{Title: feedTitle(f), URL: ops.StripUserinfo(f.URL), SourceFeedID: f.ID,
 					Settings: names})
 			}
 		}
-		feedURL := stripUserinfo(creating.URL)
+		// Without userinfo by the server's one rule, whatever its spelling (an @
+		// written as a character reference leaves none in the identity); the
+		// credentials, read from the URL itself, go to the feed's secret.
+		feedURL := ops.StripUserinfo(creating.URL)
 		p := ops.ImportPodcast{ImportID: importID, SourceFeeds: ids, URL: feedURL, Title: feedTitle(creating), KeepUpdated: props.KeepUpdated,
 			NewEpisodes: newEpisodesAction(props.NewEpisodesAction), State: subscriptionState(props.State), Rows: rows, Time: now,
 			Feed: ops.ImportFeedFields(feedOf(creating, feedType))} // with or without items (PROTOCOL §11.5 "feed metadata")
@@ -423,14 +426,6 @@ func deref(s *string) string {
 		return ""
 	}
 	return *s
-}
-
-// stripUserinfo is a feed URL as the import stores it: without userinfo by the
-// server's one rule (ops.StripUserinfo), whatever its spelling, so an @ written
-// as a character reference leaves none in the podcast's identity. Its
-// credentials, read from the URL itself, go to the feed's secret.
-func stripUserinfo(raw string) string {
-	return ops.StripUserinfo(raw)
 }
 
 // origin is a URL's origin in the fetcher's normal form (feed.Origin:

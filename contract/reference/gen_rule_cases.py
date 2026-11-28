@@ -49,7 +49,7 @@ sort dialog (`account.set_queue_policy` sorting and a `queue.reorder` with `sort
 episodes they observed, a permutation for random), change the enqueue location and clear
 the queue with the members they saw. A run move sometimes carries the device's sparse key
 predictions (`members`). Devices without the queue capability start
-episodes without a bundle (the server resolves the add). Completion and skip removals come
+episodes without a bundle, which adds nothing (PROTOCOL §7.6). Completion and skip removals come
 from the players. The server's choices for its decisions (decision IDs, position IDs, the
 random enqueue draw) come from a separate stream derived from the account ID, so
 --no-queue reproduces the listening-only generator's facts exactly for the same seed
@@ -522,7 +522,7 @@ class Sim(object):
         ch = {"decision_type": dtype, "decision_id": rand_uuid(r), "epoch": ep, "seq": sq}
         if dtype == rules.LAYOUT:
             ch["position_ids"] = [rand_uuid(r) for _ in range(info["fresh"])]
-        elif dtype == rules.RESOLVED_ADD or (dtype == rules.ADMISSION and info.get("resolve")):
+        elif dtype == rules.ADMISSION and info.get("resolve"):
             ch["position_id"] = rand_uuid(r)
             if info["random"]:
                 ch["draw"] = r.randint(0, info["size"])
@@ -1193,14 +1193,19 @@ class Sim(object):
             paused = self.leaves and self.rng.random() < 0.35
         if paused:
             # Often an episode another device listened to, and then often one paused within
-            # this device's threshold of its end (a lazy completion by leave).
+            # this device's threshold of its end (a lazy completion by leave); sometimes the
+            # next one in its queue (a skip that removes it from the queue).
             listened = self.listened_refs(dev)
             near = [r for r in listened if self.near_end(dev, r)]
+            gens = {dev.subs[P]["generation_id"] for P in live}
+            queued = [dev.qref[E] for E in sorted(dev.qin) if E in dev.qref and dev.qref[E]["generation_id"] in gens]
             r = self.rng.random()
             if near and r < 0.4:
                 ref = self.rng.choice(near)
             elif listened and r < 0.75:
                 ref = self.rng.choice(listened)
+            elif queued and r < 0.95:
+                ref = json.loads(json.dumps(self.rng.choice(queued)))
             else:
                 ref = self.make_ref(dev, self.rng.choice(live))
         else:
@@ -2146,7 +2151,7 @@ class RecoveryChooser(object):
         ch = {"decision_type": dtype, "decision_id": rand_uuid(r), "epoch": ep, "seq": sq}
         if dtype == rules.LAYOUT:
             ch["position_ids"] = [rand_uuid(r) for _ in range(info["fresh"])]
-        elif dtype == rules.RESOLVED_ADD or (dtype == rules.ADMISSION and info.get("resolve")):
+        elif dtype == rules.ADMISSION and info.get("resolve"):
             ch["position_id"] = rand_uuid(r)
             if info["random"]:
                 ch["draw"] = r.randint(0, info["size"])

@@ -25,10 +25,6 @@ case "${1-}" in
             export | install) offline=2 ;;
         esac
         ;;
-    service)
-        say "not used in Docker: the container runs and restarts the server; update by replacing the image"
-        exit 2
-        ;;
     --version | -version | version | help) exec "${BIN}" "$@" ;;
     '' | serve | -*)
         say "not used in Docker: the container starts the server itself, configured with environment variables"

@@ -175,6 +175,11 @@ func newEnv(t *testing.T) *env {
 	return e
 }
 
+// refresh is one attempt of a podcast's refresh, without a worker's record.
+func (r *Refresher) refresh(ctx context.Context, k key, force bool) (attempt, error) {
+	return r.refreshAttempt(ctx, k, force, &attemptRecord{})
+}
+
 func (e *env) refresher(f Fetcher, cfg Config) *Refresher {
 	cfg.Fetcher, cfg.Clock = f, e.clock
 	if cfg.Random == nil {

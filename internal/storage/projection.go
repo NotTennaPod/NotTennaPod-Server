@@ -3,7 +3,11 @@ package storage
 import (
 	"database/sql"
 	"errors"
+	"fmt"
+	"slices"
 	"sync/atomic"
+
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
 )
 
 // rankGap spaces new ranks; renumbering restores it when a gap is exhausted.
@@ -191,9 +195,70 @@ func (a *AccountTx) renumber() error {
 	return nil
 }
 
+// RankedNode is a causal node in rank order.
+type RankedNode struct {
+	ID, Kind string
+}
+
+// RankedNodes returns the account's causal nodes in rank order, which is
+// their causal order (PROTOCOL §6.9; insertRank keeps it).
+func (a *AccountReader) RankedNodes() ([]RankedNode, error) {
+	rows, err := a.r.tx.QueryContext(a.r.ctx, `SELECT o.node_id, n.kind FROM node_order o
+		JOIN causal_nodes n ON n.account_id = o.account_id AND n.node_id = o.node_id
+		WHERE o.account_id = ? ORDER BY o.rank`, a.id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RankedNode
+	for rows.Next() {
+		var n RankedNode
+		if err := rows.Scan(&n.ID, &n.Kind); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
 // OrderedNodeIDs returns the account's causal nodes in rank order (tests and checks).
 func (a *AccountReader) OrderedNodeIDs() ([]string, error) {
-	return queryStrings(a.r.ctx, a.r.tx, `SELECT node_id FROM node_order WHERE account_id = ? ORDER BY rank`, a.id)
+	nodes, err := a.RankedNodes()
+	ids := make([]string, len(nodes))
+	for i, n := range nodes {
+		ids[i] = n.ID
+	}
+	return ids, err
+}
+
+// RankOrderDiffers describes how the account's nodes in rank order differ
+// from their causal order (PROTOCOL §6.9: contract.CausalOrder over every node
+// and edge), or returns "" when they are the same (tests and checks).
+func (a *AccountReader) RankOrderDiffers() (string, error) {
+	nodes, err := a.Nodes()
+	if err != nil {
+		return "", err
+	}
+	ranked, err := a.OrderedNodeIDs()
+	if err != nil {
+		return "", err
+	}
+	facts := make([]contract.OrderedFact, len(nodes))
+	for i, n := range nodes {
+		facts[i] = contract.OrderedFact{ID: n.ID, Dependencies: n.Dependencies, NormalizedTime: n.NormalizedTime}
+	}
+	order, err := contract.CausalOrder(facts)
+	if err != nil {
+		return "", err
+	}
+	if slices.Equal(order, ranked) {
+		return "", nil
+	}
+	i := 0
+	for i < min(len(order), len(ranked)) && order[i] == ranked[i] {
+		i++
+	}
+	return fmt.Sprintf("%d nodes, %d ranked, first different at %d", len(order), len(ranked), i), nil
 }
 
 // ---- contributions

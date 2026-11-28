@@ -6,13 +6,21 @@ Expected outputs of Android AntennaPod 3.12.1's own feed parser classes, run unc
 ## Generation
 
 - Generation time: 2026-10-05T19:06:32Z (1791227192000 ms).
+- Regenerated 2026-11-26T04:14:41Z with the generation time above kept (`--generated-at`).
 - Seed: 7; generated feeds: 2000.
-- Corpus: 2115 files: android 9, ios 65, hostile 41, generated 2000.
+- Corpus: 2947 files: android 9, ios 65, hostile 41, rule 82, mutation 750, generated 2000.
   - `android-*`: `parser/feed/src/test/resources` of the Android checkout;
-  - `ios-*`: the inline scenarios of NotTennaPod-iOS's `FeedParserTests.swift` (21 literals checked against the
+  - `ios-*`: the inline scenarios of NotTennaPod-iOS's `FeedParserTests.swift` (23 literals checked against the
     Swift source); `ios-external-entity.xml` names `file:///data/local/tmp/ntp-7a/external-entity-sentinel`, which the run pushes
     with the content `external-entity-sentinel`;
   - `hostile-*`: NotTennaPod-iOS's `Fixtures/HostileFeeds/*.xml` (compare type and error label only);
+  - `rule-*`: hand-written documents, one reader rule each (TypeGetter's pull parser on the prolog, the XML
+    declaration and the root's namespaces; Expat on declarations, processing instruction targets, characters,
+    references and undeclared entities after an external DTD; a charset name only Android knows; ISO-2022-JP's
+    JIS X 0201 Roman set as Java's decoder reads it);
+  - `mut-*`: the seeded mutations of NotTennaPod-iOS's `HostileFeedCorpusTests` (150 of each of its five seed
+    documents), regenerated with its generator; all 750 checked against the SHA-256 values of its
+    `Fixtures/HostileFeeds/expected/mutations.jsonl`;
   - `gen-*`: seeded generated feeds. Encodings (codec[+bom]/declared): ascii/US-ASCII 42, cp1252/Cp1252 10, cp1252/windows-1252 95, latin-1/ISO-8859-1 119, latin-1/ISO-8859-15 8, latin-1/UTF-8 13, latin-1/latin1 17, utf-16-be+bom/UTF-16 34, utf-16-be+bom/UTF-16LE 5, utf-16-be/UTF-16 20, utf-16-be/UTF-16BE 17, utf-16-le+bom/None 26, utf-16-le+bom/UTF-16 49, utf-16-le+bom/UTF-8 6, utf-16-le/UTF-16LE 27, utf-8+bom/None 38, utf-8+bom/UTF-8 57, utf-8/ISO-8859-1 22, utf-8/None 690, utf-8/UTF-16 6, utf-8/UTF-8 610, utf-8/UTF8 7, utf-8/utf-8 77, utf-8/x-unknown-charset 5.
 - Clock: `DateUtils.parseOrNullIfFuture` reads the device clock, which was not changed. Every date in the
   corpus and the value inputs parses either to more than one day before the generation time and the run, or to
@@ -23,14 +31,14 @@ Expected outputs of Android AntennaPod 3.12.1's own feed parser classes, run unc
 
 ## Emulator
 
-- AVD `AntennaPod-3.12.1-api36`; API level 36 (Android 16).
+- AVD `Pixel_9_API_36`; API level 36 (Android 16).
 - Build fingerprint: `google/sdk_gphone64_arm64/emu64a:16/BE2A.250530.026.F3/13894323:userdebug/dev-keys`.
 - Default time zone and locale as found on the emulator (not changed).
-- Feed run: 2026-10-05T19:09:31.728Z to 2026-10-05T19:09:46.623Z; value run: 2026-10-05T19:09:46.647Z to 2026-10-05T19:09:54.395Z (device clock).
+- Feed run: 2026-11-26T04:15:31.514Z to 2026-11-26T04:15:50.220Z; value run: 2026-11-26T04:15:50.283Z to 2026-11-26T04:15:55.432Z (device clock).
 
 ## Exporter
 
-- NotTennaPod-Android, branch `nottennapod-sync`, commit `c18d5b5d923aff2bb031569ea77896ff6465cea9` (tag 3.12.1 plus test-only commits).
+- NotTennaPod-Android, commit `dde0892ec2bf384a666c9604be7af0c28317ac81` (tag 3.12.1 plus test-only commits).
 - `parser/feed/src/androidTest/java/de/danoeh/antennapod/parser/feed/GoldenDeviceExportTest.java`:
   - `exportFeeds` runs `FeedHandler` on every corpus file with `FeedParserTask`'s title checks and generative
     cover, source `https://feeds.example.invalid/<file name>`, and writes one row per file in the schema of
@@ -48,18 +56,20 @@ Expected outputs of Android AntennaPod 3.12.1's own feed parser classes, run unc
 
 | File | SHA-256 |
 | --- | --- |
-| `feeds/SHA256SUMS` (per-file SHA-256 of the corpus; `shasum -a 256 -c SHA256SUMS`) | `9849ccf38e8585c0200eb36c1e25d8bf3fb01989bfed805a1f8ab576f4270ada` |
-| `feeds/expected.jsonl` | `4ced4565896e798294501f3898e2510ecd9898154c2f7f689c56c0af896462f1` |
-| `feed_values.json` | `64f30475820e95741368710ac999d4393a723d8c386d750e5dabbf36d4a04295` |
+| `feeds/SHA256SUMS` (per-file SHA-256 of the corpus; `shasum -a 256 -c SHA256SUMS`) | `72662fd54bc64ca4d038c56c20bee257b0c6d4b2ff17b2428ba959b1f88c9997` |
+| `feeds/expected.jsonl` | `e703489ca7fbe6e1e0e3662aa6fa9da1372c935995ce93805abbfa6a9c21f01c` |
+| `feed_values.json` | `4cbe0cbefaefda9f6e6bb104d8ac43016e764a2f463bdb6e024d3e9d08c508bc` |
 | `feed_date_symbols.json` | `8cc474aaf1340ee020dea32c2996fd56c9311482dfca38f4951ec27fede74d36` |
 
 ## Results
 
-- `expected.jsonl`: 2115 rows (parser_exception 288, success 1658, unsupported_type 36, unsupported_type_html 133).
+- `expected.jsonl`: 2947 rows (parser_exception 905, success 1757, unsupported_type 44, unsupported_type_html 241).
   - `android-*`: parser_exception 1, success 8.
   - `gen-*`: parser_exception 218, success 1633, unsupported_type 28, unsupported_type_html 121.
   - `hostile-*`: parser_exception 11, success 14, unsupported_type 6, unsupported_type_html 10.
   - `ios-*`: parser_exception 58, success 3, unsupported_type 2, unsupported_type_html 2.
+  - `mut-*`: parser_exception 595, success 71, unsupported_type 3, unsupported_type_html 81.
+  - `rule-*`: parser_exception 22, success 28, unsupported_type 5, unsupported_type_html 27.
 - `feed_values.json` (suite `feed_values`): 42624 cases: `date_parse` 6673, `date_parse_or_null_if_future` 6673, `duration_in_millis` 5149, `parse_time_string` 2232, `html_compact` 6000, `html_legacy` 6000, `mime_type` 8814, `mime_type_from_extension` 1083.
   - A case is `{"kind", "input", "output"}`. Dates are milliseconds since the epoch or null;
     `duration_in_millis` and `parse_time_string` outputs are the Java `long` as a decimal string, or
@@ -72,12 +82,12 @@ Expected outputs of Android AntennaPod 3.12.1's own feed parser classes, run unc
 ## Commands
 
 From the NotTennaPod-Server checkout, with `ANDROID_HOME` the Android SDK, `JAVA_HOME` a JDK 21,
-`ADB=$ANDROID_HOME/platform-tools/adb` and the AVD `AntennaPod-3.12.1-api36` running:
+`ADB=$ANDROID_HOME/platform-tools/adb` and the AVD `Pixel_9_API_36` running:
 
 ```sh
 python3 contract/reference/gen_feed_corpus.py generate --seed 7 --feeds 2000 \
     --android ../NotTennaPod-Android --ios ../NotTennaPod-iOS \
-    --out contract/vectors/feeds --values-in .work/feeds7a/values_in.json
+    --out contract/vectors/feeds --values-in .work/feeds7a/values_in.json --generated-at 2026-10-05T19:06:32Z
 $ADB shell rm -rf /data/local/tmp/ntp-7a
 $ADB shell mkdir -p /data/local/tmp/ntp-7a
 $ADB push contract/vectors/feeds /data/local/tmp/ntp-7a/
@@ -88,7 +98,7 @@ $ADB push .work/feeds7a/external-entity-sentinel /data/local/tmp/ntp-7a/external
     -Pandroid.testInstrumentationRunnerArguments.ntpFeedsIn=/data/local/tmp/ntp-7a/feeds \
     -Pandroid.testInstrumentationRunnerArguments.ntpValuesIn=/data/local/tmp/ntp-7a/values_in.json)
 python3 contract/reference/gen_feed_corpus.py assemble --android ../NotTennaPod-Android \
-    --device-out "../NotTennaPod-Android/parser/feed/build/outputs/connected_android_test_additional_output/debugAndroidTest/connected/AntennaPod-3.12.1-api36(AVD) - 16" \
+    --device-out "../NotTennaPod-Android/parser/feed/build/outputs/connected_android_test_additional_output/debugAndroidTest/connected/Pixel_9_API_36(AVD) - 16" \
     --feeds contract/vectors/feeds --values-in .work/feeds7a/values_in.json \
     --values-out contract/vectors/feed_values.json --symbols-out contract/vectors/feed_date_symbols.json
 $ADB shell rm -rf /data/local/tmp/ntp-7a

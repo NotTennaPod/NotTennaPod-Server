@@ -29,14 +29,14 @@ import (
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/refresh"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/sealed"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/storage"
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/version"
 	apiviews "github.com/NotTennaPod/NotTennaPod-Server/internal/views"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/webui"
 )
 
 const usage = `Usage:
-  nottennapod-server [--listen ADDR] [--data-dir D] [--backup-dir DIR] [--public-url URL] [--allow-host NAME]...
-      [--refresh-interval DUR]
-      serve (the default)
+  nottennapod-server [serve] [options]
+      serve (the default); nottennapod-server --help lists its options
   nottennapod-server backup --data-dir D --out DIR
       write a verified backup while the server is stopped
   nottennapod-server keys export --data-dir D --out FILE [--passphrase-file F]
@@ -45,8 +45,6 @@ const usage = `Usage:
       put lost keys back from the key bundle while the server is stopped
   nottennapod-server restore --data-dir D --from BACKUP --keys FILE [--passphrase-file F]
       restore a backup while the server is stopped
-  nottennapod-server service install | update | start | stop | restart | status | uninstall
-      run the server at login and after a crash (see: nottennapod-server service)
   nottennapod-server --version
 `
 
@@ -74,7 +72,7 @@ func run(ctx context.Context, args []string, stdin *os.File, stdout, stderr io.W
 		cmd, rest := args[0], args[1:]
 		switch cmd {
 		case "serve":
-			return serve(ctx, rest)
+			return serve(ctx, rest, stderr)
 		case "backup":
 			return backup(ctx, rest, stdout, stderr)
 		case "keys":
@@ -88,8 +86,6 @@ func run(ctx context.Context, args []string, stdin *os.File, stdout, stderr io.W
 			return 2
 		case "restore":
 			return restore(ctx, rest, stdin, stdout, stderr)
-		case "service":
-			return serviceCmd(ctx, rest, stdout, stderr)
 		case "version":
 			return printVersion(stdout)
 		case "help":
@@ -100,7 +96,7 @@ func run(ctx context.Context, args []string, stdin *os.File, stdout, stderr io.W
 			return 2
 		}
 	}
-	return serve(ctx, args)
+	return serve(ctx, args, stderr)
 }
 
 func defaultDataDir() string {
@@ -112,16 +108,20 @@ func defaultDataDir() string {
 	return dir
 }
 
-// newFlags returns a flag set that reports errors with the usage text.
+// newFlags returns a flag set that reports errors with the usage text and
+// the options of its command, each with its default.
 func newFlags(name string, stderr io.Writer) *flag.FlagSet {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.Usage = func() { fmt.Fprint(stderr, usage) }
+	fs.Usage = func() {
+		fmt.Fprintf(stderr, "%s\nThe options of %s:\n", usage, name)
+		fs.PrintDefaults()
+	}
 	return fs
 }
 
-func serve(ctx context.Context, args []string) int {
-	fs := newFlags("nottennapod-server", os.Stderr)
+func serve(ctx context.Context, args []string, stderr io.Writer) int {
+	fs := newFlags("nottennapod-server", stderr)
 	address := fs.String("listen", "127.0.0.1:8080", "HTTP listen address")
 	dataDir := fs.String("data-dir", defaultDataDir(), "data directory (database, lock file)")
 	backupDir := fs.String("backup-dir", "", "where POST /v1/admin/backup writes backups (default <data-dir>/backups)")
@@ -130,11 +130,10 @@ func serve(ctx context.Context, args []string) int {
 	fs.Var(&allowHosts, "allow-host", "also answer requests for this host name (repeatable); loopback, the listen address, --public-url's host "+
 		"and this machine's Tailscale names are always answered")
 	refreshInterval := fs.Duration("refresh-interval", time.Hour, "how often the server refreshes each podcast (±10 % jitter)")
-	logDir := fs.String("log-dir", "", "write the log to this private directory, rotated (service install sets it)")
 	tlsCert := fs.String("tls-cert", "", "serve HTTPS with this PEM certificate chain (reloaded on SIGHUP)")
 	tlsKey := fs.String("tls-key", "", "the certificate's PEM private key")
 	allowInsecure := fs.Bool("allow-insecure-listen", false, "allow plain HTTP on an address other than loopback or this machine's Tailscale address")
-	tailscale := fs.String("tailscale", "", "the tailscale command for the listen check, an absolute path (service install records it; default: found and verified)")
+	tailscale := fs.String("tailscale", "", "the tailscale command for the listen check, an absolute path (default: found and verified)")
 	backupTime := fs.String("backup-time", "03:30", "the daily backup's local time (±15 min), or off; the last 30 are kept in <backup-dir>/daily")
 	webDir := fs.String("web-dir", "", "serve the web app from this build directory instead of the embedded one (development)")
 	loopbackFeeds := fs.Bool("dev-allow-loopback-feeds", false, "development and tests only: let the server fetch feeds and media from this machine (127.0.0.1)")
@@ -149,14 +148,6 @@ func serve(ctx context.Context, args []string) int {
 		slog.Error("unexpected positional arguments")
 		return 2
 	}
-	if *logDir != "" {
-		closeLog, err := openLog(ctx, *logDir)
-		if err != nil {
-			slog.Error("cannot open the log", "dir", *logDir, "error", err)
-			return 1
-		}
-		defer closeLog()
-	}
 	// The server's one wall clock (PROTOCOL §16): what it accepts,
 	// normalizes, schedules and records by. Monotonic time stays the system's.
 	wall := clock.Offset(*clockOffset)
@@ -170,11 +161,6 @@ func serve(ctx context.Context, args []string) int {
 		return 1
 	}
 	defer store.Close()
-	// service update's readiness check asks for this run's instance ID.
-	if _, err := store.WriteInstance(); err != nil {
-		slog.Error("cannot write the instance ID", "error", err)
-		return 1
-	}
 	var backups *backupsched.Scheduler
 	// Daily backups (PROTOCOL §14): a verified copy at a quiet hour,
 	// missed days coalesced, the last 30 kept.
@@ -252,7 +238,7 @@ func serve(ctx context.Context, args []string) int {
 	// when ffmpeg is installed; private copies in <data-dir>/media-spool,
 	// emptied at start.
 	mediaSvc, err := media.New(media.Config{Fetcher: fetcher, FFmpeg: *ffmpegPath, FFprobe: *ffprobePath,
-		SpoolDir: filepath.Join(store.Dir(), "media-spool"), DataDir: store.Dir()})
+		SpoolDir: filepath.Join(store.Dir(), "media-spool"), Headroom: func() int64 { return backupsched.Headroom(store.Dir()) }})
 	if err != nil {
 		slog.Error("cannot prepare browser media", "error", err)
 		return 1
@@ -517,11 +503,52 @@ func setupState(ctx context.Context, store *storage.Store) (*api.SetupState, err
 	if err != nil {
 		return nil, err
 	}
-	if logToFile {
-		// The code is never written to the service's log (PROTOCOL §14).
-		slog.Info("this server is not set up yet: open the web app and enter the setup code from the file", "file", path)
-	} else {
-		slog.Info("this server is not set up yet: open the web app and enter the setup code", "setup_code", st.Code(), "file", path)
-	}
+	slog.Info("this server is not set up yet: open the web app and enter the setup code", "setup_code", st.Code(), "file", path)
 	return st, nil
+}
+
+// watchCertificate reloads the HTTPS certificate on SIGHUP and warns daily
+// before it expires (PROTOCOL §14).
+func watchCertificate(ctx context.Context, cert *listen.Certificate) {
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	defer signal.Stop(hup)
+	check := func() {
+		if w := cert.ExpiryWarning(time.Now()); w != "" {
+			slog.Warn(w, "not_after", cert.NotAfter())
+		}
+	}
+	check()
+	daily := time.NewTicker(24 * time.Hour)
+	defer daily.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-hup:
+			if err := cert.Reload(); err != nil {
+				slog.Error("the HTTPS certificate was not reloaded; the previous one stays", "error", err)
+			} else {
+				slog.Info("the HTTPS certificate was reloaded", "not_after", cert.NotAfter())
+			}
+			check()
+		case <-daily.C:
+			check()
+		}
+	}
+}
+
+// parseClock reads a local time of day, HH:MM.
+func parseClock(v string) (time.Duration, error) {
+	t, err := time.Parse("15:04", v)
+	if err != nil {
+		return 0, fmt.Errorf("%q is not a time of day like 03:30", v)
+	}
+	return time.Duration(t.Hour())*time.Hour + time.Duration(t.Minute())*time.Minute, nil
+}
+
+// printVersion is --version.
+func printVersion(stdout io.Writer) int {
+	fmt.Fprintf(stdout, "nottennapod-server %s\n", version.Version)
+	return 0
 }

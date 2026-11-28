@@ -85,9 +85,10 @@ func queuedBackup(t *testing.T, feedCopies, itemCopies, queued int) string {
 // so far: the medium synthetic library (128 podcasts, about 6,000 episodes)
 // with 5,000 of them queued, imported for real. The earlier admission read
 // the whole frontier for each (Q × (Q − 1) / 2 rows) and every edge ranked
-// since its oldest member. Under the race detector, and with -short, a
-// smaller library: 16 podcasts, 116 episodes, 100 queued (make check runs
-// the full one without the race detector).
+// since its oldest member. Under the race detector, and with -short (a
+// change's run), a smaller library: 16 podcasts, 116 episodes, 100 queued,
+// whose bound still fails that admission. MEDIUM and FULL run the full one
+// without the race detector, in their run of every package.
 func TestImportQueueAdmissionBudget(t *testing.T) {
 	feeds, items, queued := 8, 13, 5000
 	if testing.Short() || raceEnabled {

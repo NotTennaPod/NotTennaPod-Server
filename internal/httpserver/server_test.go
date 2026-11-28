@@ -20,7 +20,7 @@ func TestServerLifecycle(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	finished := make(chan error, 1)
-	go func() { finished <- Run(ctx, listener, nil, nil) }()
+	go func() { finished <- Serve(ctx, listener, Config{}) }()
 	transport := &http.Transport{Proxy: nil}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
@@ -76,7 +76,7 @@ func TestCancellationBeforeStartClosesListener(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	finished := make(chan error, 1)
-	go func() { finished <- Run(ctx, listener, nil, nil) }()
+	go func() { finished <- Serve(ctx, listener, Config{}) }()
 	select {
 	case err := <-finished:
 		if err != nil {
@@ -107,7 +107,7 @@ func TestWebAppAndSecurityHeaders(t *testing.T) {
 		_, _ = w.Write([]byte(`{"error":"not_found","message":"Not found."}`))
 	})
 	finished := make(chan error, 1)
-	go func() { finished <- Run(ctx, listener, api, webui.Handler()) }()
+	go func() { finished <- Serve(ctx, listener, Config{API: api, Web: webui.Handler()}) }()
 	transport := &http.Transport{Proxy: nil}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}

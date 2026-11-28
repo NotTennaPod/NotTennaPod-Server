@@ -645,6 +645,38 @@ func TestSequencingBadPartsAndReframing(t *testing.T) {
 	h.verifySnapshot(in)
 }
 
+// A part that disagrees with the stored parts of its slot (another count or
+// content hash), or that would take the fact over its aggregate bound, is
+// invalid_part and leaves the stored assembly as it was: the right parts then
+// complete it (PROTOCOL §6.10).
+func TestInvalidPartsKeepTheStoredAssembly(t *testing.T) {
+	h := newHarness(t)
+	in := h.addInstall()
+	f := bigNote(h, uid(2, 1), 1, 900)
+	parts := partObjects(f, (len(canon(f))+2)/3, randomID())
+	if len(parts) != 3 {
+		t.Fatalf("%d parts, want 3", len(parts))
+	}
+	h.expect(h.push(in, 0, wirePart(1, parts[0])), 0, want{seq: 1, status: "part_stored", parts: []int{0}})
+	recount := maps.Clone(parts[1])
+	recount["part_count"] = int64(4)
+	rehash := maps.Clone(parts[1])
+	rehash["content_hash"] = strings.Repeat("ab", 32)
+	over := wirePart(1, parts[1])
+	big := *over.Part
+	big.Data = bytes.Repeat([]byte("x"), MaxFramedFact)
+	over.Part = &big
+	for _, bad := range []PushOp{wirePart(1, recount), wirePart(1, rehash), over} {
+		h.expect(h.push(in, 0, bad), 0, want{seq: 1, status: "invalid_part"})
+	}
+	if n := h.count(`SELECT COUNT(*) FROM push_parts WHERE install_id = ?`, in); n != 1 {
+		t.Fatalf("the stored assembly holds %d parts after the invalid ones, want 1", n)
+	}
+	h.expect(h.push(in, 0, wirePart(1, parts[1])), 0, want{seq: 1, status: "part_stored", parts: []int{0, 1}})
+	h.expect(h.push(in, 0, wirePart(1, parts[2])), 1, want{seq: 1, status: "accepted", outcome: "applied"})
+	h.verifyLog(h.account)
+}
+
 // Op IDs and decision IDs share one ID space (PROTOCOL §6.1): a fact reusing a
 // decision's ID is consumed, never admitted, and the decision is unchanged.
 func TestSequencingFactReusingADecisionIDIsConsumedNotAdmitted(t *testing.T) {

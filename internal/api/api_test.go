@@ -25,7 +25,7 @@ import (
 
 func TestInfoReportsSetupState(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t)
+	e := newFreshEnv(t)
 	r := e.do(http.MethodGet, "/v1/info", nil).must(http.StatusOK)
 	serverID := r.str("server_id")
 	if len(serverID) != 36 {
@@ -53,7 +53,7 @@ func TestInfoReportsSetupState(t *testing.T) {
 // 32 concurrent setups produce exactly one administrator.
 func TestConcurrentSetupsCreateExactlyOneAdministrator(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t)
+	e := newFreshEnv(t)
 	ts := httptest.NewServer(e.srv)
 	defer ts.Close()
 	code := e.setup.Code()
@@ -120,7 +120,7 @@ func TestConcurrentSetupsCreateExactlyOneAdministrator(t *testing.T) {
 // nothing and count as failed sign-ins; the code file is private and removed.
 func TestSetupRequiresTheSetupCode(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t)
+	e := newFreshEnv(t)
 	code := e.setup.Code()
 	if len(code) != 10 || strings.Trim(code, auth.SetupCodeAlphabet) != "" {
 		t.Errorf("setup code %q is not 10 characters from the unambiguous alphabet", code)
@@ -294,7 +294,7 @@ func TestResetDuringSignInLeavesNoCredential(t *testing.T) {
 }
 
 // The account being disabled between the password check and the issue also
-// leaves no token.
+// leaves no token, and the sign-in answers 401 as if the password were wrong.
 func TestDisableDuringSignInLeavesNoCredential(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -305,24 +305,10 @@ func TestDisableDuringSignInLeavesNoCredential(t *testing.T) {
 	if e.afterVerify.pending() {
 		t.Fatal("the hook did not run")
 	}
-	r.refused()
+	r.expect(http.StatusUnauthorized, "unauthorized").refused()
 	if n := e.count(`SELECT COUNT(*) FROM auth_tokens WHERE account_id = ?`, aliceID); n != 0 {
 		t.Errorf("%d tokens after a sign-in raced by disabling, want 0", n)
 	}
-}
-
-// DESIGN MISMATCH. Design, "Credential check without races": "in one write
-// transaction, re-read the login and issue the token only if
-// credentials_version is unchanged and the account is still active (otherwise
-// 401, as if the password were wrong)". The implementation answers 403 when the
-// account was disabled in between (verifiedLogin.recheck returns errForbidden).
-func TestDisabledDuringSignInAnswers401(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t)
-	admin, _ := e.setupAdmin("root", "root-password-1")
-	aliceID := e.createAccount(admin, "alice", "alice-password-1", false)
-	e.afterVerify.set(func() { e.setState(admin, aliceID, "disabled").must(http.StatusOK) })
-	e.signIn("alice", "alice-password-1", newID(), newID()).expect(http.StatusUnauthorized, "unauthorized")
 }
 
 func TestRevokedDeviceSignsInAgainAndResumes(t *testing.T) {
@@ -952,11 +938,9 @@ func (b *browserJar) value(now time.Time) string {
 
 func (b *browserJar) has(now time.Time) bool { return b.value(now) != "" }
 
-// DESIGN MISMATCH. Design, "Web session": "Sessions expire after 30 days without
-// use; each use (at most once an hour) extends them." The server extends its own
-// expiry, but the cookie is set only at sign-in with Max-Age 30 days and never
-// refreshed, so the browser discards it 30 days after sign-in even when the web
-// app is used every day: an active user is signed out every month.
+// A session expires after 30 days without use, and each use (at most once an
+// hour) extends it: the cookie is sent again with each extension, so a
+// browser used every day keeps it past 30 days.
 func TestUsedSessionCookieOutlivesThirtyDays(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -1017,10 +1001,9 @@ func TestWebInstallationRegistration(t *testing.T) {
 		"app_version": "1", "capabilities": []string{}}, bearer(tok)).refused()
 }
 
-// DESIGN MISMATCH. Design, "Web sign-in": "a known install_id with the same nonce
-// resumes it", and "Device sign-in": resuming means "the new token replaces every
-// earlier token of that installation". Registering a known web installation from
-// a new session leaves the installation's earlier sessions working.
+// A browser that registers its known web installation again (the same
+// install_id and nonce) resumes it, and its new session replaces the
+// installation's earlier ones, as a device's sign-in does.
 func TestWebResumeReplacesEarlierSessions(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)

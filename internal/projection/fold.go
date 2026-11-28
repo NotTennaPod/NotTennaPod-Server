@@ -1,3 +1,5 @@
+// Package projection turns the fact archive into projected records
+// (PROTOCOL §7.2).
 package projection
 
 import "sort"
@@ -111,11 +113,7 @@ const (
 	KindHistoryRestore = "history_restore"
 	KindHistoryClear   = "history_clear"
 	KindStatsReset     = "statistics_reset"
-	KindQueueAdd       = "queue_add" // membership in and position (queue.add member)
-	// KindResolvedAdd is a start's server-resolved queue add (PROTOCOL §7.6): the
-	// start's node contributes it beside its own effect, and it lives where
-	// its decision's episode lives.
-	KindResolvedAdd    = "resolved_add"
+	KindQueueAdd       = "queue_add"     // membership in and position (queue.add member)
 	KindQueueRestore   = "queue_restore" // Undo of a removal
 	KindQueueRemove    = "queue_remove"  // membership out (queue.remove, queue.clear)
 	KindQueueMove      = "queue_move"    // a move's target (no membership; its place is the replay's)

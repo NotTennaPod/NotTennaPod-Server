@@ -10,8 +10,10 @@ import (
 	"context"
 	"fmt"
 	"math/bits"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -33,30 +35,89 @@ type shaped struct {
 	applyTime, fullTime time.Duration // the last commit's advance and full build
 }
 
+// shapedFixtures are the shaped libraries by prefix and shapes, each
+// generated once per test binary into a closed store (in dir, removed after
+// the tests) that openShaped copies for each test.
+var shapedFixtures struct {
+	sync.Mutex
+	dir string
+	m   map[string]*shapedFixture
+}
+
+type shapedFixture struct {
+	once    sync.Once
+	dir     string
+	account string
+	lib     *viewstest.Library
+	err     error
+}
+
+func removeShapedFixtures() {
+	if shapedFixtures.dir != "" {
+		os.RemoveAll(shapedFixtures.dir)
+	}
+}
+
+// generate writes the library into a store of its own and closes it.
+func (f *shapedFixture) generate(prefix string, shapes []viewstest.Shape) error {
+	ctx := context.Background()
+	store, err := storage.Open(ctx, f.dir)
+	if err != nil {
+		return err
+	}
+	viewstest.Skip(store) // its tests compare after each commit themselves
+	err = store.Write(ctx, func(tx *storage.WriteTx) error {
+		a, err := tx.CreateAccount()
+		f.account = a.ID
+		return err
+	})
+	if err == nil {
+		f.lib, err = viewstest.GenerateShaped(ctx, store, f.account, prefix, viewstest.FixedNow, shapes)
+	}
+	if cerr := store.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// openShaped is a store of the test's own whose account holds the shaped
+// library (a copy of its fixture).
 func openShaped(t *testing.T, prefix string, shapes []viewstest.Shape) *shaped {
 	t.Helper()
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "data"))
+	shapedFixtures.Lock()
+	if shapedFixtures.m == nil {
+		dir, err := os.MkdirTemp("", "views-shaped-")
+		if err != nil {
+			shapedFixtures.Unlock()
+			t.Fatal(err)
+		}
+		shapedFixtures.dir, shapedFixtures.m = dir, map[string]*shapedFixture{}
+	}
+	key := fmt.Sprintf("%s %v", prefix, shapes)
+	f := shapedFixtures.m[key]
+	if f == nil {
+		f = &shapedFixture{dir: filepath.Join(shapedFixtures.dir, fmt.Sprint(len(shapedFixtures.m)))}
+		shapedFixtures.m[key] = f
+	}
+	shapedFixtures.Unlock()
+	f.once.Do(func() { f.err = f.generate(prefix, shapes) })
+	if f.err != nil {
+		t.Fatal(f.err)
+	}
+	dir := filepath.Join(t.TempDir(), "data")
+	if err := viewstest.CopyDataDir(f.dir, dir); err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.Open(ctx, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
 	viewstest.Skip(store) // compared after each commit here
-	var account string
-	if err := store.Write(ctx, func(tx *storage.WriteTx) error {
-		a, err := tx.CreateAccount()
-		account = a.ID
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	lib, err := viewstest.GenerateShaped(ctx, store, account, prefix, viewstest.FixedNow, shapes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := &shaped{t: t, store: store, account: account, lib: lib}
+	s := &shaped{t: t, store: store, account: f.account, lib: f.lib}
 	if err := store.Read(ctx, func(r *storage.ReadTx) error {
-		s.v, err = views.BuildVersion(r.Account(account), account)
+		s.v, err = views.BuildVersion(r.Account(s.account), s.account)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -134,16 +195,69 @@ func checkpoint(e string, at int64) func(a *storage.AccountTx) error {
 
 func log2(n int) int64 { return int64(bits.Len(uint(n))) }
 
-// The budget libraries: 5,000 and 50,400 stored episodes. Podcast 0 is a
-// large one with everything queued and played in one month; in the large
-// library podcast 1 has 5,000 episodes, 2,000 queued, played over 240
-// months; the rest are small.
+// The budget libraries, a small and a large one. Podcast 0 is a large one
+// with everything queued and played in one month; in the large library
+// podcast 1 is larger than the small library's, with part of it queued,
+// played over 240 months; the rest are small (40 episodes, 5 queued).
 var (
-	budgetSmallShapes  = append([]viewstest.Shape{{Episodes: 4600, Queued: 4600, Months: 1}}, repeatShape(10, viewstest.Shape{Episodes: 40, Queued: 5, Months: 3})...)
-	budgetLargeShapes  = append([]viewstest.Shape{{Episodes: 45000, Queued: 45000, Months: 1}, {Episodes: 5000, Queued: 2000, Months: 240}}, repeatShape(10, viewstest.Shape{Episodes: 40, Queued: 5, Months: 3})...)
 	budgetSmallPodcast = 1 // a small podcast of each library: the first after the large ones
 	budgetLargePodcast = 2
 )
+
+// budgetSizes are the sizes of the work budgets' libraries and of what they
+// reach in them. A change's run takes the budgets at ordinary sizes, and
+// NTP_READMODEL_BUDGETS=full at the power user's (5,000 and 50,400 stored
+// episodes; MEDIUM and FULL, docs/TESTING.md). The ordinary ones have the full ones'
+// large podcasts and the counts and depths in them a tenth: the small
+// podcasts (whose episodes the checkpoint, payload and detail cases change),
+// the 240 months, the change pages and batches stay.
+type budgetSizes struct {
+	small, large     []viewstest.Shape
+	smallN, largeN   int    // their stored episodes
+	queueDepth       [2]int // a deep queue page in the small and the large library, in podcast 0's queue
+	depths           [2]int // pages at these depths in both
+	deep             int    // a page at this depth in the large library, and a missing anchor at this index and at depths[0]
+	missingAt        int    // a missing anchor's index in both
+	tabs             [2]int // TestTwoTabsAnchoredDeep's anchors, in the large library
+	tabsSeekBudget   bool   // whether TestTwoTabsAnchoredDeep checks each page against the seek budget (see there)
+	hidden           int    // TestQueueSkipsHiddenPodcasts's hidden queued episodes, before 100 shown ones
+	negative         int    // TestContinueWitnesses's negative-recent entries, before 8 zero-recent ones
+	boundaryPodcasts int    // TestBoundaryChangePagesAndBatches's podcasts of 500 episodes
+	bulk, catchUps   int    // its episodes marked played in one commit, and an idle account's commits of 100 to catch up on
+}
+
+func budgetLibraries(large ...viewstest.Shape) []viewstest.Shape {
+	return append(large, repeatShape(10, viewstest.Shape{Episodes: 40, Queued: 5, Months: 3})...)
+}
+
+var (
+	fullBudgets = budgetSizes{
+		small:  budgetLibraries(viewstest.Shape{Episodes: 4600, Queued: 4600, Months: 1}),
+		large:  budgetLibraries(viewstest.Shape{Episodes: 45000, Queued: 45000, Months: 1}, viewstest.Shape{Episodes: 5000, Queued: 2000, Months: 240}),
+		smallN: 5000, largeN: 50400, queueDepth: [2]int{4000, 40000}, depths: [2]int{500, 4500}, deep: 45000, missingAt: 4000,
+		tabs: [2]int{5000, 40000}, tabsSeekBudget: true, hidden: 49900, negative: 49900, boundaryPodcasts: 60, bulk: 26000, catchUps: 63,
+	}
+	ordinaryBudgets = budgetSizes{
+		small:  budgetLibraries(viewstest.Shape{Episodes: 460, Queued: 460, Months: 1}),
+		large:  budgetLibraries(viewstest.Shape{Episodes: 4500, Queued: 4500, Months: 1}, viewstest.Shape{Episodes: 500, Queued: 200, Months: 240}),
+		smallN: 860, largeN: 5400, queueDepth: [2]int{400, 4000}, depths: [2]int{50, 450}, deep: 4500, missingAt: 400,
+		tabs: [2]int{500, 4000}, hidden: 4990, negative: 4990, boundaryPodcasts: 6, bulk: 2600, catchUps: 21,
+	}
+)
+
+// budgets returns the sizes NTP_READMODEL_BUDGETS selects.
+func budgets(t *testing.T) budgetSizes {
+	t.Helper()
+	switch v := os.Getenv("NTP_READMODEL_BUDGETS"); v {
+	case "":
+		return ordinaryBudgets
+	case "full":
+		return fullBudgets
+	default:
+		t.Fatalf("NTP_READMODEL_BUDGETS is %q: unset (ordinary sizes) or full", v)
+		panic("unreachable")
+	}
+}
 
 func repeatShape(n int, s viewstest.Shape) []viewstest.Shape {
 	out := make([]viewstest.Shape, n)
@@ -157,10 +271,11 @@ func repeatShape(n int, s viewstest.Shape) []viewstest.Shape {
 // the two budget libraries.
 func TestApplyBudget(t *testing.T) {
 	skipUnderRace(t)
-	small := openShaped(t, "s", budgetSmallShapes)
-	large := openShaped(t, "l", budgetLargeShapes)
-	if small.n != 5000 || large.n != 50400 {
-		t.Fatalf("libraries of %d and %d episodes", small.n, large.n)
+	b := budgets(t)
+	small := openShaped(t, "s", b.small)
+	large := openShaped(t, "l", b.large)
+	if small.n != b.smallN || large.n != b.largeN {
+		t.Fatalf("libraries of %d and %d episodes, want %d and %d", small.n, large.n, b.smallN, b.largeN)
 	}
 	for _, c := range []struct {
 		name string
@@ -174,8 +289,8 @@ func TestApplyBudget(t *testing.T) {
 }
 
 // One playback checkpoint is one apply of one entity, at most 12
-// records, nodes within 14 structures × 2 × 4·log₂n, no full build; at
-// 50,400 episodes within 1.5 × the work at 5,000 plus a log term. The same
+// records, nodes within 14 structures × 2 × 4·log₂n, no full build; in the
+// large library within 1.5 × the work in the small one plus a log term. The same
 // for 100 checkpoints in one commit: the work is the change's, times its
 // size.
 func budgetCheckpoint(t *testing.T, small, large *shaped) {
@@ -218,7 +333,7 @@ func budgetCheckpoint(t *testing.T, small, large *shaped) {
 	}
 	t.Logf("100 checkpoints: %+v, then %+v", rs.hundred, rl.hundred)
 	if rs.hundred.EntitiesBuilt != 100 || rl.hundred.EntitiesBuilt != 100 || rl.hundred.FullBuilds != 0 || rl.hundred.RecordsDecoded > 1200 {
-		t.Errorf("100 checkpoints: %+v at 50,400", rl.hundred)
+		t.Errorf("100 checkpoints: %+v at %d", rl.hundred, large.n)
 	}
 	logTerm := 14 * 2 * 4 * (log2(large.n) - log2(small.n) + 1)
 	for _, c := range []struct {
@@ -235,7 +350,7 @@ func budgetCheckpoint(t *testing.T, small, large *shaped) {
 		{"rows read, 100", rs.hundred.RowsRead, rl.hundred.RowsRead, 100},
 	} {
 		if c.l > c.s*3/2+c.per*logTerm {
-			t.Errorf("%s: %d at 50,400 episodes, %d at 5,000: more than 1.5 × plus %d", c.name, c.l, c.s, c.per*logTerm)
+			t.Errorf("%s: %d at %d episodes, %d at %d: more than 1.5 × plus %d", c.name, c.l, large.n, c.s, small.n, c.per*logTerm)
 		}
 	}
 	if rl.hundred.NodesVisited > 100*14*2*4*log2(large.n) || rl.hundred.RowsRead > 100*14 {
@@ -273,8 +388,8 @@ func TestApplyBudgetMonths(t *testing.T) {
 // A podcast hidden and shown again touches only the podcasts and its
 // own months: no queue, Continue, list or statistics structure is re-keyed
 // (they stay shared whole), and the nodes visited are within a constant
-// plus M_p·log M, whatever the podcast's queue (4,600 or 45,000 queued) or
-// the library (5,000 or 50,400).
+// plus M_p·log M, whatever the podcast's queue (all of podcast 0 queued) or
+// the library.
 func budgetVisibility(t *testing.T, small, large *shaped) {
 	toggle := func(s *shaped, pod int, monthsOfPodcast int) (hide, show views.WorkCounts) {
 		t.Helper()
@@ -312,8 +427,8 @@ func budgetVisibility(t *testing.T, small, large *shaped) {
 	toggle(large, 1, 240)
 	logTerm := 2 * 4 * (log2(large.n) - log2(small.n) + 1)
 	if lh.NodesVisited > sh.NodesVisited*3/2+logTerm || ls.NodesVisited > ss.NodesVisited*3/2+logTerm {
-		t.Errorf("hiding and showing a podcast of 45,000 queued in 50,400: %d, %d nodes; of 4,600 in 5,000: %d, %d", lh.NodesVisited, ls.NodesVisited,
-			sh.NodesVisited, ss.NodesVisited)
+		t.Errorf("hiding and showing a podcast of %d queued in %d: %d, %d nodes; of %d in %d: %d, %d", len(large.lib.Episodes[0]), large.n,
+			lh.NodesVisited, ls.NodesVisited, len(small.lib.Episodes[0]), small.n, sh.NodesVisited, ss.NodesVisited)
 	}
 }
 
@@ -348,22 +463,21 @@ func budgetPayload(t *testing.T, small, large *shaped) {
 	s64, b64 := run(small, 64<<10)
 	l1, lb1 := run(large, 1<<10)
 	l64, lb64 := run(large, 64<<10)
-	t.Logf("1 KiB: %+v; 64 KiB: %+v; at 50,400: %+v, %+v", s1, s64, l1, l64)
+	t.Logf("1 KiB: %+v; 64 KiB: %+v; at %d: %+v, %+v", s1, s64, large.n, l1, l64)
 	if d := s64.BytesDecoded - s1.BytesDecoded; d != 63<<10 {
 		t.Errorf("64 KiB decoded %d bytes more than 1 KiB, want %d", d, 63<<10)
 	}
 	if s1.BytesDecoded != b1 || s64.BytesDecoded != b64 || l1.BytesDecoded != lb1 || l64.BytesDecoded != lb64 {
-		t.Errorf("bytes decoded: %d, %d at 5,000, %d, %d at 50,400; the episode's records: %d, %d, %d, %d",
-			s1.BytesDecoded, s64.BytesDecoded, l1.BytesDecoded, l64.BytesDecoded, b1, b64, lb1, lb64)
+		t.Errorf("bytes decoded: %d, %d at %d, %d, %d at %d; the episode's records: %d, %d, %d, %d",
+			s1.BytesDecoded, s64.BytesDecoded, small.n, l1.BytesDecoded, l64.BytesDecoded, large.n, b1, b64, lb1, lb64)
 	}
 	for _, c := range []struct {
-		name     string
 		one, big views.WorkCounts
 		n        int
-	}{{"5,000", s1, s64, small.n}, {"50,400", l1, l64, large.n}} {
+	}{{s1, s64, small.n}, {l1, l64, large.n}} {
 		if c.big.RecordsDecoded != c.one.RecordsDecoded || c.big.EntitiesBuilt != 1 || c.big.RowsRead != c.one.RowsRead ||
 			c.big.NodesAllocated > c.one.NodesAllocated+2*4*log2(c.n) || c.big.NodesVisited > c.one.NodesVisited+2*4*log2(c.n) {
-			t.Errorf("at %s, 64 KiB: %+v; 1 KiB: %+v", c.name, c.big, c.one)
+			t.Errorf("at %d, 64 KiB: %+v; 1 KiB: %+v", c.n, c.big, c.one)
 		}
 	}
 }

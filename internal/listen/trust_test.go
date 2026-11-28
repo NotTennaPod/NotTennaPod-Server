@@ -15,7 +15,8 @@ import (
 func fakeTailscale(t *testing.T, mode os.FileMode, addrs ...string) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "tailscale")
-	if err := os.WriteFile(p, []byte("#!/bin/sh\necho '"+strings.Join(addrs, "\n")+"'\n"), 0o700); err != nil {
+	status := `{"Self":{"TailscaleIPs":["` + strings.Join(addrs, `","`) + `"]}}`
+	if err := os.WriteFile(p, []byte("#!/bin/sh\necho '"+status+"'\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	os.Chmod(p, mode)
@@ -40,13 +41,13 @@ func TestFakeTailscaleCannotBlessALANAddress(t *testing.T) {
 func TestTailscaleCommandIsVerifiedAndPinned(t *testing.T) {
 	ctx := context.Background()
 	writable := fakeTailscale(t, 0o722, "100.100.1.1")
-	if err := VerifyTool(writable); err == nil || !strings.Contains(err.Error(), "changed by other users") {
+	if err := resolveOnly(writable); err == nil || !strings.Contains(err.Error(), "changed by other users") {
 		t.Fatalf("a tailscale writable by others: %v", err)
 	}
 	if _, err := Check(ctx, "100.100.1.1:8080", Rules{Tailscale: writable}); err == nil {
 		t.Fatal("a tailscale writable by others was asked")
 	}
-	if err := VerifyTool("tailscale"); err == nil {
+	if err := resolveOnly("tailscale"); err == nil {
 		t.Fatal("a relative tailscale path was accepted")
 	}
 	pinned := fakeTailscale(t, 0o700, "100.100.1.1")
@@ -111,7 +112,7 @@ func TestTailscalePathMustBeBeyondOtherUsers(t *testing.T) {
 	os.Chmod(d, 0o777)
 	p := filepath.Join(d, "tailscale")
 	os.WriteFile(p, []byte("#!/bin/sh\necho 100.64.1.2\n"), 0o755)
-	if err := VerifyTool(p); !errors.Is(err, private.ErrUntrusted) {
+	if err := resolveOnly(p); !errors.Is(err, private.ErrUntrusted) {
 		t.Fatalf("a tailscale under a directory anyone can write: %v", err)
 	}
 	if _, err := Check(context.Background(), "100.64.1.2:8080", Rules{Tailscale: p}); err == nil {
@@ -120,7 +121,7 @@ func TestTailscalePathMustBeBeyondOtherUsers(t *testing.T) {
 	good := t.TempDir()
 	link := filepath.Join(good, "tailscale")
 	os.Symlink(p, link)
-	if err := VerifyTool(link); !errors.Is(err, private.ErrUntrusted) {
+	if err := resolveOnly(link); !errors.Is(err, private.ErrUntrusted) {
 		t.Fatalf("a symlink to it from a private directory: %v", err)
 	}
 	app := filepath.Join(t.TempDir(), "Tailscale.app", "Contents", "MacOS", "Tailscale")
@@ -140,7 +141,7 @@ func TestTailscalePathMustBeBeyondOtherUsers(t *testing.T) {
 func TestTailscaleRunsTheVerifiedFile(t *testing.T) {
 	d := t.TempDir()
 	real := filepath.Join(d, "real-tailscale")
-	os.WriteFile(real, []byte("#!/bin/sh\necho 100.64.1.2\n"), 0o700)
+	os.WriteFile(real, []byte("#!/bin/sh\necho '{\"Self\":{\"TailscaleIPs\":[\"100.64.1.2\"]}}'\n"), 0o700)
 	link := filepath.Join(d, "tailscale")
 	os.Symlink(real, link)
 	got, err := ResolveTool(link)
@@ -151,4 +152,10 @@ func TestTailscaleRunsTheVerifiedFile(t *testing.T) {
 	if _, err := Check(context.Background(), "100.64.1.2:8080", Rules{Tailscale: link}); err != nil {
 		t.Fatalf("through the link: %v", err)
 	}
+}
+
+// resolveOnly is ResolveTool's verdict.
+func resolveOnly(bin string) error {
+	_, err := ResolveTool(bin)
+	return err
 }

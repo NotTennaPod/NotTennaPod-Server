@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -69,26 +67,5 @@ func TestBundleRefusals(t *testing.T) {
 	}
 	if _, err := Seal(sample(), nil, 1); err == nil {
 		t.Fatal("empty passphrase accepted")
-	}
-}
-
-func TestWriteFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "keys.json")
-	if err := WriteFile(path, []byte("one")); err != nil {
-		t.Fatal(err)
-	}
-	if err := WriteFile(path, []byte("two")); err != nil {
-		t.Fatal(err)
-	}
-	st, err := os.Stat(path)
-	if err != nil || st.Mode().Perm() != 0o600 {
-		t.Fatalf("mode %v %v", st.Mode(), err)
-	}
-	if b, _ := os.ReadFile(path); string(b) != "two" {
-		t.Fatalf("content %q", b)
-	}
-	entries, _ := os.ReadDir(filepath.Dir(path))
-	if len(entries) != 1 {
-		t.Fatalf("%d entries left", len(entries))
 	}
 }

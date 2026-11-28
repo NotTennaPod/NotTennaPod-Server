@@ -6,7 +6,6 @@ package rebuildtest
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -17,30 +16,29 @@ import (
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/storage"
 )
 
-// Check runs the invariant on one account. normalize, when set, rewrites
-// every derived-state row before the comparison (data written before a
-// format change).
-func Check(t testing.TB, svc *protocol.Service, account string, normalize func(string) string) {
+// Check runs the invariant on one account.
+func Check(t testing.TB, svc *protocol.Service, account string) {
 	t.Helper()
 	if t.Failed() || t.Skipped() {
 		return
 	}
 	ctx := context.Background()
+	// A store closed before the check fails it too: the check runs on the
+	// store the test ends with, before it closes.
 	before, err := svc.Store.DerivedState(ctx, account)
-	if errors.Is(err, storage.ErrClosed) {
-		return
-	}
 	if err != nil {
 		t.Errorf("rebuild invariant: %v", err)
 		return
 	}
 	headBefore := head(t, svc.Store, account)
+	ranksInCausalOrder(t, svc.Store, account, "before the rebuild")
 	report, err := svc.Rebuild(ctx, account)
 	after, derr := svc.Store.DerivedState(ctx, account)
 	if derr != nil {
 		t.Errorf("rebuild invariant: %v", derr)
 		return
 	}
+	ranksInCausalOrder(t, svc.Store, account, "after the rebuild")
 	switch {
 	case err != nil:
 		t.Errorf("rebuild invariant: %v\n%s", err, Describe(report))
@@ -53,23 +51,28 @@ func Check(t testing.TB, svc *protocol.Service, account string, normalize func(s
 		t.Errorf("rebuild invariant: the head moved from %d to %d without a commit", headBefore, h)
 	}
 	if !report.Committed {
-		if normalize != nil {
-			for _, state := range []map[string][]string{before, after} {
-				for table, rows := range state {
-					for i, r := range rows {
-						rows[i] = normalize(r)
-					}
-					slices.Sort(rows)
-					state[table] = rows
-				}
-			}
-		}
 		if n := DropUnarchivedEvidence(before, after); n > 0 {
 			t.Logf("rebuild invariant: %d fetch evidence rows no archived entry names", n)
 		}
 		if diff := Diff(before, after); diff != "" {
 			t.Errorf("rebuild invariant: derived state differs after the rebuild:\n%s", diff)
 		}
+	}
+}
+
+// ranksInCausalOrder checks that the account's causal nodes in rank order
+// are their causal order, the order a snapshot sends them in.
+func ranksInCausalOrder(t testing.TB, store *storage.Store, account, when string) {
+	t.Helper()
+	var differs string
+	if err := store.Read(context.Background(), func(r *storage.ReadTx) error {
+		var err error
+		differs, err = r.Account(account).RankOrderDiffers()
+		return err
+	}); err != nil {
+		t.Errorf("rebuild invariant: causal order %s: %v", when, err)
+	} else if differs != "" {
+		t.Errorf("rebuild invariant: %s, the nodes in rank order are not their causal order: %s", when, differs)
 	}
 }
 

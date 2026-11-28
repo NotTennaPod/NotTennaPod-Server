@@ -2,7 +2,6 @@ package importer
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -46,7 +45,7 @@ type Runner struct {
 	// disk error (default a minute).
 	RetryWait time.Duration
 	// FreeBytes reports the free space of the file system holding dir
-	// (default backupsched.FreeBytes).
+	// (default storage.FreeBytes).
 	FreeBytes func(dir string) (int64, error)
 	// Limit bounds one try of an import: reading, planning, staging and
 	// publication (default ProcessLimit).
@@ -326,7 +325,7 @@ func (r *Runner) Reserve(ctx context.Context, authorize Authorize, accountID, ki
 			return err
 		}
 		var err error
-		im, created, err = tx.Account(accountID).ReserveImport(storage.Import{ImportID: newID(), Kind: kind, Fingerprint: fingerprint,
+		im, created, err = tx.Account(accountID).ReserveImport(storage.Import{ImportID: contract.NewUUID(), Kind: kind, Fingerprint: fingerprint,
 			Size: size, FileName: fileName})
 		return err
 	})
@@ -386,7 +385,7 @@ func (r *Runner) Chunk(ctx context.Context, authorize Authorize, accountID, impo
 	if err := r.room(int64(len(data))); err != nil {
 		return err
 	}
-	if err := writeDurably(filepath.Join(r.uploadDir(importID), name), data); err != nil {
+	if err := private.WriteFile(filepath.Join(r.uploadDir(importID), name), data); err != nil {
 		return err
 	}
 	// A chunk written for an import that no longer exists (its account
@@ -425,7 +424,7 @@ func (r *Runner) uploaded(importID, except string) (int64, error) {
 func (r *Runner) room(need int64) error {
 	free := r.FreeBytes
 	if free == nil {
-		free = backupsched.FreeBytes
+		free = storage.FreeBytes
 	}
 	n, err := free(r.Dir)
 	if err != nil {
@@ -630,7 +629,7 @@ func (r *Runner) assemble(im storage.Import) error {
 	if err := os.Rename(tmp, r.filePath(im.ImportID)); err != nil {
 		return err
 	}
-	return syncDir(r.Dir)
+	return private.SyncDir(r.Dir)
 }
 
 func (r *Runner) launch(accountID, importID string) {
@@ -851,12 +850,12 @@ func (r *Runner) countTry(importID string) (int, error) {
 	if b, err := os.ReadFile(r.triesPath(importID)); err == nil {
 		n, _ = strconv.Atoi(strings.TrimSpace(string(b)))
 	}
-	return n + 1, writeDurably(r.triesPath(importID), []byte(strconv.Itoa(n+1)))
+	return n + 1, private.WriteFile(r.triesPath(importID), []byte(strconv.Itoa(n+1)))
 }
 
 // uncountTry takes back try n, which a stop interrupted.
 func (r *Runner) uncountTry(importID string, n int) {
-	if err := writeDurably(r.triesPath(importID), []byte(strconv.Itoa(n-1))); err != nil {
+	if err := private.WriteFile(r.triesPath(importID), []byte(strconv.Itoa(n-1))); err != nil {
 		r.Log.Error("import: recording a stop", "import", importID, "error", logged(err))
 	}
 }
@@ -922,11 +921,7 @@ func (r *Runner) stageAndPublish(ctx context.Context, accountID, importID string
 		return err
 	}
 	r.setPhase(importID, &Phase{Name: "finishing"})
-	res, err := Summarize(ctx, staging, accountID, plan)
-	if err != nil {
-		return err
-	}
-	result, err := WriteManifest(ctx, svc, accountID, importID, im.Fingerprint, plan, res)
+	result, err := Complete(ctx, svc, accountID, importID, im.Fingerprint, plan)
 	if err != nil {
 		return err
 	}
@@ -1101,47 +1096,4 @@ func (r *Runner) triesPath(id string) string  { return filepath.Join(r.Dir, id+"
 func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
-}
-
-func writeDurably(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		return err
-	}
-	return syncDir(dir)
-}
-
-func syncDir(dir string) error {
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
-}
-
-func newID() string {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		panic(err)
-	}
-	b[6] = b[6]&0x0f | 0x40
-	b[8] = b[8]&0x3f | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }

@@ -21,11 +21,6 @@ type Config struct {
 	Hosts *Hosts
 }
 
-// Run serves api and web with the default Hosts (see Serve).
-func Run(ctx context.Context, listener net.Listener, api, web http.Handler) error {
-	return Serve(ctx, listener, Config{API: api, Web: web})
-}
-
 // Serve owns listener and serves until cancellation or a listener error. An
 // API with a Shutdown method has it called when shutdown begins, to end its
 // long-lived streams. Every request first gets its body and response

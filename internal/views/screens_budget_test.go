@@ -3,7 +3,7 @@ package views_test
 // Per-request budgets of the screens and the Continue, sort, queue and
 // Surprise witnesses: deterministic counters
 // at the trees' loops (nodes visited), rows encoded and candidates looked
-// at, at 5,000 and 50,400 episodes. A budget fails when a screen's work
+// at, in a small and a large library (budgetSizes). A budget fails when a screen's work
 // grows with the library, the queue, the list's depth or the history
 // instead of with what it shows.
 
@@ -30,12 +30,12 @@ func measure(f func()) views.WorkCounts {
 
 func lg(n int) int64 { return int64(bits.Len(uint(max(n, 1)))) }
 
-// within checks the large library's work against the small one's: at most
-// 1.5 × plus a log term.
+// within checks the work at the larger size against the smaller's: at
+// most 1.5 × plus a log term.
 func within(t *testing.T, what string, small, large, term int64) {
 	t.Helper()
 	if large > small*3/2+term {
-		t.Errorf("%s: %d at 50,400 episodes, %d at 5,000: more than 1.5 × plus %d", what, large, small, term)
+		t.Errorf("%s: %d at the larger size, %d at the smaller: more than 1.5 × plus %d", what, large, small, term)
 	}
 }
 
@@ -43,8 +43,9 @@ func within(t *testing.T, what string, small, large, term int64) {
 // libraries.
 func TestScreenBudget(t *testing.T) {
 	skipUnderRace(t)
-	small := openShaped(t, "s", budgetSmallShapes)
-	large := openShaped(t, "l", budgetLargeShapes)
+	b := budgets(t)
+	small := openShaped(t, "s", b.small)
+	large := openShaped(t, "l", b.large)
 	type result struct {
 		summary, detail, card, queue, page, anchored, homeSeed, homeNewSeed, homeCheckpoint views.WorkCounts
 		seeks                                                                               map[int]views.WorkCounts
@@ -75,9 +76,9 @@ func TestScreenBudget(t *testing.T) {
 		})
 		r.queue = measure(func() { lib.Queue().Page(0, 100, nil) })
 		r.queueRanges = lib.Queue().Ranges()
-		depth := 4000 // the queue's first podcast queues every episode
+		depth := b.queueDepth[0] // the queue's first podcast queues every episode
 		if s == large {
-			depth = 40000
+			depth = b.queueDepth[1]
 		}
 		r.queueDeep = measure(func() { lib.Queue().Page(depth, 100, nil) })
 		r.queueAnchored = measure(func() {
@@ -111,19 +112,19 @@ func TestScreenBudget(t *testing.T) {
 			c, _ := l.Anchor(ep, 0, 50)
 			l.Page(c.Offset, 100, &c)
 		})
-		for _, depth := range []int{500, 4500} {
+		for _, depth := range b.depths {
 			r.seeks[depth] = measure(func() { everyEpisodeList(lib).Page(depth, 100, nil) })
 		}
 		if s == large {
-			r.seeks[45000] = measure(func() { everyEpisodeList(lib).Page(45000, 100, nil) })
+			r.seeks[b.deep] = measure(func() { everyEpisodeList(lib).Page(b.deep, 100, nil) })
 		}
 		r.missing = measure(func() {
 			l := everyEpisodeList(lib)
-			c, _ := l.Anchor("e1:gone", 4000, 20)
+			c, _ := l.Anchor("e1:gone", b.missingAt, 20)
 			l.Page(c.Offset, 100, &c)
 		})
 		if s == large { // a missing anchor's index near the start and deep
-			for _, idx := range []int{500, 45000} {
+			for _, idx := range []int{b.depths[0], b.deep} {
 				r.seeks[-idx] = measure(func() {
 					l := everyEpisodeList(lib)
 					c, _ := l.Anchor("e1:gone", idx, 20)
@@ -139,7 +140,7 @@ func TestScreenBudget(t *testing.T) {
 		return r
 	}
 	rs, rl := run(small), run(large)
-	n, p := large.n, int64(len(budgetLargeShapes))
+	n, p := large.n, int64(len(b.large))
 	log := func(x int) int64 { return lg(x) }
 	t.Logf("summary %+v / %+v", rs.summary, rl.summary)
 	t.Logf("detail %+v / %+v; card %+v / %+v", rs.detail, rl.detail, rs.card, rl.card)
@@ -215,15 +216,17 @@ func TestScreenBudget(t *testing.T) {
 		}
 	}
 	// (g) a page at any depth, and a missing anchor's index: R · log n ·
-	// log N, the same at depth 500 and 45,000.
+	// log N, the same near the start and deep.
 	for depth, w := range rl.seeks {
 		budget := int64(rl.ranges)*2*log(n)*(2*log(n)+2) + 100*(log(rl.ranges)+4)
 		if w.NodesVisited > budget || w.RowsEncoded != 100 {
 			t.Errorf("a page at depth %d: %+v; budget %d nodes", depth, w, budget)
 		}
 	}
-	within(t, "a page at depth 45,000 against 500", rl.seeks[500].NodesVisited, rl.seeks[45000].NodesVisited, int64(rl.ranges)*2*log(n)*4)
-	within(t, "a missing anchor at index 45,000 against 500", rl.seeks[-500].NodesVisited, rl.seeks[-45000].NodesVisited, int64(rl.ranges)*2*log(n)*4)
+	within(t, fmt.Sprintf("a page at depth %d against %d", b.deep, b.depths[0]), rl.seeks[b.depths[0]].NodesVisited, rl.seeks[b.deep].NodesVisited,
+		int64(rl.ranges)*2*log(n)*4)
+	within(t, fmt.Sprintf("a missing anchor at index %d against %d", b.deep, b.depths[0]), rl.seeks[-b.depths[0]].NodesVisited, rl.seeks[-b.deep].NodesVisited,
+		int64(rl.ranges)*2*log(n)*4)
 	within(t, "a missing anchor", rs.missing.NodesVisited, rl.missing.NodesVisited, int64(rl.ranges)*2*log(n)*(log(n)-log(small.n)+4))
 	// (d) Home: any seed, and after a checkpoint, O(P log n + 8); its
 	// candidates at most the podcasts and the plays of the last hour.
@@ -259,8 +262,8 @@ func TestContinueBudgetDoesNotGrowWithTheQueue(t *testing.T) {
 
 // Continue with ties of recent across its positive partitions, a play
 // exactly at now − 30 s and a millisecond before, negative last played,
-// and 49,900 negative-recent entries before 8 zero-recent ones: 8 rows,
-// the oracle's, from at most 16 entries looked at past the seeks.
+// and many negative-recent entries (budgetSizes) before 8 zero-recent ones:
+// 8 rows, the oracle's, from at most 16 entries looked at past the seeks.
 func TestContinueWitnesses(t *testing.T) {
 	now := viewstest.FixedNow
 	key := func(i int) string { return viewstest.QueueKeyAt(i) }
@@ -295,16 +298,17 @@ func TestContinueWitnesses(t *testing.T) {
 			t.Fatalf("continue %d is %s, the oracle's %s", i, got[i].ID, want[i].ID)
 		}
 	}
-	// 49,900 negative recents, then 8 zero ones: a single-goroutine test at
+	// The negative recents, then 8 zero ones: a single-goroutine test at
 	// scale, which runs without the race detector (skipUnderRace).
 	if raceFactor > 1 {
 		return
 	}
-	s := openShaped(t, "n", []viewstest.Shape{{Episodes: 49908, Queued: 49908}})
+	negative := budgets(t).negative
+	s := openShaped(t, "n", []viewstest.Shape{{Episodes: negative + 8, Queued: negative + 8}})
 	s.commit(func(a *storage.AccountTx) error {
 		for i, e := range s.lib.Episodes[0] {
 			pos, last := int64(2000), int64(-1-i%7)
-			if i >= 49900 {
+			if i >= negative {
 				pos, last = 0, 0
 			}
 			if err := put(a, "episode", e, "position", fmt.Sprintf(`{"claim_id":"c","generation_id":"g","position":%d}`, pos)); err != nil {
@@ -328,7 +332,7 @@ func TestContinueWitnesses(t *testing.T) {
 	// The seeks of 6 partitions' ranges, then the 8 rows (and their
 	// iterators' steps).
 	if budget := 6*2*(lg(s.n)+1) + 16*2; len(rows) != 8 || w.NodesVisited > budget || w.Candidates > 16 {
-		t.Fatalf("continue over 49,900 negative recents: %d rows, %+v; budget %d nodes", len(rows), w, budget)
+		t.Fatalf("continue over %d negative recents: %d rows, %+v; budget %d nodes", negative, len(rows), w, budget)
 	}
 }
 
@@ -363,11 +367,12 @@ func TestSortTiesAcrossRangesFollowRank(t *testing.T) {
 	}
 }
 
-// A queue mostly of hidden podcasts' episodes: 49,900 hidden, 100
+// A queue mostly of hidden podcasts' episodes (budgetSizes), and 100
 // shown; the first page visits the shown ones only.
 func TestQueueSkipsHiddenPodcasts(t *testing.T) {
 	skipUnderRace(t)
-	s := openShaped(t, "h", []viewstest.Shape{{Episodes: 49900, Queued: 49900, State: "removed"}, {Episodes: 100, Queued: 100}})
+	hidden := budgets(t).hidden
+	s := openShaped(t, "h", []viewstest.Shape{{Episodes: hidden, Queued: hidden, State: "removed"}, {Episodes: 100, Queued: 100}})
 	lib, ref := libOf(t, s)
 	var items []json.RawMessage
 	w := measure(func() { items, _, _ = lib.Queue().Page(0, 100, nil) })

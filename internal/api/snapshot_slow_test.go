@@ -15,8 +15,9 @@ import (
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/httpserver"
 )
 
-// A healthy slow snapshot download (a client reading 8 KiB/s) is not cut by the
-// ordinary response deadline. It runs over two minutes.
+// A healthy slow snapshot download is not cut by the ordinary response
+// deadline, nor by the page's own write deadline, which each chunk renews: the
+// client reads steadily for longer than both, with both shortened to a second.
 
 type fixSnapshotListener struct {
 	c      net.Conn
@@ -44,9 +45,10 @@ func (l *fixSnapshotListener) Close() error {
 func (l *fixSnapshotListener) Addr() net.Addr { return l.c.LocalAddr() }
 
 func TestHealthySlowSnapshot(t *testing.T) {
-	if testing.Short() {
-		t.Skip("runs over two minutes")
-	}
+	const deadline = time.Second
+	ordinary, stream := httpserver.WriteTimeout, streamWriteTimeout
+	httpserver.WriteTimeout, streamWriteTimeout = deadline, deadline
+	t.Cleanup(func() { httpserver.WriteTimeout, streamWriteTimeout = ordinary, stream })
 	e := newEnv(t, withSync(t))
 	e.setupAdmin("owner", "correct horse battery")
 	p := e.phoneOf("owner", "correct horse battery")
@@ -77,10 +79,12 @@ func TestHealthySlowSnapshot(t *testing.T) {
 		data, _ := io.ReadAll(res.Body)
 		t.Fatalf("%d %s", res.StatusCode, data)
 	}
+	// 16 KiB every 50 ms: a 64 KiB chunk in about 200 ms, the whole page
+	// (about 1 MiB) in about 3 s.
 	start := time.Now()
 	var n int64
-	buf := make([]byte, 4096)
-	tick := time.NewTicker(500 * time.Millisecond)
+	buf := make([]byte, 16<<10)
+	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
 	for {
 		<-tick.C
@@ -90,12 +94,16 @@ func TestHealthySlowSnapshot(t *testing.T) {
 			err = e
 			break
 		}
-		if time.Since(start) > 160*time.Second {
+		if time.Since(start) > time.Minute {
 			t.Fatal("fixture read overlong")
 		}
 	}
-	t.Logf("continuous reader received %d bytes in %v: %v", n, time.Since(start), err)
-	if err != io.EOF {
-		t.Errorf("healthy slow snapshot truncated by ordinary absolute write timeout: %v", err)
+	took := time.Since(start)
+	t.Logf("a steady reader received %d bytes in %v: %v", n, took, err)
+	if err != io.EOF || n < 5*200<<10 {
+		t.Errorf("healthy slow snapshot truncated after %d bytes: %v", n, err)
+	}
+	if took < 2*deadline {
+		t.Errorf("the read took %v, not longer than both deadlines (%v): it shows nothing", took, deadline)
 	}
 }

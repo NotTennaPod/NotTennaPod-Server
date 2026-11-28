@@ -62,6 +62,69 @@ func TestRanksFollowCausalOrderIncludingRenumbering(t *testing.T) {
 	}
 }
 
+// Ranks kept by InsertNode equal contract.CausalOrder after every insertion
+// on random graphs of the shapes an archive holds: nodes after up to three
+// parents (placed after the last of them in the order), many nodes of one
+// time (ordered by ID) and late arrivals with old times (inserted early).
+// Then a node after two parents, the later of which in the order has the
+// greater time: it goes after that one, not after the first.
+func TestRanksFollowCausalOrderAfterManyParentsTiesAndLateArrivals(t *testing.T) {
+	ctx := context.Background()
+	s := openTest(t, config{dataDir: t.TempDir()})
+	const trials = 40
+	accounts := createAccounts(t, s, trials+1)
+	facts := map[string][]contract.OrderedFact{}
+	insert := func(acct, id string, tm int64, deps []string) {
+		t.Helper()
+		if err := s.Write(ctx, func(tx *WriteTx) error { return tx.Account(acct).InsertNode(id, "fact", tm, deps) }); err != nil {
+			t.Fatal(err)
+		}
+		facts[acct] = append(facts[acct], contract.OrderedFact{ID: id, Dependencies: deps, NormalizedTime: tm})
+		want, err := contract.CausalOrder(slices.Clone(facts[acct]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		if err := s.Read(ctx, func(r *ReadTx) error { got, err = r.Account(acct).OrderedNodeIDs(); return err }); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("after %s (time %d, after %v): ranks %v\nKahn %v", id, tm, deps, got, want)
+		}
+	}
+	r := rand.New(rand.NewPCG(5, 6))
+	for trial, acct := range accounts[:trials] {
+		times := map[string]int64{}
+		for i := range 40 {
+			tm := r.Int64N(8) // few distinct times: ties ordered by ID
+			if trial%2 == 1 {
+				if tm = int64(i * 10); r.IntN(3) == 0 {
+					tm = r.Int64N(tm + 1) // arrives late, with an old time
+				}
+			}
+			var deps []string
+			for k := r.IntN(min(i, 3) + 1); k > 0; k-- {
+				deps = append(deps, facts[acct][r.IntN(len(facts[acct]))].ID)
+			}
+			slices.Sort(deps)
+			deps = slices.Compact(deps)
+			for _, d := range deps {
+				tm = max(tm, times[d]) // normalized: never before a dependency
+			}
+			id := fmt.Sprintf("%08x%02d", r.Uint32(), i)
+			times[id] = tm
+			insert(acct, id, tm, deps)
+		}
+	}
+	// a, c, b by time; "aa" after a and b goes after b (the last of its
+	// parents), although it sorts before b by ID at b's time.
+	last := accounts[trials]
+	insert(last, "a", 0, nil)
+	insert(last, "c", 1, nil)
+	insert(last, "b", 5, nil)
+	insert(last, "aa", 5, []string{"a", "b"})
+}
+
 // Reading one scope's contributions must use the scope index and look ranks up
 // by node, never walk the account's rank index (an unsubscribe refolds every
 // episode scope of a generation).

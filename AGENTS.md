@@ -22,19 +22,14 @@ Go 1.26 or later (the module's `go` line) and Python 3.
 
 ```sh
 make build    # .work/bin/nottennapod-server
-make check    # gofmt, vet, race tests, and the contract checks below
+make short    # the fundamentals: the contract checks, the data-safety core, vet, the read model's short sequences
+make medium   # everything at its default size, the race run included (about 2 hours)
+make full     # everything, with the long race run and the long and power-user sizes
 ```
 
-The contract checks, which `make check` runs and which can be run alone:
+A change runs the tests of what it touches and of every consumer of that behaviour, including the web and iOS suites; SHORT, MEDIUM and FULL run only when asked. [TESTING](docs/TESTING.md) gives the selections. `make contract` runs the contract's Python reference alone.
 
-```sh
-python3 contract/reference/selftest.py
-python3 contract/reference/check_vectors.py contract/vectors
-python3 contract/reference/check_rules.py contract/vectors
-python3 contract/reference/selftest_rules.py --quick
-python3 contract/reference/selftest_import.py
-go test -count=1 -timeout 0 -run TestRuleVectors ./internal/ops    # after changing rule vectors
-```
+A test checks behaviour that matters (data, accounts, the protocol and its vectors, Android's formats and meaning, what the clients show, performance a household notices), never comments, formatting, source bytes, private names, internal call order or log text. When a test fails because it checks the wrong thing, narrow it to its real obligation or remove it; never change the product to satisfy it.
 
 ## Before every push
 

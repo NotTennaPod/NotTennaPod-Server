@@ -27,16 +27,8 @@ type occurrence struct {
 	pub             *int64
 }
 
-func (o occurrence) is(x storage.Occurrence) bool {
-	return o.guid == x.GUID && o.enclosure == x.Enclosure && samePub(o.pub, x.PubDate)
-}
-
 func (o occurrence) row() storage.Occurrence {
 	return storage.Occurrence{GUID: o.guid, Enclosure: o.enclosure, PubDate: o.pub}
-}
-
-func samePub(a, b *int64) bool {
-	return (a == nil) == (b == nil) && (a == nil || *a == *b)
 }
 
 // occurrenceOf reads an occurrence object's evidence: its guid,

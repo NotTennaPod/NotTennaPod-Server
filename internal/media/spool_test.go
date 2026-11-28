@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -308,5 +309,40 @@ func TestWaitTotalSeesCompletion(t *testing.T) {
 	wg.Wait()
 	if stalled > 0 {
 		t.Fatalf("%d requests waited on after their copy completed", stalled)
+	}
+}
+
+// A copy starts only while the spool's disk keeps the headroom after it
+// (the backups' rule, given as Config.Headroom): one byte short is refused.
+func TestSpoolKeepsTheHeadroom(t *testing.T) {
+	t.Parallel()
+	pub := newPublisher(t)
+	pub.set("/a.mp3", &file{data: pattern(5000), ctype: "audio/mpeg"})
+	s := newService(t, serviceOpts{})
+	const headroom = 1 << 30
+	sp := s.spools
+	sp.headroom = func() int64 { return headroom }
+	up := func() *upstream {
+		return &upstream{fetcher: s.cfg.Fetcher, rep: &rep{source: pub.url("/a.mp3"), length: 5000}}
+	}
+	sp.free = func(string) (int64, bool) { return headroom + 4999, true }
+	if _, err := sp.acquire(context.Background(), "short", up(), s.now()); err != errNoSpace {
+		t.Fatalf("a copy that would cut into the headroom: %v", err)
+	}
+	sp.free = func(string) (int64, bool) { return headroom + 5000, true }
+	f, err := sp.acquire(context.Background(), "enough", up(), s.now())
+	if err != nil {
+		t.Fatalf("a copy that keeps the headroom: %v", err)
+	}
+	sp.release(f)
+	// The configured rule is the one the spool keeps.
+	s2, err := New(Config{Fetcher: s.cfg.Fetcher, SpoolDir: filepath.Join(t.TempDir(), "spool"), FFmpeg: missingFFmpeg(t), Logger: quiet,
+		Headroom: func() int64 { return 42 }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	if got := s2.spools.headroom(); got != 42 {
+		t.Fatalf("the spool keeps %d, want the configured 42", got)
 	}
 }

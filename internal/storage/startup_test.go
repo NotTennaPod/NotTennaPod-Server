@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
 )
 
 // PROTOCOL §11: startup detection of older or copied databases, the
@@ -60,12 +62,12 @@ func epochsOf(t *testing.T, s *Store) map[string]int64 {
 // newToken registers an installation in account and gives it a device token.
 func newToken(t *testing.T, s *Store, account string) (install string, hash []byte) {
 	t.Helper()
-	install = newUUID()
-	sum := sha256.Sum256([]byte(newUUID()))
+	install = contract.NewUUID()
+	sum := sha256.Sum256([]byte(contract.NewUUID()))
 	hash = sum[:]
 	if err := s.Write(context.Background(), func(w *WriteTx) error {
 		a := w.Account(account)
-		if err := a.InsertInstallation(Installation{InstallID: install, InstanceNonce: newUUID(), Name: "phone", Platform: "ios", AppVersion: "1",
+		if err := a.InsertInstallation(Installation{InstallID: install, InstanceNonce: contract.NewUUID(), Name: "phone", Platform: "ios", AppVersion: "1",
 			Capabilities: "[]"}); err != nil {
 			return err
 		}
@@ -552,7 +554,7 @@ func TestAccessRemovingChangesRaiseTheAuthRevision(t *testing.T) {
 		}},
 		{"ending a browser's handoffs at its sign-out", true, func(w *WriteTx) error {
 			a := w.Account(ids[0])
-			from, to, nonce := newUUID(), newUUID(), newUUID()
+			from, to, nonce := contract.NewUUID(), contract.NewUUID(), contract.NewUUID()
 			for _, id := range []string{from, to} {
 				if err := a.InsertInstallation(Installation{InstallID: id, InstanceNonce: nonce, Name: "browser", Platform: "web", AppVersion: "1",
 					Capabilities: "[]"}); err != nil {
@@ -591,7 +593,7 @@ func TestRestoreTransition(t *testing.T) {
 	dir := t.TempDir()
 	s, ids, install, token := serverWithData(t, dir)
 	if err := s.Write(ctx, func(w *WriteTx) error {
-		return w.Account(ids[0]).StorePart(install, 1, PartRow{Index: 0, TransactionID: newUUID(), Count: 2, ContentHash: "h", Data: []byte("x")})
+		return w.Account(ids[0]).StorePart(install, 1, PartRow{Index: 0, TransactionID: contract.NewUUID(), Count: 2, ContentHash: "h", Data: []byte("x")})
 	}); err != nil {
 		t.Fatal(err)
 	}

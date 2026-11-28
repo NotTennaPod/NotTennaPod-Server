@@ -17,7 +17,7 @@ func TestSpoolFolderMustBeReal(t *testing.T) {
 	os.WriteFile(keep, []byte("valuable"), 0o600)
 	spool := filepath.Join(data, "media-spool")
 	os.Symlink(outside, spool)
-	if _, err := New(Config{SpoolDir: spool, DataDir: data}); !errors.Is(err, private.ErrSymlink) {
+	if _, err := New(Config{SpoolDir: spool}); !errors.Is(err, private.ErrSymlink) {
 		t.Fatalf("a symlinked spool folder: %v", err)
 	}
 	if b, err := os.ReadFile(keep); err != nil || string(b) != "valuable" {

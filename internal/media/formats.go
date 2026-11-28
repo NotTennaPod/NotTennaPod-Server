@@ -248,15 +248,6 @@ var Profiles = []Profile{
 		args: []string{"-c:a", "libopus", "-b:a", "96k", "-f", "webm"}},
 }
 
-func profileNamed(name string) *Profile {
-	for i := range Profiles {
-		if Profiles[i].Name == name {
-			return &Profiles[i]
-		}
-	}
-	return nil
-}
-
 // sourceKey names a probed source's row of the coverage matrix (PROTOCOL §13), "" for a combination
 // outside it.
 func (f *Facts) sourceKey() string {

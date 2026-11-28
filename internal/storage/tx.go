@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
 )
 
 // WriteTx is the one write transaction in progress (BEGIN IMMEDIATE on the single
@@ -162,13 +164,13 @@ type Account struct {
 // CreateAccount creates an active account with fresh random IDs and an empty log
 // at epoch 1.
 func (w *WriteTx) CreateAccount() (Account, error) {
-	a := Account{ID: newUUID(), Namespace: newUUID(), State: "active", CreatedAt: w.nowMillis()}
+	a := Account{ID: contract.NewUUID(), Namespace: contract.NewUUID(), State: "active", CreatedAt: w.nowMillis()}
 	if _, err := w.tx.ExecContext(w.ctx, "INSERT INTO accounts (account_id, namespace, state, created_at) VALUES (?, ?, ?, ?)",
 		a.ID, a.Namespace, a.State, a.CreatedAt); err != nil {
 		return Account{}, err
 	}
 	if _, err := w.tx.ExecContext(w.ctx, "INSERT INTO account_logs (account_id, log_id, epoch, head_seq, head_digest) VALUES (?, ?, 1, 0, ?)",
-		a.ID, newUUID(), make([]byte, 32)); err != nil {
+		a.ID, contract.NewUUID(), make([]byte, 32)); err != nil {
 		return Account{}, err
 	}
 	return a, nil
@@ -269,7 +271,7 @@ func (w *WriteTx) CreateAccountWithIDs(id, namespace string) (Account, error) {
 		return Account{}, err
 	}
 	if _, err := w.tx.ExecContext(w.ctx, "INSERT INTO account_logs (account_id, log_id, epoch, head_seq, head_digest) VALUES (?, ?, 1, 0, ?)",
-		a.ID, newUUID(), make([]byte, 32)); err != nil {
+		a.ID, contract.NewUUID(), make([]byte, 32)); err != nil {
 		return Account{}, err
 	}
 	return a, nil

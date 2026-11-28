@@ -116,7 +116,7 @@ func TestHardLinkedFilesAreRefused(t *testing.T) {
 	d := t.TempDir()
 	victim := filepath.Join(d, "victim")
 	os.WriteFile(victim, []byte("valuable"), 0o600)
-	link := filepath.Join(d, "early.log")
+	link := filepath.Join(d, "receipt.keys")
 	if err := os.Link(victim, link); err != nil {
 		t.Fatal(err)
 	}
@@ -169,21 +169,12 @@ func TestDirectoriesNeedTrustedAncestors(t *testing.T) {
 	if err := Dir(link2); !errors.Is(err, ErrUntrusted) {
 		t.Fatalf("to a directory under one anyone can write: %v", err)
 	}
-	if err := TrustedDir(open); !errors.Is(err, ErrUntrusted) {
-		t.Fatalf("TrustedDir of an open directory: %v", err)
-	}
-	if err := TrustedDir(target); err != nil {
-		t.Fatalf("TrustedDir of a private one: %v", err)
-	}
 	if runtime.GOOS == "darwin" {
 		acl := filepath.Join(base, "acl")
 		os.Mkdir(acl, 0o755)
 		addACL(t, "everyone allow add_file,delete_child", acl)
-		if err := TrustedDir(acl); !errors.Is(err, ErrUntrusted) || !strings.Contains(err.Error(), "ACL") {
-			t.Fatalf("a directory whose ACL lets anyone add files: %v", err)
-		}
-		if err := Dir(filepath.Join(acl, "data")); !errors.Is(err, ErrUntrusted) {
-			t.Fatalf("under it: %v", err)
+		if err := Dir(filepath.Join(acl, "data")); !errors.Is(err, ErrUntrusted) || !strings.Contains(err.Error(), "ACL") {
+			t.Fatalf("under a directory whose ACL lets anyone add files: %v", err)
 		}
 	}
 }

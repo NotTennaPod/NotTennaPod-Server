@@ -2,10 +2,7 @@ package feed
 
 import (
 	"context"
-	"encoding/xml"
 	"errors"
-	"io"
-	"strings"
 	"time"
 )
 
@@ -96,62 +93,4 @@ func parse(ctx context.Context, raw []byte, source string, now time.Time) (f *Fe
 		f.ImageURL = ptr(generativeCover + source)
 	}
 	return f, nil
-}
-
-// ---- TypeGetter
-
-// typeOf is TypeGetter.getType: the first start tag decides.
-func typeOf(ctx context.Context, text string) (kind string, lang *string, err *ParseError) {
-	d := xml.NewDecoder(&ctxReader{ctx: ctx, r: strings.NewReader(text)})
-	d.Strict = true
-	d.CharsetReader = func(_ string, r io.Reader) (io.Reader, error) { return r, nil }
-	d.Entity = xml.HTMLEntity
-	for n := 1; ; n++ {
-		if n%checkEvery == 0 && ctx.Err() != nil {
-			return "", nil, nil // the caller reports the cancellation
-		}
-		tok, terr := d.RawToken()
-		if terr != nil && ctx.Err() != nil {
-			return "", nil, nil // ctxReader stopped the token; the caller reports it
-		}
-		if terr != nil {
-			if terr == io.EOF {
-				return "", nil, &ParseError{Label: "unsupported_type", Detail: "Unknown problem when trying to determine feed type"}
-			}
-			return "", nil, websiteError(ctx, text)
-		}
-		switch t := tok.(type) {
-		case xml.CharData:
-			if strings.TrimSpace(string(t)) != "" {
-				return "", nil, websiteError(ctx, text)
-			}
-		case xml.StartElement:
-			switch t.Name.Local {
-			case "feed":
-				for _, a := range t.Attr {
-					if a.Name.Space == "xml" && a.Name.Local == "lang" {
-						v := a.Value
-						lang = &v
-					}
-				}
-				return "atom", lang, nil
-			case "rss":
-				version, has := "", false
-				for _, a := range t.Attr {
-					if a.Name.Space == "" && a.Name.Local == "version" {
-						version, has = a.Value, true
-					}
-				}
-				if !has || version == "2.0" {
-					return "rss20", nil, nil
-				}
-				if version == "0.91" || version == "0.92" {
-					return "rss091", nil, nil
-				}
-				return "", nil, &ParseError{Label: "unsupported_type", Detail: "Unsupported rss version"}
-			default:
-				return "", nil, websiteError(ctx, text)
-			}
-		}
-	}
 }

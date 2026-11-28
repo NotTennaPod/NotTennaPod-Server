@@ -63,7 +63,7 @@ func TestTheDailySlotRunsOnTheServersClock(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer store.Close()
-			cfg.Clock = clock.System()
+			cfg.Clock = clock.Offset(0)
 			s = New(store, cfg)
 			if err := s.load(); err != nil {
 				t.Fatal(err)

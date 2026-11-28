@@ -223,7 +223,7 @@ type Randomness interface {
 
 type cryptoRandom struct{}
 
-func (cryptoRandom) DecisionID(string) string { return randomUUID() }
+func (cryptoRandom) DecisionID(string) string { return contract.NewUUID() }
 func (cryptoRandom) PositionID() [16]byte {
 	var u [16]byte
 	if _, err := rand.Read(u[:]); err != nil {
@@ -247,17 +247,6 @@ func (cryptoRandom) Index(n int) int {
 			panic(err)
 		}
 	}
-}
-
-func randomUUID() string {
-	var u [16]byte
-	if _, err := rand.Read(u[:]); err != nil {
-		panic(err)
-	}
-	u[6] = u[6]&0x0f | 0x40
-	u[8] = u[8]&0x3f | 0x80
-	h := hex.EncodeToString(u[:])
-	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
 }
 
 // newNodeID returns a random UUID not used by any node or fact.
@@ -659,7 +648,7 @@ func (p *pusher) part(op PushOp, res *PushResult) (*Archived, bool) {
 	}
 	total, present := len(part.Data), false
 	for _, s := range stored {
-		if s.Count != part.Count || s.ContentHash != part.ContentHash {
+		if !part.sameFraming(s.Count, s.ContentHash) {
 			res.Status = "invalid_part"
 			return nil, false
 		}
@@ -719,9 +708,6 @@ func (p *pusher) part(op PushOp, res *PushResult) (*Archived, bool) {
 		buf.Write(data)
 	}
 	archived, ok := reassemble(buf.Bytes(), part.ContentHash)
-	if ok && ContainsCredentialURL(archived.Object) {
-		ok = false
-	}
 	if !ok {
 		// A complete assembly that is invalid can never complete: discard it, so
 		// its library can frame the fact again (the slot belongs to the first
@@ -736,7 +722,14 @@ func (p *pusher) part(op PushOp, res *PushResult) (*Archived, bool) {
 	return archived, true
 }
 
+// reassemble returns the fact a framed fact's completed bytes make (PROTOCOL
+// §6.10, §6.11): within the aggregate bound, the canonical JSON of a fact
+// with that content hash within the depth bound, and naming no credential
+// URL. Bytes that are not can never complete.
 func reassemble(data []byte, contentHash string) (*Archived, bool) {
+	if len(data) > MaxFramedFact {
+		return nil, false
+	}
 	v, err := contract.DecodeJSON(data)
 	if err != nil || contract.Depth(v) > MaxFactDepth {
 		return nil, false
@@ -746,10 +739,16 @@ func reassemble(data []byte, contentHash string) (*Archived, bool) {
 		return nil, false
 	}
 	a, err := ParseFact(v)
-	if err != nil || a.ContentHash != contentHash {
+	if err != nil || a.ContentHash != contentHash || ContainsCredentialURL(a.Object) {
 		return nil, false
 	}
 	return a, true
+}
+
+// sameFraming reports whether a part belongs to the framing its fact began
+// with (PROTOCOL §6.10): the same part count and content hash.
+func (p *Part) sameFraming(count int, contentHash string) bool {
+	return p.Count == count && p.ContentHash == contentHash
 }
 
 // admit handles a fact at the next slot: the transport checks (a known op_id
@@ -982,7 +981,7 @@ func (p *pusher) accept(a *Archived) verdict {
 // apply makes an admitted fact a causal node and applies its handler.
 func (p *pusher) apply(handler Handler, f *Fact, normalized int64, edges []string, author string) verdict {
 	actx := &ApplyContext{Account: p.acct, AccountID: p.accountID, Namespace: p.namespace, NormalizedTime: normalized, ReceiveTime: p.receive,
-		Revision: p.rev, OpID: f.OpID, Capabilities: p.capabilities(), Author: author, commit: p.b, flush: p.flushDirty, oracle: p.oracle}
+		Revision: p.rev, OpID: f.OpID, Author: author, commit: p.b, flush: p.flushDirty, oracle: p.oracle}
 	if p.follows() {
 		actx.Fixed = &Outcome{Result: p.original.Outcome, Reason: p.original.Reason}
 	}
@@ -1034,7 +1033,7 @@ func (p *pusher) capabilities() []string {
 
 // authorHistory returns a rejection reason for an impossible author history: a
 // previous fact of another author_id or with a sequence not below the fact's.
-// A held position is no longer a rejection: the fact roots a derived branch
+// A held position is not a rejection: the fact roots a derived branch
 // (PROTOCOL §6.10, place).
 func (p *pusher) authorHistory(f *Fact) (string, error) {
 	if f.PreviousOpID == "" {

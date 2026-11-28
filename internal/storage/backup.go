@@ -234,7 +234,7 @@ func (s *Store) BackupAs(ctx context.Context, dir string, name func(taken time.T
 		os.Remove(final)
 		return BackupInfo{}, err
 	}
-	if err := syncDir(dir); err != nil {
+	if err := private.SyncDir(dir); err != nil {
 		return BackupInfo{}, fmt.Errorf("storage: making backup durable: %w", err)
 	}
 	if err := fault("renamed"); err != nil {

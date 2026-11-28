@@ -63,8 +63,8 @@ func TestTheScheduleRunsOnTheServersClock(t *testing.T) {
 			}
 
 			// The server restarts with its clock corrected.
-			e.svc.Now = clock.System().Now
-			restarted := New(e.svc, Config{Fetcher: testFetcher(), Clock: clock.System(), Random: fixedRandom(0.5)})
+			e.svc.Now = clock.Offset(0).Now
+			restarted := New(e.svc, Config{Fetcher: testFetcher(), Clock: clock.Offset(0), Random: fixedRandom(0.5)})
 			passes := make(chan struct{}, 10)
 			restarted.afterPass = func() { passes <- struct{}{} }
 			start := time.Now().UnixMilli()

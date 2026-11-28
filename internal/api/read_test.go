@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -622,20 +623,31 @@ func TestFeedPreview(t *testing.T) {
 	if live := post(map[string]any{"url": feeds.URL + "/feed.xml"}); live.body["podcast_id"] != podcast || live.body["observed"] != nil {
 		t.Fatalf("the re-subscribed podcast's preview %s", live.raw)
 	}
-	// Once the account has the podcast, the preview says which.
+	// Once the account has the podcast, the preview says which. The podcast
+	// is one the backup has on this machine's loopback (the preview's fetch
+	// is answered or refused at once), never one at the emulator's host
+	// address, which nothing here answers.
 	e.importInto(account, "emulator-parity-library.db")
 	var owned string
 	_ = e.store.Read(context.Background(), func(r *storage.ReadTx) error {
 		lib, err := reference.Load(r, account)
+		var urls []string
 		for _, p := range lib.Podcasts {
 			if aliases, ok := p.Records["identity"].Field("aliases").([]any); ok && len(aliases) > 0 {
-				owned = aliases[0].(map[string]any)["url"].(string)
+				urls = append(urls, aliases[0].(map[string]any)["url"].(string))
+			}
+		}
+		slices.Sort(urls)
+		for _, u := range urls {
+			if strings.HasPrefix(u, "http://127.0.0.1:") {
+				owned = u
+				break
 			}
 		}
 		return err
 	})
 	if owned == "" {
-		t.Fatal("no podcast URL")
+		t.Fatal("the backup has no podcast on loopback")
 	}
 	if again := post(map[string]any{"url": owned}); again.body["podcast_id"] == nil {
 		t.Fatalf("the account's own podcast: %s", again.raw)

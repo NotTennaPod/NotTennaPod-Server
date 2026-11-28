@@ -117,7 +117,7 @@ func FromOPML(entries []OPMLEntry, importID string, now int64) Plan {
 			plan.Skipped = append(plan.Skipped, Entry{Reason: ReasonInvalidURL, Title: e.Title})
 			continue
 		}
-		feedURL := stripUserinfo(raw)
+		feedURL := ops.StripUserinfo(raw) // its credentials go to the secret below
 		n := contract.NormalizeURL(feedURL)
 		if seen[n] {
 			plan.Merged = append(plan.Merged, Entry{Kind: "podcast", Title: e.Title})

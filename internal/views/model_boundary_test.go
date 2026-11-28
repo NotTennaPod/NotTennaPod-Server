@@ -46,15 +46,17 @@ func setStates(ids []string, state string) func(a *storage.AccountTx) error {
 // Changed-entity counts around a change page (999, 1,000, 1,001,
 // 1,999, 2,000, 2,001) and an entity batch (499, 500, 501), each one apply
 // that misses nothing; one podcast's episodes moved across a page boundary;
-// 26,000 episodes marked played in one commit; and an idle account catching
-// up on 6,300 distinct changes; never a full build.
+// most of the library marked played in one commit; and an idle account
+// catching up on more changes than two pages (26,000 and 6,300 at full size,
+// budgetSizes); never a full build.
 func TestBoundaryChangePagesAndBatches(t *testing.T) {
 	skipUnderRace(t)
 	page, batch := storage.ViewChangesPage, storage.ViewBatch
 	if page != 1000 || batch != 500 {
 		t.Fatalf("pages of %d and batches of %d: the cases below assume 1,000 and 500", page, batch)
 	}
-	s := openShaped(t, "b", repeatShape(60, viewstest.Shape{Episodes: 500, Queued: 10, Months: 4}))
+	b := budgets(t)
+	s := openShaped(t, "b", repeatShape(b.boundaryPodcasts, viewstest.Shape{Episodes: 500, Queued: 10, Months: 4}))
 	all := s.allEpisodes()
 	state := "played"
 	offset := 0
@@ -115,28 +117,28 @@ func TestBoundaryChangePagesAndBatches(t *testing.T) {
 		}
 	}
 
-	// 26,000 episodes marked played in one commit.
-	w, path = s.commit(setStates(all[:26000], "played"))
-	t.Logf("26,000 marked played: %+v; the apply %.2f s, a full build %.2f s", w, s.applyTime.Seconds(), s.fullTime.Seconds())
-	if path != views.PathApply || w.Changes != 26000 || w.FullBuilds != 0 {
-		t.Errorf("26,000 marked played: the %s, %+v", path, w)
+	// Episodes marked played in one commit.
+	w, path = s.commit(setStates(all[:b.bulk], "played"))
+	t.Logf("%d marked played: %+v; the apply %.2f s, a full build %.2f s", b.bulk, w, s.applyTime.Seconds(), s.fullTime.Seconds())
+	if path != views.PathApply || w.Changes != int64(b.bulk) || w.FullBuilds != 0 {
+		t.Errorf("%d marked played: the %s, %+v", b.bulk, path, w)
 	}
 
-	// An idle account: 63 commits of 100 distinct episodes each, then one
+	// An idle account: commits of 100 distinct episodes each, then one
 	// catch-up from the version before them.
 	base := s.v
-	for i := range 63 {
+	for i := range b.catchUps {
 		if err := s.store.Write(context.Background(), func(tx *storage.WriteTx) error {
-			return setStates(all[26000-i*100-100:26000-i*100], "unplayed")(tx.Account(s.account))
+			return setStates(all[b.bulk-i*100-100:b.bulk-i*100], "unplayed")(tx.Account(s.account))
 		}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	s.v = base
 	w, path = s.commit(func(*storage.AccountTx) error { return nil })
-	t.Logf("catching up on 63 commits: %+v; the apply %.2f s, a full build %.2f s", w, s.applyTime.Seconds(), s.fullTime.Seconds())
-	if path != views.PathApply || w.Changes != 6300 || w.EntitiesBuilt != 6300 || w.FullBuilds != 0 {
-		t.Errorf("catching up on 6,300 changes: the %s, %+v", path, w)
+	t.Logf("catching up on %d commits: %+v; the apply %.2f s, a full build %.2f s", b.catchUps, w, s.applyTime.Seconds(), s.fullTime.Seconds())
+	if changes := int64(b.catchUps * 100); path != views.PathApply || w.Changes != changes || w.EntitiesBuilt != changes || w.FullBuilds != 0 {
+		t.Errorf("catching up on %d changes: the %s, %+v", changes, path, w)
 	}
 }
 

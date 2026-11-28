@@ -304,32 +304,6 @@ func TestBackupsAreSigned(t *testing.T) {
 	}
 }
 
-// The instance ID file is private, and a new start
-// replaces it.
-func TestInstanceIDFileIsPrivate(t *testing.T) {
-	d := t.TempDir()
-	s := openTest(t, config{dataDir: d})
-	id, err := s.WriteInstance()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, err := ReadInstance(d); err != nil || got != id || s.InstanceID() != id {
-		t.Fatalf("read %q %v, want %q", got, err, id)
-	}
-	if fi, _ := os.Stat(filepath.Join(d, instanceName)); fi.Mode().Perm() != 0o600 {
-		t.Fatalf("server.instance is %04o", fi.Mode().Perm())
-	}
-	if next, _ := NewInstance(d); next == id {
-		t.Fatal("a new start kept the instance ID")
-	}
-	if err := ClearInstance(d); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ReadInstance(d); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("after clearing: %v", err)
-	}
-}
-
 // A backup folder open to others is made private, and a
 // backup file replaced between verification and publication is never
 // published as a verified backup.

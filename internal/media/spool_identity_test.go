@@ -89,7 +89,6 @@ func TestSpoolCompletedOrSuperseded(t *testing.T) {
 	}
 	s := newService(t, serviceOpts{})
 	b := newBrowser(t, s, "a")
-	var ds []*Descriptor
 	for _, path := range []string{"/0", "/1"} {
 		d := play(t, s, episode("a", p.url(path), "audio/mpeg"), PlayRequest{Capabilities: caps("all")})
 		if r := b.get(*d.URL, ""); r.status != 200 {
@@ -98,7 +97,6 @@ func TestSpoolCompletedOrSuperseded(t *testing.T) {
 		if st := s.statusOf(t, d, "a"); st.State != "complete" {
 			t.Fatalf("%s: %+v", path, st)
 		}
-		ds = append(ds, d)
 	}
 	d := play(t, s, episode("a", p.url("/2"), "audio/mpeg"), PlayRequest{Capabilities: caps("all")})
 	if d.Mode != "relay" || *d.Representation != "spool" {
