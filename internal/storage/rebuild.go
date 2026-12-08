@@ -234,7 +234,7 @@ func (a *AccountTx) RecordChanges() (changed, removed []RecordRow, err error) {
 func (a *AccountTx) DropRebuildCopies() error { return a.dropRebuildCopies() }
 
 func (a *AccountTx) dropRebuildCopies() error {
-	for _, table := range rebuildSaved {
+	for _, table := range append(slices.Clone(rebuildSaved), "rewound") {
 		if _, err := a.w.tx.ExecContext(a.w.ctx, `DROP TABLE IF EXISTS temp.rebuild_`+table); err != nil {
 			return err
 		}
@@ -243,12 +243,26 @@ func (a *AccountTx) dropRebuildCopies() error {
 }
 
 // DerivedState dumps every table a rebuild clears or saves, for one account:
-// each table's rows as sorted strings (BLOBs in hex). Tests compare the
-// state before and after a rebuild with it.
+// each table's rows as sorted strings (BLOBs in hex). Tests and the
+// acceptance witness compare the state before and after a rebuild with it.
+//
+// node_order is dumped as each node's position in rank order, not its rank:
+// the causal order is what the account's state depends on (ranks are only
+// ever compared with each other), and an earlier server spaced the same
+// order differently. A rank that is not positive is dumped as it is, so it
+// still differs from the rebuilt one.
 func (s *Store) DerivedState(ctx context.Context, accountID string) (map[string][]string, error) {
 	out := map[string][]string{}
 	err := s.Read(ctx, func(r *ReadTx) error {
 		for _, table := range append(slices.Clone(rebuildCleared), rebuildSaved...) {
+			if table == "node_order" {
+				list, err := r.nodePositions(ctx, accountID)
+				if err != nil {
+					return err
+				}
+				out[table] = list
+				continue
+			}
 			rows, err := r.tx.QueryContext(ctx, `SELECT * FROM `+table+` WHERE account_id = ?`, accountID)
 			if err != nil {
 				return err
@@ -292,4 +306,32 @@ func (s *Store) DerivedState(ctx context.Context, accountID string) (map[string]
 		return nil
 	})
 	return out, err
+}
+
+// nodePositions dumps an account's node_order rows for DerivedState: each
+// node with its position in rank order, sorted.
+func (r *ReadTx) nodePositions(ctx context.Context, accountID string) ([]string, error) {
+	rows, err := r.tx.QueryContext(ctx, `SELECT node_id, rank FROM node_order WHERE account_id = ? ORDER BY rank`, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := []string{}
+	for rows.Next() {
+		var node string
+		var rank int64
+		if err := rows.Scan(&node, &rank); err != nil {
+			return nil, err
+		}
+		row := fmt.Sprintf("account_id=%s node_id=%s position=%d", accountID, node, len(list))
+		if rank <= 0 {
+			row += fmt.Sprintf(" rank=%d", rank)
+		}
+		list = append(list, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	slices.Sort(list)
+	return list, nil
 }

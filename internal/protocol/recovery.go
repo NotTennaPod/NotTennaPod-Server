@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"slices"
 	"sort"
+	"sync/atomic"
 	"time"
 
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
@@ -160,6 +161,12 @@ func (s *Service) recoveryUpload(ctx context.Context, req RecoveryUploadRequest,
 	if transitioned {
 		authorize = installationAuthorize(req.AccountID, req.InstallID, *job.fence)
 	}
+	// An account restored since its last commit derives the upload from its
+	// restored state, in place: that costs what changed since the restore
+	// (PROTOCOL §6.11, storage.RewindBase).
+	if resp, err := s.recoveryUploadInPlace(ctx, req, authorize, keys, job, false, true); !errors.Is(err, errNotRewound) {
+		return resp, err
+	}
 	staged, err := stage(authorize)
 	if errors.Is(err, errStagedEvidence) && transitioned {
 		return nil, errBusy // a second lost timeline since: try again
@@ -167,14 +174,14 @@ func (s *Service) recoveryUpload(ctx context.Context, req RecoveryUploadRequest,
 	if errors.Is(err, errStagedEvidence) {
 		// The request proves a lost timeline (PROTOCOL §6.11): only the epoch
 		// transition runs live, which is short; the upload is then staged again
-		// against the new epoch. The transition signs every device out, so from
-		// then on the uploader is authorized by its installation (still the
-		// account's, not revoked, not superseded) and by the account's
-		// credentials as they stood right after the transition: a revocation,
-		// password change or reset meanwhile still wins. The exception holds
-		// only on the timeline the transition made (its epoch): a later
-		// transition, which signs every device out again, voids it. A job
-		// stores that fence in the transition's transaction.
+		// against the new epoch. The transition may sign devices out (PROTOCOL
+		// §11.3), so from then on the uploader is authorized by its
+		// installation (still the account's, not revoked, not superseded) and
+		// by the account's credentials as they stood right after the
+		// transition: a revocation, password change or reset meanwhile still
+		// wins. The exception holds only on the timeline the transition made
+		// (its epoch): a later transition voids it. A job stores that fence in
+		// the transition's transaction.
 		var fence timelineFence
 		if fence, err = s.recoveryTransition(ctx, req, authorize, keys, job); err != nil {
 			return nil, err
@@ -190,7 +197,7 @@ func (s *Service) recoveryUpload(ctx context.Context, req RecoveryUploadRequest,
 	if staged || err != nil {
 		return resp, err
 	}
-	return s.recoveryUploadInPlace(ctx, req, authorize, keys, job, false)
+	return s.recoveryUploadInPlace(ctx, req, authorize, keys, job, false, false)
 }
 
 // errWouldJoin rolls back a cheap evaluation (recoveryUploadCheap) of an
@@ -204,127 +211,244 @@ var errWouldJoin = errors.New("protocol: the upload joins entries")
 // make in place, with its end steps, counts, secrets and stored parts. An
 // upload that would join or replace an entry, prove a lost timeline, or
 // whose end steps decide anything that needs the account derived again is
-// rolled back with errWouldJoin, before it changes anything.
+// rolled back with errWouldJoin, before it changes anything. While a
+// derivation or rebuild of the account holds its rebuild claim, it answers
+// errRebuildClaimed at once.
 func (s *Service) recoveryUploadCheap(ctx context.Context, req RecoveryUploadRequest, authorize Authorize) (*RecoveryUploadResponse, error) {
 	keys, err := s.Store.ReceiptKeys(ctx)
 	if err != nil || len(keys) == 0 {
 		return nil, fmt.Errorf("protocol: no receipt key: %v", err)
 	}
-	if err := s.busy(req.AccountID); err != nil {
-		return nil, err
-	}
-	return s.recoveryUploadInPlace(ctx, req, authorize, keys, nil, true)
+	return s.recoveryUploadInPlace(ctx, req, authorize, keys, nil, true, false)
 }
 
+// errNotRewound rolls back an upload that rewound cannot derive from the
+// account's restored state: it is derived from the whole archive.
+var errNotRewound = errors.New("protocol: the upload cannot be derived from the restored state")
+
 // recoveryUploadInPlace joins an upload in one live write transaction: the
-// whole account is derived again there when anything joined. cheap stops
-// short of that (recoveryUploadCheap).
+// account is derived again there when anything joined, from its rewind
+// window's base when it has one and nothing joined is at or before it, from
+// its whole archive otherwise. cheap stops short of deriving
+// (recoveryUploadCheap); rewound refuses, with errNotRewound and before it
+// changes anything, an upload it cannot derive from the base.
 func (s *Service) recoveryUploadInPlace(ctx context.Context, req RecoveryUploadRequest, authorize Authorize, keys []storage.ReceiptKey,
-	job *uploadHooks, cheap bool) (*RecoveryUploadResponse, error) {
-	var resp *RecoveryUploadResponse
-	now := s.Now().UnixMilli()
-	secrets, err := s.prepareSecrets(req.AccountID, req.Secrets)
-	if err != nil {
+	job *uploadHooks, cheap, rewound bool) (*RecoveryUploadResponse, error) {
+	p := &uploadPart{req: req, authorize: authorize, job: job}
+	if err := s.recoveryUploadsInPlace(ctx, []*uploadPart{p}, keys, cheap, rewound); err != nil {
 		return nil, err
+	}
+	return p.resp, p.err
+}
+
+// derivations counts the committed transactions that derived an account
+// for recovery uploads, and those of them derived from a restored state.
+var derivations struct{ all, rewound atomic.Int64 }
+
+// RecoveryDerivations returns how many committed recovery uploads derived
+// an account since the process started, and how many of them from the
+// account's restored state (rebuildSince) rather than its whole archive.
+func RecoveryDerivations() (all, rewound int64) {
+	return derivations.all.Load(), derivations.rewound.Load()
+}
+
+// uploadPart is one upload request of a joint derivation
+// (recoveryUploadsInPlace) and its answer.
+type uploadPart struct {
+	req       RecoveryUploadRequest
+	authorize Authorize
+	job       *uploadHooks
+	resp      *RecoveryUploadResponse
+	err       error // the request's own refusal; the others still join
+}
+
+// recoveryUploadsInPlace joins upload requests of one account, each from
+// another installation, in one live write transaction and one derivation
+// (recoveryUploadInPlace): each request is authorized, verified and joined
+// as its own, its results and counts are its own, and every request ends
+// with the same end steps and the same commit. A request refused on its own
+// (unauthorized, its recovery not open, the account importing) is answered
+// so, in p.err, and the others join without it; when every request is
+// refused, the transaction rolls back with the first refusal.
+func (s *Service) recoveryUploadsInPlace(ctx context.Context, parts []*uploadPart, keys []storage.ReceiptKey, cheap, rewound bool) error {
+	accountID := parts[0].req.AccountID
+	now := s.Now().UnixMilli()
+	secrets := make([][]preparedSecret, len(parts))
+	for i, p := range parts {
+		var err error
+		if secrets[i], err = s.prepareSecrets(accountID, p.req.Secrets); err != nil {
+			return err
+		}
 	}
 	// The upload holds the account's rebuild claim across its live
 	// transaction (PROTOCOL §6.11): no staged rebuild (another device's job)
 	// copies the account while it writes, so no publication of such a copy
 	// replaces what it acknowledged (stored parts, frames, counts); while one
 	// runs, the upload is busy.
-	release, ok := s.claimRebuild(req.AccountID)
+	release, ok := s.claimRebuild(accountID)
 	if !ok {
-		return nil, errRebuildClaimed
+		return errRebuildClaimed
 	}
 	defer release()
 	if cheap {
 		if err := s.jobPoint("cheap"); err != nil {
-			return nil, err
+			return err
 		}
 	}
+	type joining struct {
+		p       *uploadPart
+		rec     storage.Recovery
+		j       *joiner
+		entries []RecoveryEntry
+		results []RecoveryResult
+		final   []bool
+		frames  map[string]*frame
+	}
 	var report RebuildReport
-	var finished *commitBuilder
+	var finished, b *commitBuilder
 	var finalHead storage.Head
-	err = s.Store.Write(ctx, func(tx *storage.WriteTx) error {
+	var derived, rewoundDerivation bool
+	err := s.Store.Write(ctx, func(tx *storage.WriteTx) error {
 		report = RebuildReport{}
 		finished = nil
-		rec, err := s.uploadable(tx, req, authorize)
-		if err != nil {
-			return err
+		var list []*joining
+		var refused error
+		for _, p := range parts {
+			p.resp, p.err = nil, nil
+			rec, err := s.uploadable(tx, p.req, p.authorize)
+			var pe *Error
+			switch {
+			case errors.As(err, &pe) && len(parts) > 1:
+				p.err = err
+				if refused == nil {
+					refused = err
+				}
+				continue
+			case err != nil:
+				return err
+			}
+			list = append(list, &joining{p: p, rec: rec})
+		}
+		if len(list) == 0 {
+			return refused
 		}
 		if err := s.expireFrames(tx); err != nil {
 			return err
 		}
-		acct := tx.Account(req.AccountID)
+		acct := tx.Account(accountID)
+		base, windowed, err := acct.RewindBase()
+		if err != nil {
+			return err
+		}
+		if rewound && !windowed {
+			return errNotRewound
+		}
 		if err := acct.DeferForeignKeys(); err != nil {
 			return err
 		}
-		if err := s.putSecrets(acct, req.AccountID, secrets); err != nil {
-			return err
+		for i, p := range parts {
+			if p.err == nil {
+				if err := s.putSecrets(acct, accountID, secrets[i]); err != nil {
+					return err
+				}
+			}
 		}
-		j := &joiner{s: s, tx: tx, acct: acct, accountID: req.AccountID, installID: req.InstallID, recoveryID: req.RecoveryID, keys: keys, now: now,
-			cheap: cheap}
-		// Framed facts first: every part's receipt is verified, and a frame this request
+		// Framed facts first: every part's receipt is verified, and a frame a request
 		// completes is assembled in memory, so its fact takes part in the evidence check like any
-		// other entry (PROTOCOL §6.11). Parts of frames still incomplete are stored after the
-		// check (a transition discards stored parts).
-		entries, results, final, frames := j.frames(req.Entries)
-		if j.err != nil {
-			return j.err
-		}
-		if err := j.evidence(entries, final, req.SameTimeline); err != nil {
-			return err
-		}
-		j.storeParts(req.Entries, results, final, frames)
-		if j.err != nil {
-			return j.err
-		}
-		if j.rev, err = acct.NextRevision(); err != nil {
-			return err
-		}
-		// Entries join in the order their dependencies allow: an entry whose
-		// dependency another entry of the request supplies waits for it
-		// (clients upload in causal order; this keeps a request whole when
-		// they do not).
-		var pending []int
-		for i := range entries {
-			if !final[i] {
-				pending = append(pending, i)
+		// other entry (PROTOCOL §6.11). Every request's evidence is checked before anything is
+		// stored or joined (a transition discards stored parts). Parts of frames still
+		// incomplete are stored after the check.
+		for _, x := range list {
+			req := x.p.req
+			x.j = &joiner{s: s, tx: tx, acct: acct, accountID: accountID, installID: req.InstallID, recoveryID: req.RecoveryID, keys: keys, now: now,
+				cheap: cheap}
+			if windowed {
+				x.j.base = &base
+			}
+			x.entries, x.results, x.final, x.frames = x.j.frames(req.Entries)
+			if x.j.err != nil {
+				return x.j.err
+			}
+			if err := x.j.evidence(x.entries, x.final, req.SameTimeline); err != nil {
+				return err
 			}
 		}
-		for progress := true; progress && len(pending) > 0; {
-			progress = false
-			var again []int
+		rev, err := acct.NextRevision()
+		if err != nil {
+			return err
+		}
+		changed, beforeBase := false, false
+		var steps RecoveryEndSteps
+		for _, x := range list {
+			j, req := x.j, x.p.req
+			j.storeParts(req.Entries, x.results, x.final, x.frames)
+			if j.err != nil {
+				return j.err
+			}
+			j.rev = rev
+			// Entries join in the order their dependencies allow: an entry whose
+			// dependency another entry of the request supplies waits for it
+			// (clients upload in causal order; this keeps a request whole when
+			// they do not).
+			var pending []int
+			for i := range x.entries {
+				if !x.final[i] {
+					pending = append(pending, i)
+				}
+			}
+			for progress := true; progress && len(pending) > 0; {
+				progress = false
+				var again []int
+				for _, i := range pending {
+					res := j.join(x.entries[i])
+					if j.err != nil {
+						return j.err
+					}
+					if res.Status == "dependency_missing" {
+						again = append(again, i)
+					} else {
+						progress = true
+					}
+					x.results[i] = res
+				}
+				pending = again
+			}
+			if cheap && j.changed {
+				return errWouldJoin
+			}
 			for _, i := range pending {
-				res := j.join(entries[i])
-				if j.err != nil {
-					return j.err
-				}
-				if res.Status == "dependency_missing" {
-					again = append(again, i)
-				} else {
-					progress = true
-				}
-				results[i] = res
+				j.count(x.results[i])
 			}
-			pending = again
+			// An assembled frame is done with once its fact is joined (or known
+			// or refused); one waiting for a dependency keeps its parts, so a
+			// later request completes it.
+			j.settleFrames(req.Entries, x.results, x.frames)
+			if j.err != nil {
+				return j.err
+			}
+			changed = changed || j.changed
+			beforeBase = beforeBase || j.beforeBase
+			steps.Resolutions = steps.Resolutions || req.Steps.Resolutions
+			steps.Unify = steps.Unify || req.Steps.Unify
 		}
-		if cheap && j.changed {
-			return errWouldJoin
+		fromBase := windowed && !beforeBase
+		derive := func(report *RebuildReport) error {
+			if fromBase {
+				err := s.rebuildSince(acct, accountID, base, report, b)
+				if !errors.Is(err, errNotRewound) {
+					return err
+				}
+				fromBase = false
+			}
+			if rewound {
+				return errNotRewound
+			}
+			_, err := s.rebuildAccount(acct, accountID, true, report, b)
+			return err
 		}
-		for _, i := range pending {
-			j.count(results[i])
-		}
-		// An assembled frame is done with once its fact is joined (or known
-		// or refused); one waiting for a dependency keeps its parts, so a
-		// later request completes it.
-		j.settleFrames(req.Entries, results, frames)
-		if j.err != nil {
-			return j.err
-		}
-		b := &commitBuilder{key: keys[0], ids: map[string]bool{}, random: s.random()}
-		if j.changed {
-			if _, err := s.rebuildAccount(acct, req.AccountID, true, &report, b); err != nil {
+		b = &commitBuilder{key: keys[0], ids: map[string]bool{}, random: s.random()}
+		if changed {
+			if err := derive(&report); err != nil {
 				return err
 			}
 			for _, rec := range report.Changed {
@@ -332,11 +456,10 @@ func (s *Service) recoveryUploadInPlace(ctx context.Context, req RecoveryUploadR
 			}
 		}
 		before := len(b.decisions)
-		if err := s.endSteps(acct, req.AccountID, j.rev, now, b, req.Steps); err != nil {
+		if err := s.endSteps(acct, accountID, rev, now, b, steps); err != nil {
 			return err
 		}
 		made := slices.Clone(b.decisions[before:]) // the end steps' decisions
-		add := j.counts
 		if cheap && resolved(made) {
 			return errWouldJoin
 		}
@@ -344,9 +467,16 @@ func (s *Service) recoveryUploadInPlace(ctx context.Context, req RecoveryUploadR
 			// A provisional resolution made now lets the registration's
 			// dependents (its own archive's listening and favorites, replayed
 			// before it existed) take effect: the account is derived again
-			// with it before anything is published.
+			// with it before anything is published. A derivation from the
+			// base replays only what follows it: a registration at or before
+			// the base (and its dependents) needs the whole archive.
+			if fromBase {
+				if fromBase, err = registrationsAfter(acct, made, base); err != nil {
+					return err
+				}
+			}
 			again := RebuildReport{}
-			if _, err := s.rebuildAccount(acct, req.AccountID, true, &again, b); err != nil {
+			if err := derive(&again); err != nil {
 				return err
 			}
 			for _, r := range again.Changed {
@@ -363,24 +493,29 @@ func (s *Service) recoveryUploadInPlace(ctx context.Context, req RecoveryUploadR
 		// A request publishes keys at its end steps (the reference's
 		// recovery_end; every API request carries them): recovered entries
 		// inside a request publish no layout.
-		if err := s.publishQueue(&ApplyContext{Account: acct, AccountID: req.AccountID, Namespace: namespace, NormalizedTime: now,
-			ReceiveTime: now, Revision: j.rev, commit: b}, j.changed, req.Steps != RecoveryEndSteps{}); err != nil {
+		if err := s.publishQueue(&ApplyContext{Account: acct, AccountID: accountID, Namespace: namespace, NormalizedTime: now,
+			ReceiveTime: now, Revision: rev, commit: b}, changed, steps != RecoveryEndSteps{}); err != nil {
 			return err
 		}
 		// The commit carries each changed record as it is stored now.
 		if err := settleRecords(acct, b); err != nil {
 			return err
 		}
-		b.accepted = append(b.accepted, j.accepted...)
-		b.decisions = append(b.decisions, j.decisions...)
+		for _, x := range list {
+			b.accepted = append(b.accepted, x.j.accepted...)
+			b.decisions = append(b.decisions, x.j.decisions...)
+		}
 		if len(b.accepted) > 0 || len(b.decisions) > 0 || len(b.records) > 0 {
 			if _, _, err := acct.AppendCommit(b.body()); err != nil {
 				return err
 			}
 		}
-		add.Mismatches = int64(len(report.Mismatches))
-		if err := recordProblems(acct, rec, j.problems, add, j.now, true); err != nil {
-			return err
+		for _, x := range list {
+			add := x.j.counts
+			add.Mismatches = int64(len(report.Mismatches))
+			if err := recordProblems(acct, x.rec, x.j.problems, add, now, true); err != nil {
+				return err
+			}
 		}
 		head, err := acct.Head()
 		if err != nil {
@@ -390,24 +525,32 @@ func (s *Service) recoveryUploadInPlace(ctx context.Context, req RecoveryUploadR
 		if err != nil {
 			return err
 		}
-		if err := job.publish(tx); err != nil {
-			return err
+		for _, x := range list {
+			if err := x.p.job.publish(tx); err != nil {
+				return err
+			}
+			x.p.resp = &RecoveryUploadResponse{Head: cursor, Results: x.results}
 		}
-		resp = &RecoveryUploadResponse{Head: cursor, Results: results}
-		finished, finalHead = b, head
+		finished, finalHead, derived, rewoundDerivation = b, head, changed, fromBase
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return err
+	}
+	if derived {
+		derivations.all.Add(1)
+		if rewoundDerivation {
+			derivations.rewound.Add(1)
+		}
 	}
 	if finished != nil {
 		finished.runAfter(finalHead)
 	}
 	if n := len(report.Mismatches); n > 0 {
-		slog.Info("recovery: replay results differ from receipts; the receipts decide", "account", req.AccountID, "count", n,
+		slog.Info("recovery: replay results differ from receipts; the receipts decide", "account", accountID, "count", n,
 			"first", report.Mismatches[:min(n, 3)])
 	}
-	return resp, nil
+	return nil
 }
 
 // uploadable authorizes an upload request in its transaction and returns its
@@ -515,9 +658,9 @@ type timelineFence struct {
 }
 
 // installationAuthorize authorizes an uploader after the epoch transition
-// its own request ran, which signed every device out: the account is still
-// on the timeline that transition made (no later transition, which signed
-// every device out again), its installation is still the account's, not
+// its own request ran, which may have signed devices out: the account is
+// still on the timeline that transition made (no later transition), its
+// installation is still the account's, not
 // revoked and not superseded, the account is active, and its credentials
 // version is still the fence's (no password change or reset since).
 func installationAuthorize(accountID, installID string, fence timelineFence) Authorize {
@@ -597,13 +740,33 @@ func (s *Service) RecoveryEnd(ctx context.Context, accountID string, steps Recov
 		if err := s.endSteps(acct, accountID, rev, now, b, steps); err != nil {
 			return err
 		}
+		// A provisional resolution made now lets its registration's
+		// dependents, and an entry held back for what it creates, take
+		// effect: the account is derived again with it, as after an
+		// upload's end steps.
+		derived := resolved(b.decisions)
+		if derived {
+			var report RebuildReport
+			if _, err := s.rebuildAccount(acct, accountID, true, &report, b); err != nil {
+				return err
+			}
+			for _, r := range report.Changed {
+				b.record(r)
+			}
+		}
 		namespace, err := acct.Namespace()
 		if err != nil {
 			return err
 		}
 		if err := s.publishQueue(&ApplyContext{Account: acct, AccountID: accountID, Namespace: namespace, NormalizedTime: now, ReceiveTime: now,
-			Revision: rev, commit: b}, false, true); err != nil {
+			Revision: rev, commit: b}, derived, true); err != nil {
 			return err
+		}
+		if derived {
+			// The commit carries each changed record as it is stored now.
+			if err := settleRecords(acct, b); err != nil {
+				return err
+			}
 		}
 		if len(b.decisions) > 0 || len(b.records) > 0 {
 			if _, _, err = acct.AppendCommit(b.body()); err != nil {
@@ -638,6 +801,11 @@ type joiner struct {
 	err        error
 
 	changed bool // an entry was joined or a receipt replaced
+	// base is the account's rewind window's base (nil without one);
+	// beforeBase is set when the request changes the archive at or before
+	// it, so the account is derived from its whole archive.
+	base       *storage.Revision
+	beforeBase bool
 	// cheap refuses lost-timeline evidence with errWouldJoin rather than
 	// running the transition (recoveryUploadCheap).
 	cheap     bool
@@ -645,6 +813,13 @@ type joiner struct {
 	decisions []map[string]any // the commit's recovered decisions as recorded
 	counts    RecoveryCounts
 	problems  []RecoveryProblem
+}
+
+// touch notes a change of the archive at a position.
+func (j *joiner) touch(epoch, seq int64) {
+	if j.base != nil && !(storage.Revision{Epoch: epoch, Seq: seq}).After(*j.base) {
+		j.beforeBase = true
+	}
 }
 
 func (j *joiner) fail(err error) {
@@ -977,18 +1152,26 @@ func (j *joiner) joinFact(v verified) (string, []string) {
 				return "", nil
 			}
 			if kept {
+				j.touch(known.Epoch, known.Seq)
+				j.touch(r.Epoch, r.Seq)
 				j.changed = true
 				j.accepted = append(j.accepted, map[string]any{"fact": a.Object, "receipt": v.rawRcpt})
 			}
 			return "known", nil
 		}
-		// PROTOCOL §6.11: the original replaces the provisional receipt.
+		// PROTOCOL §6.11: the original replaces the provisional receipt. An
+		// original that admits a fact the archive's receipt rejects replaces
+		// it whatever the fact's dependencies: the replay holds the fact back
+		// until they exist (storage heldBack), so it takes effect when they
+		// arrive without the original being uploaded again.
 		row := j.factRow(a, r, receipt)
 		row.NodePubEpoch, row.NodePubSeq = j.rev.Epoch, j.rev.Seq
 		if err := acct.ReplaceReceipt(row, j.now); err != nil {
 			j.fail(err)
 			return "", nil
 		}
+		j.touch(known.Epoch, known.Seq)
+		j.touch(r.Epoch, r.Seq)
 		j.changed = true
 		j.accepted = append(j.accepted, map[string]any{"fact": a.Object, "receipt": v.rawRcpt})
 		return "replaced", nil
@@ -1035,6 +1218,7 @@ func (j *joiner) joinFact(v verified) (string, []string) {
 		j.fail(err)
 		return "", nil
 	}
+	j.touch(r.Epoch, r.Seq)
 	j.changed = true
 	j.accepted = append(j.accepted, map[string]any{"fact": a.Object, "receipt": v.rawRcpt})
 	return "joined", nil
@@ -1099,6 +1283,17 @@ func (j *joiner) joinDecision(v verified) (string, []string) {
 	if err := acct.InsertDecision(row); err != nil {
 		j.fail(err)
 		return "", nil
+	}
+	j.touch(row.Epoch, row.Seq)
+	if row.DecisionType == "podcast.resolution" && j.base != nil {
+		// A resolution changes what its registration does at the
+		// registration's own position, which may be at or before the base.
+		if f, err := acct.Fact(row.Subject); err == nil {
+			j.touch(f.Epoch, f.Seq)
+		} else if !errors.Is(err, storage.ErrNotFound) {
+			j.fail(err)
+			return "", nil
+		}
 	}
 	j.changed = true
 	j.decisions = append(j.decisions, v.decision)
@@ -1773,6 +1968,27 @@ func resolved(made []map[string]any) bool {
 		}
 	}
 	return false
+}
+
+// registrationsAfter reports whether every registration the provisional
+// resolutions in made resolve was received after base.
+func registrationsAfter(acct *storage.AccountTx, made []map[string]any, base storage.Revision) (bool, error) {
+	for _, d := range made {
+		if d["decision_type"] != "podcast.resolution" {
+			continue
+		}
+		op, _ := d["subject"].(string)
+		row, err := acct.Fact(op)
+		if errors.Is(err, storage.ErrNotFound) {
+			return false, nil
+		} else if err != nil {
+			return false, err
+		}
+		if !(storage.Revision{Epoch: row.Epoch, Seq: row.Seq}).After(base) {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // settleRecords makes each record of a commit what is stored now (a

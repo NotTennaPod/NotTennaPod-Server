@@ -110,8 +110,7 @@ func (a *AccountTx) HasOccurrence(podcastID string, o Occurrence) (bool, error) 
 // EvidenceOfEpisode returns every podcast's occurrences recorded for an
 // episode, by podcast.
 func (a *AccountTx) EvidenceOfEpisode(episodeID string) ([]Occurrence, error) {
-	rows, err := a.w.tx.QueryContext(a.w.ctx, `SELECT `+occurrenceColumns+` FROM identity_occurrences
-		WHERE account_id = ? AND episode_id = ? ORDER BY rowid`, a.id, episodeID)
+	rows, err := a.w.tx.QueryContext(a.w.ctx, evidenceOfEpisodeQuery, a.id, episodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -121,9 +120,16 @@ func (a *AccountTx) EvidenceOfEpisode(episodeID string) ([]Occurrence, error) {
 // RepointEvidence moves every podcast's evidence of one episode to another
 // (an episode merge).
 func (a *AccountTx) RepointEvidence(from, into string) error {
-	_, err := a.w.tx.ExecContext(a.w.ctx, `UPDATE identity_occurrences SET episode_id = ? WHERE account_id = ? AND episode_id = ?`, into, a.id, from)
+	_, err := a.w.tx.ExecContext(a.w.ctx, repointEvidenceQuery, into, a.id, from)
 	return err
 }
+
+// The evidence of one episode is one range seek of
+// identity_occurrences_by_episode.
+const (
+	evidenceOfEpisodeQuery = `SELECT ` + occurrenceColumns + ` FROM identity_occurrences WHERE account_id = ? AND episode_id = ? ORDER BY rowid`
+	repointEvidenceQuery   = `UPDATE identity_occurrences SET episode_id = ? WHERE account_id = ? AND episode_id = ?`
+)
 
 // LookupAlias returns the episode a server-decided alias maps to ("" if none).
 func (a *AccountTx) LookupAlias(podcastID, kind, value string) (string, error) {
@@ -476,9 +482,12 @@ func (a *AccountTx) PodcastCreatingOp(podcastID string) (string, error) {
 	return op, err
 }
 
+// episodesOfPodcastQuery is one range seek of episodes_by_podcast.
+const episodesOfPodcastQuery = `SELECT episode_id FROM episodes WHERE account_id = ? AND podcast_id = ? ORDER BY episode_id`
+
 // EpisodesOfPodcast returns a podcast's registered episodes.
 func (a *AccountTx) EpisodesOfPodcast(podcastID string) ([]string, error) {
-	return queryStrings(a.w.ctx, a.w.tx, `SELECT episode_id FROM episodes WHERE account_id = ? AND podcast_id = ? ORDER BY episode_id`, a.id, podcastID)
+	return queryStrings(a.w.ctx, a.w.tx, episodesOfPodcastQuery, a.id, podcastID)
 }
 
 // RehomeGeneration moves a generation to another podcast (a podcast merge
@@ -507,11 +516,42 @@ func (a *AccountTx) GenerationsJoinedInto(generationID string) ([]string, error)
 }
 
 // EpisodeScopes returns an episode's scopes that hold contributions: its
-// catalog scope and its scope in every generation, sorted.
+// catalog scope and its scope in every generation (derived or not), sorted.
 func (a *AccountTx) EpisodeScopes(episodeID string) ([]string, error) {
-	return queryStrings(a.w.ctx, a.w.tx, `SELECT DISTINCT scope FROM contributions WHERE account_id = ? AND (scope = 'item:' || ?2
-		OR (substr(scope, 1, 8) = 'episode:' AND substr(scope, -length(?2) - 1) = ':' || ?2)) ORDER BY scope`, a.id, episodeID)
+	return queryStrings(a.w.ctx, a.w.tx, episodeScopesQuery, a.id, episodeID)
 }
+
+// episodeScopesQuery seeks the episode's catalog scope and its scope in each
+// generation that holds episode contributions, never every contribution. The
+// generations come from the contributions' own key, not the generations
+// table: a recovery can contribute to a generation it has not derived yet.
+// The walk w seeks the first episode scope, then the first scope after its
+// generation's run ("episode:G:" to "episode:G;"), one seek per generation.
+// A generation ID holds one ':' ("g1:…"), as scopeEpisode reads it; a scope
+// without that form is stepped over.
+const episodeScopesQuery = `WITH RECURSIVE w(scope) AS (
+		SELECT (SELECT scope FROM contributions WHERE account_id = ?1 AND scope > 'episode:' AND scope < 'episode;' ORDER BY scope LIMIT 1)
+		UNION ALL
+		SELECT (SELECT c.scope FROM contributions c WHERE c.account_id = ?1
+			AND c.scope >= (CASE WHEN ` + scopeHasGeneration + ` THEN substr(w.scope, 1, ` + scopeGenerationEnd + `) || ';' ELSE w.scope || char(1) END)
+			AND c.scope < 'episode;' ORDER BY c.scope LIMIT 1)
+		FROM w WHERE w.scope IS NOT NULL
+	)
+	SELECT scope FROM contributions WHERE account_id = ?1 AND scope = 'item:' || ?2
+	UNION
+	SELECT c.scope FROM w CROSS JOIN contributions c ON c.account_id = ?1 AND c.scope = substr(w.scope, 1, ` + scopeGenerationEnd + ` + 1) || ?2
+	WHERE w.scope IS NOT NULL AND ` + scopeHasGeneration + `
+	ORDER BY 1`
+
+// In an episode scope w.scope ("episode:" G ":" E, G = "g1:…"): the positions
+// of G's ':' and of the ':' after G within what follows "episode:", whether
+// both exist, and the length of "episode:" G.
+const (
+	scopeGenerationColon = `instr(substr(w.scope, 9), ':')`
+	scopeEpisodeColon    = `instr(substr(w.scope, 9 + ` + scopeGenerationColon + `), ':')`
+	scopeHasGeneration   = `(` + scopeGenerationColon + ` > 0 AND ` + scopeEpisodeColon + ` > 0)`
+	scopeGenerationEnd   = `(7 + ` + scopeGenerationColon + ` + ` + scopeEpisodeColon + `)`
+)
 
 // RebindEpisode moves a registered episode to another podcast (a podcast
 // merge carrying an episode it cannot map).

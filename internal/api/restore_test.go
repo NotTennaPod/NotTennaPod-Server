@@ -59,6 +59,7 @@ func (e *env) reopen(opts ...func(*Config)) {
 	}
 	if cfg.Protocol != nil {
 		e.t.Cleanup(cfg.Protocol.WaitRecoveryJobsForTest)
+		e.t.Cleanup(cfg.Protocol.WaitPushes)
 	}
 }
 
@@ -154,19 +155,21 @@ func TestClientsAfterARestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(rep.ReturnedDisabled, []string{"carol"}) || !slices.Contains(rep.LoginsCarried, "alice") {
+	if !slices.Equal(rep.ReturnedDisabled, []string{"carol"}) || !slices.Contains(rep.LoginsCarried, "alice") || !rep.SignInsKept {
 		t.Fatalf("report %+v", rep)
 	}
 	e.reopen(withSyncBox(t))
 
-	// Old tokens and sessions: 401.
-	for name, cred := range map[string]opt{"root's token": bearer(rootToken), "alice's token": alice.cred, "root's session": browser(admin)} {
-		if r := e.list(cred); r.status != http.StatusUnauthorized {
+	// Tokens and sessions no access removal since the backup touched stay
+	// signed in; alice's password was reset since: her token is gone.
+	for name, cred := range map[string]opt{"root's token": bearer(rootToken), "root's session": browser(admin)} {
+		if r := e.list(cred); r.status == http.StatusUnauthorized {
 			t.Errorf("%s after the restore: %d", name, r.status)
 		}
 	}
+	e.list(alice.cred).expect(http.StatusUnauthorized, "unauthorized")
 	// A token revoked after the backup never works again (its installation is
-	// not revoked in the backup, but every token is gone).
+	// not revoked in the backup, but the journal names it).
 	e.list(bob.cred).expect(http.StatusUnauthorized, "unauthorized")
 	// A password reset after the backup survives.
 	e.signIn("alice", "alice-password-1", alice.install, alice.nonce).expect(http.StatusUnauthorized, "unauthorized")

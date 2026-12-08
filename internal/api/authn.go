@@ -324,6 +324,15 @@ func (req *request) afterAuthentication(e endpoint) error {
 	finish := inst != nil && inst.PendingPredecessor != "" && !e.successor
 	touchInst := inst != nil && now.UnixMilli()-inst.LastSeenAt >= touchInterval.Milliseconds()
 	extend := cred.Kind == "web" && !e.endsSession && now.UnixMilli()-cred.LastUsedAt >= sessionExtend.Milliseconds()
+	if (touchInst || extend) && inst != nil && req.s.cfg.Protocol != nil && req.s.cfg.Protocol.SyncWriteRunning(cred.AccountID, inst.InstallID) {
+		// A push of this device or a recovery upload of its account may
+		// hold the writer for long: a retry must reach its turn and be
+		// answered within the push wait, so the activity stamp and the
+		// session's extension wait for a later request. A pending
+		// supersession is still finished: the device's first request does
+		// it, before any such work of its own.
+		touchInst, extend = false, false
+	}
 	if !finish && !touchInst && !extend {
 		return nil
 	}

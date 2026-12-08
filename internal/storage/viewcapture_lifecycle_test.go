@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -190,21 +189,13 @@ func TestObserverInstalledBeforeOpen(t *testing.T) {
 	}
 	s.Close()
 
-	// A restore transition at startup: the database file was replaced.
-	db := filepath.Join(dir, databaseName)
-	if _, err := os.Stat(db + "-wal"); err == nil {
-		t.Fatal("precondition: the closed store left a write-ahead log")
-	}
-	data, err := os.ReadFile(db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(db+".copy", data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(db+".copy", db); err != nil {
-		t.Fatal(err)
-	}
+	// A restore transition at startup: the database lacks a commit the
+	// server recorded.
+	editState(t, dir, func(st *restoreState) {
+		h := st.Heads[ids[0]]
+		h.Seq++
+		st.Heads[ids[0]] = h
+	})
 	n = len(calls())
 	s = openTest(t, config{dataDir: dir})
 	got := calls()

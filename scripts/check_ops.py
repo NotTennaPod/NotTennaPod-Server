@@ -28,6 +28,9 @@ LOAD_SKIPS = {
     "TestSortedAddWithLongQueueHistory": "load test (make check runs it without the race detector)",
     "TestConcentratedHistoryIsStaged": "load test",
     "TestQueueEditWorkBudget": "load test (make check runs it without the race detector)",
+    "TestPushCostFollowsWhatItCarries": "load test (make check runs it without the race detector)",
+    "TestRecoveryCostFollowsWhatWasLost": "load test (make check runs it without the race detector)",
+    "TestObservingAMergedAwayPodcastCostsWhatItCarries": "load test (make check runs it without the race detector)",
 }
 MEASURE = "TestQueueReplayMeasure"
 MEASURE_SKIP = "set NTP_QUEUE_MEASURE to the number of queue commands"

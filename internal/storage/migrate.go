@@ -40,7 +40,7 @@ var dataSteps = map[string]func(*WriteTx) error{
 // touch the files (a missing database or lock file created, the journal mode
 // set, WAL sidecars checkpointed or removed).
 var migrationGuards = map[string]func(context.Context, rowQuerier) error{
-	"0030_no_server_resolved_adds.sql": checkServerResolvedAdds,
+	"0031_no_server_resolved_adds.sql": checkServerResolvedAdds,
 }
 
 // guardPendingMigrations runs the guards of the migrations a database has
@@ -76,7 +76,7 @@ func guardPendingMigrations(ctx context.Context, q rowQuerier, migrations []migr
 	return nil
 }
 
-// checkServerResolvedAdds refuses migration 0030 for a database that holds a
+// checkServerResolvedAdds refuses migration 0031 for a database that holds a
 // queue.resolved_add decision, which this server no longer replays
 // (PROTOCOL §7.6).
 func checkServerResolvedAdds(ctx context.Context, q rowQuerier) error {

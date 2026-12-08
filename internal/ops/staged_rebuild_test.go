@@ -311,6 +311,12 @@ func TestStagedRecoveryCheckpointsOnceTheAccountIsFree(t *testing.T) {
 		return err
 	})}
 	e.restore(t, backup)
+	// A rebuild ends the restored state (storage.RewindBase): the upload's
+	// derivation is the whole archive's, staged.
+	if _, err := e.svc.Rebuild(context.Background(), e.account); err != nil {
+		t.Fatal(err)
+	}
+	calls = nil
 	a2 := e.successor(t, a)
 	b2 = e.successor(t, b)
 	r, _ := e.startRecovery(t, a2, nil)

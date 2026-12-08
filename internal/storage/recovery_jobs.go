@@ -28,11 +28,12 @@ type RecoveryJob struct {
 const recoveryJobColumns = `account_id, recovery_id, request_key, install_id, state, request, credential_hash, credential_kind,
 	credentials_version, transitioned, COALESCE(fence, 0), COALESCE(fence_epoch, 0), attempts, created_at`
 
-// PutRecoveryJob stores a submitted job, queued. The account runs one job at
-// a time: any other row of the account is a leftover no job runs for, and is
-// replaced.
+// PutRecoveryJob stores a submitted job, queued: an account's jobs wait for
+// its next derivation together. A row of the same request is a leftover no
+// job runs for, and is replaced.
 func (a *AccountTx) PutRecoveryJob(j RecoveryJob) error {
-	if _, err := a.w.tx.ExecContext(a.w.ctx, `DELETE FROM recovery_jobs WHERE account_id = ?`, a.id); err != nil {
+	if _, err := a.w.tx.ExecContext(a.w.ctx, `DELETE FROM recovery_jobs WHERE account_id = ? AND recovery_id = ? AND request_key = ?`, a.id,
+		j.RecoveryID, j.RequestKey); err != nil {
 		return err
 	}
 	_, err := a.w.tx.ExecContext(a.w.ctx, `INSERT INTO recovery_jobs (account_id, recovery_id, request_key, install_id, state, request,

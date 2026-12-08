@@ -321,7 +321,13 @@ func (o resolveOp) applyResolution(ctx *protocol.ApplyContext, f *protocol.Fact,
 			return protocol.Outcome{}, err
 		}
 	}
-	if mode == "created" || mode == "opened" {
+	// A podcast the archive does not create (yet) has no generation to
+	// open either: the registration joins nothing (below).
+	exists, err := acct.PodcastExists(podcast)
+	if err != nil {
+		return protocol.Outcome{}, err
+	}
+	if exists && (mode == "created" || mode == "opened") {
 		if _, err := acct.Generation(generation); errors.Is(err, storage.ErrNotFound) {
 			if err := acct.CreateGeneration(generation, podcast, f.OpID, predecessor); err != nil {
 				return protocol.Outcome{}, err
@@ -334,9 +340,7 @@ func (o resolveOp) applyResolution(ctx *protocol.ApplyContext, f *protocol.Fact,
 		Dependencies: []string{f.OpID}, Result: res}); err != nil {
 		return protocol.Outcome{}, err
 	}
-	if exists, err := acct.PodcastExists(podcast); err != nil {
-		return protocol.Outcome{}, err
-	} else if !exists {
+	if !exists {
 		// A podcast the archive does not create (yet): nothing to join.
 		if ctx.Fixed != nil {
 			return *ctx.Fixed, nil
@@ -715,7 +719,8 @@ func checkEpisode(ctx *protocol.ApplyContext, r *EpisodeRef) (string, error) {
 	if _, merged, err := ctx.Account.PodcastMergeStep(r.NamedPodcast); err != nil {
 		return "", err
 	} else if merged {
-		if err := walkMerges(ctx, r.NamedEpisode, r.NamedPodcast, r.Occurrence, ctx.OpID); err != nil {
+		place := func(p string) error { return placeAll(ctx, ctx.OpID, p) }
+		if err := walkMerges(ctx, r.NamedEpisode, r.NamedPodcast, r.Occurrence, ctx.OpID, place); err != nil {
 			return "", err
 		}
 	}

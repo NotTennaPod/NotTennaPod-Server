@@ -474,11 +474,13 @@ func (c *ApplyContext) recomputeItem(episode string) (map[string]projection.Stat
 }
 
 // publishCatalog publishes a canonical metadata record: the folded value with
-// its revision and fetch time.
+// its revision and fetch time. Without an observation (its contributions
+// moved to a merge survivor) the record goes: a merged-away episode keeps
+// only its identity (PROTOCOL §7.7).
 func (c *ApplyContext) publishCatalog(entity, id string, cs []projection.Contribution) error {
 	rec, ok := projection.FoldCatalog(cs)
 	if !ok {
-		return nil
+		return c.tombstone(entity, id, "metadata")
 	}
 	v := map[string]any{}
 	for k, x := range rec.Value {

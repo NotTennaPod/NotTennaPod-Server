@@ -52,6 +52,10 @@ type ViewRegistry struct {
 	order    map[string]uint64   // their publication order (views kept from a previous run first)
 	counter  uint64
 	now      func() time.Time
+	builders sync.WaitGroup // builds that go on after their requests were answered
+	wait     time.Duration  // test seam (0: ViewWait)
+	// beforeBuild, a test seam, runs as each build starts (nil: none).
+	beforeBuild func()
 	// FreeBytes and Headroom bound view storage like the backups' check:
 	// a view is built only while the views' disk keeps Headroom free.
 	FreeBytes func(dir string) (int64, error)
@@ -228,15 +232,36 @@ func (v *ViewRegistry) findLocked(req SnapshotRequest, head storage.Head) string
 // viewSpaceStep is how much of a view is written between free-space checks.
 const viewSpaceStep = 256 << 10
 
+// ViewWait is how long a snapshot request waits for its view to be built
+// before it answers server_busy, as a push does (PushWait): under every
+// client's 30 s idle timeout.
+const ViewWait = PushWait
+
 // viewBuild is a view being built for equivalent requests, which share it.
 type viewBuild struct {
-	done chan struct{}
-	id   string
-	err  error
+	started time.Time
+	done    chan struct{}
+	id      string
+	err     error
 }
 
+// SetViewWaitForTest sets how long a snapshot request waits for its view
+// (0: ViewWait) and f to run as each build starts (nil: none).
+func (v *ViewRegistry) SetViewWaitForTest(d time.Duration, f func()) {
+	v.mu.Lock()
+	v.wait, v.beforeBuild = d, f
+	v.mu.Unlock()
+}
+
+// Wait waits for the builds that went on after their requests were
+// answered; end the context they run in first.
+func (v *ViewRegistry) Wait() { v.builders.Wait() }
+
 // coalesce returns the view equivalent requests at head share: one already
-// published, the one being built, or a new one build makes.
+// published, the one being built, or a new one build makes. A build runs in
+// ctx, which its client leaving does not end, to its end: a request whose
+// view is not ready within ViewWait answers server_busy with retry_after,
+// and its repeat is served from the published view (PROTOCOL §6.7).
 func (v *ViewRegistry) coalesce(ctx context.Context, req SnapshotRequest, head storage.Head, build func() (string, error)) (string, error) {
 	key := strings.Join([]string{req.AccountID, req.InstallID, req.Mode, fieldGroupsKey(req.FieldGroups), head.LogID,
 		strconv.FormatInt(head.Epoch, 10), strconv.FormatInt(head.Seq, 10), hex.EncodeToString(head.Digest)}, "\x00")
@@ -245,24 +270,40 @@ func (v *ViewRegistry) coalesce(ctx context.Context, req SnapshotRequest, head s
 		v.mu.Unlock()
 		return id, nil
 	}
-	if b := v.builds[key]; b != nil {
-		v.mu.Unlock()
-		select {
-		case <-b.done:
-			return b.id, b.err
-		case <-ctx.Done():
-			return "", ctx.Err()
-		}
+	wait := v.wait
+	if wait <= 0 {
+		wait = ViewWait
 	}
-	b := &viewBuild{done: make(chan struct{})}
-	v.builds[key] = b
+	b := v.builds[key]
+	if b == nil {
+		b = &viewBuild{started: time.Now(), done: make(chan struct{})}
+		v.builds[key] = b
+		before := v.beforeBuild
+		v.builders.Add(1)
+		go func() {
+			defer v.builders.Done()
+			if before != nil {
+				before()
+			}
+			id, err := build()
+			v.mu.Lock()
+			b.id, b.err = id, err
+			delete(v.builds, key)
+			v.mu.Unlock()
+			close(b.done)
+		}()
+	}
 	v.mu.Unlock()
-	b.id, b.err = build()
-	v.mu.Lock()
-	delete(v.builds, key)
-	v.mu.Unlock()
-	close(b.done)
-	return b.id, b.err
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-b.done:
+		return b.id, b.err
+	case <-timer.C:
+		return "", busyFor(time.Since(b.started), "This server is still preparing this snapshot; ask again shortly.")
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
 }
 
 // checkSpace refuses a new view (server_busy) unless the views' disk keeps
@@ -332,6 +373,13 @@ func (s *Service) Snapshot(ctx context.Context, req SnapshotRequest) (*SnapshotR
 		if prefix, err := s.openRecovery(ctx, req); err != nil || prefix != nil {
 			return prefix, err
 		}
+		// A first request for one item (a phone opening its recovery) or
+		// without a cursor (a browser, which recovers from its journal) only
+		// opens it: no view is built for an answer that is not used. Its
+		// next page builds the view when asked (PROTOCOL §6.11).
+		if limit == 1 || req.Cursor == nil {
+			return s.recoveryOpened(ctx, keys[0], req)
+		}
 	}
 	if req.Page == "" {
 		viewID, err = s.view(ctx, req)
@@ -351,6 +399,13 @@ func (s *Service) Snapshot(ctx context.Context, req SnapshotRequest) (*SnapshotR
 		part, _ = tokenInt(f, "next_part")
 		if l, _ := tokenInt(f, "limit"); l > 0 {
 			limit = int(l)
+		}
+		if viewID == "" && req.Mode == "recovery" {
+			// The page after a recovery's opening answer: the view starts now.
+			if viewID, err = s.view(ctx, req); err != nil {
+				return nil, err
+			}
+			index, part = 0, 0
 		}
 	}
 	if limit <= 0 || limit > DefaultPageCommits {
@@ -384,6 +439,38 @@ func (s *Service) Snapshot(ctx context.Context, req SnapshotRequest) (*SnapshotR
 		})
 		return watermark, err
 	})
+}
+
+// recoveryOpened answers a recovery snapshot request that only opens its
+// recovery: the account's head and the installation's watermark there, no
+// items, and a next page that starts the snapshot.
+func (s *Service) recoveryOpened(ctx context.Context, key storage.ReceiptKey, req SnapshotRequest) (*SnapshotResponse, error) {
+	var head storage.Head
+	var watermark int64
+	if err := s.Store.Read(ctx, func(r *storage.ReadTx) error {
+		if err := authorizedRead(r, req); err != nil {
+			return err
+		}
+		acct := r.Account(req.AccountID)
+		var err error
+		if head, err = acct.Head(); err != nil {
+			return err
+		}
+		watermark, err = acct.WatermarkAt(req.InstallID, head.Seq)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	cursor, err := contract.Cursor{LogID: head.LogID, Epoch: head.Epoch, Seq: head.Seq, Digest: head.Digest}.Encode()
+	if err != nil {
+		return nil, err
+	}
+	next, err := sealToken(key, map[string]any{"kind": "snapshot", "account": req.AccountID, "install": req.InstallID,
+		"mode": req.Mode, "recovery": req.RecoveryID, "view": "", "next_index": int64(0), "next_part": int64(0), "limit": int64(req.Limit)})
+	if err != nil {
+		return nil, err
+	}
+	return &SnapshotResponse{Head: cursor, HasMore: true, Next: next, InstallWatermark: watermark, Items: []any{}}, nil
 }
 
 // authorizedRead runs a snapshot's authorization in a read transaction

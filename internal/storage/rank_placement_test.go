@@ -44,9 +44,7 @@ func (g *causalGraph) laterHistory() (old string) {
 // An offline device's burst of 300 old facts, each after the one before and
 // before the same later history: finding each fact's place reads a few rows,
 // not the 2,000 later nodes of greater priority, and the order is the causal
-// order (the burst, in its order, right after the old node). Its ranks are
-// the earlier server's (TestRanksArePlacedAsTheEarlierServerPlacedThem), so
-// a used-up gap renumbers the account.
+// order (the burst, in its order, right after the old node).
 func TestOfflineBurstPlacementReadsAFewRows(t *testing.T) {
 	withGraph(t, func(g *causalGraph) {
 		old := g.laterHistory()
@@ -69,6 +67,49 @@ func TestOfflineBurstPlacementReadsAFewRows(t *testing.T) {
 			t.Fatalf("300 facts placed reading %d rows, want at most %d", rows, 4*300)
 		}
 	})
+}
+
+// An offline device's burst of old facts, each after the one before and
+// before the same later history, uses up the room between two ranks again and
+// again: each time, the nodes around it are respaced, never the account. A
+// burst of 500 moves the same nodes before 2,000 and 20,000 later nodes, a
+// burst of 4,000 moves no more nodes a fact than that bound, and the order is
+// the causal order.
+func TestUsedUpGapsRespaceTheirNeighbourhood(t *testing.T) {
+	runs := []struct{ later, burst int }{{2000, 500}, {20000, 500}, {2000, 4000}}
+	if raceEnabled {
+		runs = []struct{ later, burst int }{{200, 500}, {2000, 500}, {200, 2000}}
+	}
+	const perFact = 8
+	moved := make([]int64, len(runs))
+	for r, run := range runs {
+		withGraph(t, func(g *causalGraph) {
+			old := g.node(1000)
+			g.chain(old, run.later)
+			before, _ := g.rankedIDs()
+			n := respacedNodes.Load()
+			var burst []string
+			prev := old
+			for i := range run.burst {
+				prev = g.node(int64(1001+i), prev)
+				burst = append(burst, prev)
+			}
+			moved[r] = respacedNodes.Load() - n
+			after, _ := g.rankedIDs()
+			i := slices.Index(after, old)
+			if want := slices.Concat(before[:i+1], burst, before[i+1:]); !slices.Equal(after, want) {
+				t.Fatal("the order is not the causal order")
+			}
+			t.Logf("%d facts placed before %d later nodes moved %d nodes", run.burst, run.later, moved[r])
+			if moved[r] > int64(perFact*run.burst) {
+				t.Errorf("%d facts placed before %d later nodes moved %d nodes, want at most %d", run.burst, run.later, moved[r], perFact*run.burst)
+			}
+		})
+	}
+	if moved[0] == 0 || moved[1] != moved[0] {
+		t.Errorf("500 facts placed moved %d nodes before %d later nodes and %d before %d: want the same, more than none",
+			moved[0], runs[0].later, moved[1], runs[1].later)
+	}
 }
 
 // oldPlace is the place the earlier lookup found, kept as the oracle: the

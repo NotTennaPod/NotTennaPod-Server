@@ -151,6 +151,7 @@ func TestFramedEvidence(t *testing.T) {
 			r := newRecoveryEnv(t)
 			f, rc := r.fact(1)
 			before := r.e.count("SELECT COALESCE((SELECT CAST(value AS INTEGER) FROM server_meta WHERE key='auth_revision'),0)")
+			tokensBefore := r.e.count("SELECT count(*) FROM auth_tokens")
 			if !framed {
 				if got := uploadStatus(t, r.upload(map[string]any{"fact": f, "receipt": rc})); got != "joined" {
 					t.Fatal(got)
@@ -165,8 +166,13 @@ func TestFramedEvidence(t *testing.T) {
 			tokens := r.e.count("SELECT count(*) FROM auth_tokens")
 			after := r.e.count("SELECT COALESCE((SELECT CAST(value AS INTEGER) FROM server_meta WHERE key='auth_revision'),0)")
 			t.Logf("epoch=%d tokens=%d authrevision %d->%d archived=%d", ep, tokens, before, after, r.e.count("SELECT count(*) FROM facts WHERE account_id=?", r.account))
-			if ep <= 1 || tokens != 0 || after <= before {
+			if ep <= 1 || after <= before {
 				t.Error("lost-timeline entry joined without full transition")
+			}
+			// The running server lost no access removal: every device stays
+			// signed in (PROTOCOL §11.3).
+			if tokens == 0 || tokens != tokensBefore {
+				t.Errorf("%d tokens after the transition, %d before", tokens, tokensBefore)
 			}
 		})
 	}

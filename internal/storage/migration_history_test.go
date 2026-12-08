@@ -42,6 +42,8 @@ func TestHistoricalMigrationBytes(t *testing.T) {
 		{"0026_refresh_quiet.sql", "2f2cd4a66fcd0da2ee30bdfa9c960bd742e991d8203c02c014a0f4f717cd9b49"},
 		{"0027_refresh_requests.sql", "86b7d162ab6af552a046b8d14764b32885d1b4a53674ea1dbef981dc3b353871"},
 		{"0028_queue_keys_by_rank.sql", "fbe673cac89ab6f58a55becfbb75b4422706b994644bbfad434c5f6f220cc8c9"},
+		{"0029_recovery_jobs.sql", "c09074e7d53f8b1c9c5486e635bc287c9d7927999922e405559eca3e0c453703"},
+		{"0030_episode_lookups.sql", "e1b1ef1bedb91f5bbc2098f87d3cd5e3e1e7f099d1859aea77122d5019d23149"},
 	}
 	for _, h := range historical {
 		t.Run(h.name, func(t *testing.T) {

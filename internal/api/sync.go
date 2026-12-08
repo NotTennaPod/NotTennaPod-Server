@@ -197,7 +197,8 @@ func (req *request) push() (int, any, error) {
 		}
 		preq.Operations = append(preq.Operations, pop)
 	}
-	resp, err := req.s.cfg.Protocol.Push(req.ctx, preq, req.authorizeSync())
+	req.detach()
+	resp, err := req.s.cfg.Protocol.PushAnswered(req.ctx, preq, req.authorizeSync())
 	if err != nil {
 		return 0, nil, protocolError(err)
 	}
@@ -373,6 +374,9 @@ func (req *request) snapshot() (int, any, error) {
 		return 0, nil, err
 	}
 	sreq.Limit = int(limit)
+	// A view's build runs to its end whether or not its client still waits
+	// (PROTOCOL §6.7): its repeat is served from it.
+	req.detach()
 	resp, err := req.s.cfg.Protocol.Snapshot(req.ctx, sreq)
 	if err != nil {
 		return 0, nil, protocolError(err)

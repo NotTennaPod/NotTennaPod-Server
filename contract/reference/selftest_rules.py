@@ -6324,6 +6324,77 @@ def test_provisional_receipt():
     eq(rs.rec("episode", f["episode_id"], "favorite")["on"], True, "the descendant applies")
 
 
+def test_releases_recovered_merge_before_provisional_evidence():
+    """PROTOCOL §6.11, §9.7: a recovered podcast merge ranks before a restored server's
+    provisional fetch of the podcast it merged away, so that fetch's evidence is the survivor's
+    (the end of the merge chain), as live: the survivor's rules list the enclosure it disputes.
+    Its parts list the repeated item's evidence (no record carries it)."""
+    live = B("a podcast merge the restore loses", 0x7c1a0009, RELEASES)
+    sp = live.subscribe("A", U1)
+    P, GP = pg(sp)
+    sq = live.subscribe("A", U2)
+    Q, GQ = pg(sq)
+    live.fetch(P, [(gocc("p-one"), ofields("P one", T0, "https://cdn.example.org/p1.mp3"))])
+    live.fetch(Q, [(gocc("q-one"), ofields("Q one", T0, "https://cdn.example.org/q1.mp3"))])
+    k = len(live.arrivals)
+    live.fetch(Q, [(gocc("q-one"), ofields("Q one", T0, "https://cdn.example.org/q1.mp3"))], redirects=[(301, U1)],
+               moved_to=U1)
+    eq(live.rec("podcast", Q, "subscription"), {"state": "merged", "merged_into": P}, "the merge")
+    rs = restored(live, k, "the restored server fetches the merged-away podcast before recovery")
+    rs.group = RELEASES
+    rs.n = live.n
+    rs.epoch = 2
+    rs.qpolicy("A", enqueue_location="back")
+    u_a, u_b = "https://cdn.example.com/a.mp3", "https://cdn.example.com/b.mp3"
+    rs.fetch(Q, [(gocc("q-one"), ofields("Q one", T0, "https://cdn.example.org/q1.mp3")),
+                 (gocc("g"), ofields("G", T0 - 10 * DAY, u_a)), (gocc("g"), ofields("G", T0 - 9 * DAY, u_b)),
+                 (gocc("h"), ofields("H", T0 - 8 * DAY, u_b))])
+    eq(IR(rs, Q)["disputed_enclosures"], [u_b], "provisionally the unmerged podcast's dispute")
+    listed = [x for d in rs.made(rules.CATALOG_REFRESH) for x in d["result"].get("evidence", ())]
+    eq([(x["occurrence"]["v"], x["occurrence"]["enclosure_url"]) for x in listed], [("g", u_b)],
+       "the repeated item's evidence is listed")
+    upload(rs, [x for cm in uploads(live, k) for x in cm])
+    eq(rs.rec("podcast", Q, "subscription"), {"state": "merged", "merged_into": P}, "the recovered merge")
+    eq(IR(rs, P)["disputed_enclosures"], [u_b], "the survivor's rules keep the dispute")
+    rend(rs)
+    eq(IR(rs, P)["disputed_enclosures"], [u_b], "and after the end of the recovery")
+
+
+def test_parts_listed():
+    """`seen` and `evidence` are in parts of at most PART_ITEMS each, as the changed items are, so no
+    part outgrows a request or a page; recovery from the decisions alone restores the server's
+    history and the evidence."""
+    b = B("7b: seen and evidence in parts of at most 200")
+    b.vector_ok = False  # large
+    b.check_every = False
+    P, G, s, old = setup_catalog(b)
+    xs = [(ref(P, G, "x%03d" % i, "X%03d" % i), ifields("X%03d" % i, T0 - DAY - i)) for i in range(450)]
+    b.observe("B", P, [(x, None, f) for x, f in xs])
+    n = len(b.engine.created)
+    rep = [(gocc("rep"), ifields("Rep", None, url="https://cdn.example.org/rep.mp3?n=%d" % i)) for i in range(451)]
+    b.fetch(P, [(old, ifields("Old", T0 - DAY))] + xs + rep)
+    parts = b.made(rules.CATALOG_REFRESH, n)
+    eq([(p["inputs"]["part"], len(p["result"]["items"]), len(p["result"].get("seen", ())),
+         len(p["result"].get("evidence", ()))) for p in parts],
+       [(0, 1, 200, 200), (1, 0, 200, 200), (2, 0, 50, 50)], "three parts, each listing at most 200 of each")
+    eng = rules.Engine(ACC, NS, b.engine.resolutions, b.engine.alias_decisions(), b.engine.episode_decisions(),
+                       replay=True)
+    for a in b.arrivals:
+        if "fact" in a:
+            a2 = json.loads(json.dumps(a))
+            a2.pop("decisions", None)
+            a2["receipt"] = dict(zip(("epoch", "seq", "index"), b.engine.facts[a["fact"]["op_id"]]["rkey"]))
+            eng.accept(a2)
+    for a in b.engine.decision_arrivals():
+        if a["decision"]["decision_id"] not in eng.decisions:
+            eng.accept(a)
+
+    def evidence(e):
+        return dict((Q, dict((k, (v["episode"], v["kfam"])) for k, v in ev.items())) for Q, ev in e.evidence.items())
+    eq(eng.server_seen, b.engine.server_seen, "the history restored from the archived decisions")
+    eq(evidence(eng), evidence(b.engine), "the evidence restored from the archived decisions")
+
+
 def test_live_sort_values_after_replacement():
     """PROTOCOL §7.6, §6.11: a live sort records every member queued at its admission, and a
     later recovered original receipt replaces its receipt for the replay only. The example:
@@ -7069,6 +7140,9 @@ def main(argv):
     # Last, with prefixes of their own, so that every earlier case keeps its IDs.
     tests += PENDING_TESTS
     tests += [("recovery: a live sort's values after its receipt is replaced", test_live_sort_values_after_replacement)]
+    tests += [("catalog: seen and evidence in parts of at most 200", test_parts_listed)]
+    tests += [("releases: a recovered merge ranks before a provisional fetch's evidence",
+               test_releases_recovered_merge_before_provisional_evidence)]
     failed = 0
     for name, fn in tests:
         try:

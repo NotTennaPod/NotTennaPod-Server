@@ -79,6 +79,13 @@ func KeyWriteRowsRead() int64 { return keyWriteRows.Load() }
 // rebuild cleared it (the rebuild's copy), else as it is now (ErrNotFound
 // for none): an unchanged record keeps its provenance (PROTOCOL §7.6).
 func (a *AccountTx) PriorRecord(entity, id, group string) (RecordRow, error) {
+	var rewound int
+	if err := a.w.tx.QueryRowContext(a.w.ctx, `SELECT COUNT(*) FROM sqlite_temp_master WHERE type = 'table' AND name = 'rebuild_rewound'`).
+		Scan(&rewound); err != nil {
+		return RecordRow{}, err
+	} else if rewound > 0 {
+		return a.rewoundPrior(entity, id, group)
+	}
 	r, err := a.Record(entity, id, group)
 	if err == nil || !errors.Is(err, ErrNotFound) {
 		return r, err

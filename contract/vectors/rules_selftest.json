@@ -167687,6 +167687,14 @@
      "receive_time": 1760000007000
     },
     {
+     "decisions": [
+      {
+       "decision_id": "675697eb-9de0-43bd-971e-0c6e07b47375",
+       "decision_type": "catalog.refresh",
+       "epoch": 1,
+       "seq": 8
+      }
+     ],
      "fetch": {
       "feed": {
        "author": null,
@@ -167906,6 +167914,49 @@
       },
       "seq": 3,
       "subject": "admission:g1:679a4238918518bc58663c92f97b9feafeb7496f878fee6aaa27b0839fc1921f:e1:01e891764c769ff8a3e9726519b024981e287fd7556e5c9391c1fcdc57b53294"
+     },
+     {
+      "decision_id": "675697eb-9de0-43bd-971e-0c6e07b47375",
+      "decision_type": "catalog.refresh",
+      "decision_version": 1,
+      "dependencies": [
+       "00000246-0000-4000-8000-000000000002"
+      ],
+      "epoch": 1,
+      "index": 0,
+      "inputs": {
+       "fetch_time": 1760000008000,
+       "generation_id": "g1:679a4238918518bc58663c92f97b9feafeb7496f878fee6aaa27b0839fc1921f",
+       "outcome": "success",
+       "part": 0,
+       "podcast_id": "p1:af74748a3f78c9dcfb7bb0aeb5a896b3ee94ed61bd68fbaab8e8f3ed9ec0210d",
+       "refresh_id": "b261856b-f629-4bde-87b1-7dbb3772a124"
+      },
+      "normalized_time": 1760000008000,
+      "result": {
+       "evidence": [
+        {
+         "episode_id": "e1:01e891764c769ff8a3e9726519b024981e287fd7556e5c9391c1fcdc57b53294",
+         "occurrence": {
+          "enclosure_url": "https://cdn.example.org/u1-reparsed2.mp3",
+          "guid": "u",
+          "k": "rss-guid",
+          "publication_time": 1760000000000,
+          "title": "u1-reparsed2",
+          "v": "u"
+         }
+        }
+       ],
+       "items": [],
+       "status": {
+        "error": null,
+        "last_attempt": 1760000008000,
+        "last_success": 1760000008000,
+        "next_attempt": null
+       }
+      },
+      "seq": 8,
+      "subject": "refresh:p1:af74748a3f78c9dcfb7bb0aeb5a896b3ee94ed61bd68fbaab8e8f3ed9ec0210d:b261856b-f629-4bde-87b1-7dbb3772a124:0"
      },
      {
       "decision_id": "8a5a5413-2361-4c1e-ad77-390780cc4f85",
@@ -168415,8 +168466,8 @@
       "id": "p1:af74748a3f78c9dcfb7bb0aeb5a896b3ee94ed61bd68fbaab8e8f3ed9ec0210d",
       "value": {
        "error": null,
-       "last_attempt": 1760000003000,
-       "last_success": 1760000003000,
+       "last_attempt": 1760000008000,
+       "last_success": 1760000008000,
        "next_attempt": null
       }
      },
@@ -195521,6 +195572,19 @@
       },
       "normalized_time": 1760000004000,
       "result": {
+       "evidence": [
+        {
+         "episode_id": "e1:caca539431c18a41fba776ab1f9034c02772f8dd89768759704ae207bc5fb122",
+         "occurrence": {
+          "enclosure_url": "https://h1.example.org/x.mp3",
+          "guid": "new",
+          "k": "rss-guid",
+          "publication_time": 1760000000000,
+          "title": "Same",
+          "v": "new"
+         }
+        }
+       ],
        "items": [],
        "seen": [
         "e1:bcabdaa3867e262f917839bdb21408ce73ce2ce765d5f6d26ea0ad6490837a25"

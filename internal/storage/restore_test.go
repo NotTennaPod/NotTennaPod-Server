@@ -313,6 +313,7 @@ func testRestoreProcedure(t *testing.T, format int) {
 		Renamed:          []string{"carol → carol-restored"},
 		LoginsCarried:    []string{"alice", "carol", "root"},
 		LoginsKept:       []string{"carol-restored"},
+		SignInsKept:      true,
 	}
 	if !reflect.DeepEqual(rep, want) {
 		t.Fatalf("report\n%+v\nwant\n%+v", rep, want)
@@ -336,7 +337,9 @@ func testRestoreProcedure(t *testing.T, format int) {
 		t.Fatalf("carol: %s %s %s", name, hash, state)
 	}
 	// The restored database opens without a detection, at the new epoch, with
-	// no credential at all and the backup's data.
+	// the backup's data and its credentials but those an access removal took
+	// away since: alice's password was reset, bob's device revoked and carol's
+	// account deleted after the backup; root's device stays signed in.
 	s := openTest(t, config{dataDir: fx.dir})
 	if s.restoredBecause != "" {
 		t.Fatalf("detected after the procedure: %s", s.restoredBecause)
@@ -347,14 +350,14 @@ func testRestoreProcedure(t *testing.T, format int) {
 		}
 	}
 	for name, tok := range fx.tokens {
-		if tokenWorks(t, s, tok) {
-			t.Errorf("%s's token survived the restore", name)
+		if works := tokenWorks(t, s, tok); works != (name == "root") {
+			t.Errorf("%s's token works after the restore: %v", name, works)
 		}
 	}
 	db := rawDB(t, fx.dir)
 	for q, n := range map[string]int{
 		`SELECT COUNT(*) FROM accounts`:                                   4,
-		`SELECT COUNT(*) FROM auth_tokens`:                                0,
+		`SELECT COUNT(*) FROM auth_tokens`:                                1,
 		`SELECT COUNT(*) FROM push_parts`:                                 0,
 		`SELECT COUNT(*) FROM secrets`:                                    1,
 		`SELECT COUNT(*) FROM server_meta WHERE key = 'backup'`:           0,
@@ -700,7 +703,8 @@ func testRestoreIntoAnEmptyDataDirectory(t *testing.T, format int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.PreRestore != "" || !strings.HasPrefix(rep.LoginsFrom, "kept from the backup") || len(rep.LoginsKept) != 4 || len(rep.NotRestored) != 0 {
+	if rep.PreRestore != "" || !strings.HasPrefix(rep.LoginsFrom, "kept from the backup") || len(rep.LoginsKept) != 4 || len(rep.NotRestored) != 0 ||
+		rep.SignInsKept {
 		t.Fatalf("report %+v", rep)
 	}
 	for _, name := range []string{receiptKeysName, keysSecretName} {
@@ -720,6 +724,13 @@ func testRestoreIntoAnEmptyDataDirectory(t *testing.T, format int) {
 	}
 	if _, hash, state, _ := loginOf(t, filepath.Join(c.dir, databaseName), fx.ids["carol"]); hash != "hash-carol" || state != "active" {
 		t.Fatal("a backup login was not kept")
+	}
+	// A new folder knows no access removal since the backup: every device
+	// and browser signs in again.
+	for name, tok := range fx.tokens {
+		if tokenWorks(t, s, tok) {
+			t.Errorf("%s's token survived a restore into a new folder", name)
+		}
 	}
 	assertSettled(t, s)
 }

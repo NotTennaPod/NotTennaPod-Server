@@ -4,8 +4,10 @@
 // keys, as a restore checks a backup (every fact against its signed receipt,
 // every receipt's and decision's MAC, and every sealed value); verifies every
 // account's log digest chain; and runs the rebuild invariant (PROTOCOL §6.11,
-// rebuildtest.Check) for every account: rebuilding the account from its
-// archive reproduces its published records and its derived state. A client
+// rebuildtest.CheckOlderArchive) for every account: rebuilding the account
+// from its archive reproduces its published records and its derived state.
+// Only the identity evidence an older server's fetches recorded without
+// listing it (rows a rebuild cannot derive) is tolerated, and counted. A client
 // can look right while the server's derived state has drifted; the witness
 // catches that before a person meets it weeks later. It says nothing about a
 // phone's files or Keychain.
@@ -67,6 +69,10 @@ type Account struct {
 	ID, Username string
 	Commits      int64    // the log's head
 	Log          []string // what the rebuild invariant reported when it held
+	// UnarchivedEvidence is how many evidence rows an older server's fetches
+	// recorded without listing them, which the rebuild left out of its
+	// comparison (rebuildtest.CheckOlderArchive).
+	UnarchivedEvidence int
 }
 
 // Result is what the witness found.
@@ -153,7 +159,8 @@ func Verify(t testing.TB, dataDir string) Result {
 		if err := store.VerifyChain(ctx, id); err != nil {
 			problem(CheckChain, err.Error())
 		}
-		errs, logs := rebuild(t, svc, id)
+		errs, logs, tolerated := rebuild(t, svc, id)
+		acct.UnarchivedEvidence = tolerated
 		for _, e := range errs {
 			problem(CheckRebuild, strings.TrimPrefix(e, "rebuild invariant: "))
 		}
@@ -200,8 +207,9 @@ func secretsBox(dir string) (*sealed.Box, error) {
 }
 
 // rebuild runs the rebuild invariant on one account and returns what it
-// reported: its failures, and its log when it held.
-func rebuild(t testing.TB, svc *protocol.Service, account string) (errs, logs []string) {
+// reported: its failures, its log when it held, and how many unarchived
+// evidence rows of older fetches it tolerated.
+func rebuild(t testing.TB, svc *protocol.Service, account string) (errs, logs []string, tolerated int) {
 	rec := &recorder{TB: t}
 	func() {
 		defer func() {
@@ -209,9 +217,9 @@ func rebuild(t testing.TB, svc *protocol.Service, account string) (errs, logs []
 				rec.errs = append(rec.errs, fmt.Sprintf("the rebuild panicked: %v\n%s", r, debug.Stack()))
 			}
 		}()
-		rebuildtest.Check(rec, svc, account)
+		tolerated = rebuildtest.CheckOlderArchive(rec, svc, account)
 	}()
-	return rec.errs, rec.logs
+	return rec.errs, rec.logs, tolerated
 }
 
 // errStop ends a check that called FailNow on the recorder.

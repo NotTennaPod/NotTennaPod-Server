@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -38,17 +40,60 @@ var (
 var errCrashed = errors.New("storage: simulated crash")
 
 type restoreState struct {
-	Version             int              `json:"version"`
-	ServerID            string           `json:"server_id"`
-	EpochHighWater      int64            `json:"epoch_high_water"`
-	Incarnation         string           `json:"incarnation"`
-	NextIncarnation     string           `json:"next_incarnation,omitempty"`
-	DBFile              *fileIdentity    `json:"db_file,omitempty"`
-	AuthRevision        int64            `json:"auth_revision"`
-	PendingAuthRevision int64            `json:"pending_auth_revision,omitempty"`
-	Restore             *restoreProgress `json:"restore,omitempty"`
-	KeysExportedAt      int64            `json:"keys_exported_at"`
+	Version         int           `json:"version"`
+	ServerID        string        `json:"server_id"`
+	EpochHighWater  int64         `json:"epoch_high_water"`
+	Incarnation     string        `json:"incarnation"`
+	NextIncarnation string        `json:"next_incarnation,omitempty"`
+	DBFile          *fileIdentity `json:"db_file,omitempty"`
+	// Heads is every account's log head as last committed (PROTOCOL
+	// §11.3), by account ID; nil in metadata written before heads were
+	// recorded.
+	Heads               map[string]logHead `json:"heads"`
+	AuthRevision        int64              `json:"auth_revision"`
+	PendingAuthRevision int64              `json:"pending_auth_revision,omitempty"`
+	// AuthJournal lists the access removals by auth revision (PROTOCOL
+	// §11.3), so a transition removes exactly the credentials a database
+	// may have lost them for.
+	AuthJournal    *authJournal     `json:"auth_journal,omitempty"`
+	Restore        *restoreProgress `json:"restore,omitempty"`
+	KeysExportedAt int64            `json:"keys_exported_at"`
 }
+
+// logHead is an account's log head as restore-state.json records it: a
+// database that holds this commit (the same seq and digest) at this epoch or
+// later lost nothing of the account (PROTOCOL §11.3).
+type logHead struct {
+	LogID  string `json:"log_id"`
+	Epoch  int64  `json:"epoch"`
+	Seq    int64  `json:"seq"`
+	Digest string `json:"digest"` // lowercase hex
+}
+
+// authJournal is the access-removal journal (PROTOCOL §11.3). Every auth
+// revision above From that removed access has its entries here, written in
+// the same metadata write as the pending revision, before its transaction
+// commits. Revisions at or below From are not covered.
+type authJournal struct {
+	From    int64       `json:"from"`
+	Entries []authEntry `json:"entries"`
+}
+
+// authEntry is one access removal: every credential of the server (All),
+// one credential (Hash), the credentials bound to an installation (Install,
+// of Kind when set), or every credential of an account (Account alone).
+type authEntry struct {
+	Revision int64  `json:"revision"`
+	All      bool   `json:"all,omitempty"`
+	Account  string `json:"account,omitempty"`
+	Install  string `json:"install,omitempty"`
+	Kind     string `json:"kind,omitempty"`
+	Hash     string `json:"hash,omitempty"` // lowercase hex
+}
+
+// authJournalEntries bounds the journal: the oldest revisions go first, and
+// From rises past them.
+const authJournalEntries = 256
 
 // restoreProgress is a restore procedure in progress (PROTOCOL §11.3). Everything a resumed
 // run needs to reach the same result is fixed when the restore starts or when
@@ -63,12 +108,28 @@ type restoreProgress struct {
 	Epoch        int64          `json:"epoch,omitempty"`
 	AuthRevision int64          `json:"auth_revision,omitempty"`
 	Report       *RestoreReport `json:"report,omitempty"`
+	// NewMetadata: the restore made restore-state.json, so it knows no
+	// access removal since the backup and every device signs in again.
+	NewMetadata bool `json:"new_metadata,omitempty"`
 }
 
-// fileIdentity is the database file's device and inode (PROTOCOL §11.3).
+// fileIdentity is the database file's identity (PROTOCOL §11.3): its inode
+// and, where the filesystem records one, its birth time (nanoseconds since
+// the epoch; 0 where unknown). The device number is kept as read, but never
+// compared across starts: btrfs subvolumes, Docker's shared folders and
+// other filesystems give the same file another device number after a reboot
+// or remount. A restore-state.json written before the birth time has only
+// the device and inode, and is compared by its inode.
 type fileIdentity struct {
-	Dev uint64 `json:"dev"`
-	Ino uint64 `json:"ino"`
+	Dev   uint64 `json:"dev"`
+	Ino   uint64 `json:"ino"`
+	Birth int64  `json:"birth,omitempty"`
+}
+
+// sameFile reports whether two identities, read at different starts, name the
+// same file: the same inode, and the same birth time where both have one.
+func (a fileIdentity) sameFile(b fileIdentity) bool {
+	return a.Ino == b.Ino && (a.Birth == 0 || b.Birth == 0 || a.Birth == b.Birth)
 }
 
 func identityOf(path string) (fileIdentity, error) {
@@ -80,7 +141,7 @@ func identityOf(path string) (fileIdentity, error) {
 	if !ok {
 		return fileIdentity{}, fmt.Errorf("storage: no file identity for %s", path)
 	}
-	return fileIdentity{Dev: uint64(st.Dev), Ino: uint64(st.Ino)}, nil
+	return fileIdentity{Dev: uint64(st.Dev), Ino: uint64(st.Ino), Birth: birthTime(path, st)}, nil
 }
 
 func (st *restoreState) clone() *restoreState {
@@ -88,6 +149,13 @@ func (st *restoreState) clone() *restoreState {
 	if st.DBFile != nil {
 		id := *st.DBFile
 		c.DBFile = &id
+	}
+	if st.Heads != nil {
+		c.Heads = maps.Clone(st.Heads)
+	}
+	if st.AuthJournal != nil {
+		j := authJournal{From: st.AuthJournal.From, Entries: slices.Clone(st.AuthJournal.Entries)}
+		c.AuthJournal = &j
 	}
 	if st.Restore != nil {
 		p := *st.Restore
@@ -105,6 +173,10 @@ type metaFile struct {
 	mu      sync.Mutex
 	st      *restoreState // nil while no file exists and none is being created
 	crashed atomic.Bool
+	// headsGen is the write transaction whose heads st.Heads holds
+	// (Store.writeGen): an earlier one's, finishing later, never replaces
+	// them.
+	headsGen uint64
 }
 
 // loadMeta reads restore-state.json (nil state when missing) and removes
@@ -149,16 +221,51 @@ func (m *metaFile) update(phase string, fn func(st *restoreState)) error {
 	return m.updateIf(phase, func(st *restoreState) bool { fn(st); return true })
 }
 
+// updateFencing is update that also takes the heads record for write
+// transaction gen, in the same step: a heads write of an earlier
+// transaction, finishing later, can no longer replace what fn changed in it.
+func (m *metaFile) updateFencing(phase string, gen uint64, fn func(st *restoreState)) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.updateHeadsLocked(phase, 0, nil, func(st *restoreState) bool { fn(st); return true }); err != nil {
+		return err
+	}
+	if gen > m.headsGen {
+		m.headsGen = gen
+	}
+	return nil
+}
+
 // updateIf is update for a change that may turn out unnecessary: nothing is
 // written when fn returns false.
 func (m *metaFile) updateIf(phase string, fn func(st *restoreState) bool) error {
+	return m.updateHeads(phase, 0, nil, fn)
+}
+
+// updateHeads is updateIf that also records heads, read by write
+// transaction gen, unless a later transaction's are recorded already. fn
+// may be nil.
+func (m *metaFile) updateHeads(phase string, gen uint64, heads map[string]logHead, fn func(st *restoreState) bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.updateHeadsLocked(phase, gen, heads, fn)
+}
+
+// updateHeadsLocked is updateHeads with m.mu held.
+func (m *metaFile) updateHeadsLocked(phase string, gen uint64, heads map[string]logHead, fn func(st *restoreState) bool) error {
 	next := &restoreState{Version: 1}
 	if m.st != nil {
 		next = m.st.clone()
 	}
-	if !fn(next) {
+	changed := fn != nil && fn(next)
+	newer := heads != nil && gen > m.headsGen
+	if newer && !maps.Equal(next.Heads, heads) {
+		next.Heads, changed = maps.Clone(heads), true
+	}
+	if !changed {
+		if newer && m.st != nil {
+			m.headsGen = gen
+		}
 		return nil
 	}
 	if next.ServerID == "" {
@@ -168,6 +275,9 @@ func (m *metaFile) updateIf(phase string, fn func(st *restoreState) bool) error 
 		return err
 	}
 	m.st = next
+	if newer {
+		m.headsGen = gen
+	}
 	return nil
 }
 

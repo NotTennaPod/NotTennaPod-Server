@@ -357,13 +357,13 @@ func TestEachCaptureTriggerStamps(t *testing.T) {
 		{name: "node shared by two podcasts moved", trigger: "node_order_update", change: func(a *AccountTx) error {
 			return exec(a, `UPDATE node_order SET rank = rank + 1 WHERE account_id = ? AND node_id = 'n:2'`)
 		}, want: entities(pod("p:2"), pod("p:3"))},
-		{name: "creating nodes renumbered", trigger: "node_order_update", change: func(a *AccountTx) error {
+		{name: "creating nodes respaced", trigger: "node_order_update", change: func(a *AccountTx) error {
 			// Nodes that each land right after the anchor halve one gap until
-			// it is exhausted: the account's ranks are renumbered.
+			// it is used up: the nodes around it are respaced.
 			before := rank(a, "n:0")
 			for i := 0; rank(a, "n:0") == before; i++ {
 				if i == 64 {
-					return errors.New("no renumbering")
+					return errors.New("no respacing")
 				}
 				if err := a.InsertNode(fmt.Sprintf("k:%04d", 9999-i), "fact", 1, []string{"n:anchor"}); err != nil {
 					return err
@@ -552,7 +552,7 @@ func pickRecord(r *rand.Rand, m map[[3]string][2]string) ([3]string, bool) {
 const (
 	callExact = iota // one statement that changes view inputs: it stamps exactly what it changed
 	callNoop         // changes no view input: no stamp and no tick
-	callNodes        // places a node, perhaps renumbering: stamps at least what changed, podcasts only
+	callNodes        // places a node, perhaps respacing: stamps at least what changed, podcasts only
 )
 
 type capCall struct {
@@ -734,7 +734,7 @@ var capCalls = []capCall{
 		return true, a.InsertNode(fmt.Sprintf("x:%04d", n), "fact", int64(10+r.IntN(90)), nil)
 	}},
 	{"node.crowd", callNodes, func(a *AccountTx, st *capState, r *rand.Rand, n int) (bool, error) {
-		// Right after the anchor, each halving one gap: renumbering, now and then.
+		// Right after the anchor, each halving one gap: respacing, now and then.
 		for i := range 4 {
 			if err := a.InsertNode(fmt.Sprintf("k:%06d", 999999-4*n-i), "fact", 1, []string{"n:anchor"}); err != nil {
 				return true, err
@@ -769,10 +769,10 @@ func TestCaptureIsExactThroughTheWriters(t *testing.T) {
 					t.Errorf("only %d %s calls", run.bins[c.name], c.name)
 				}
 			}
-			if run.renumbered == 0 || run.rolledBack == 0 {
-				t.Errorf("%d renumberings, %d rollbacks", run.renumbered, run.rolledBack)
+			if run.respaced == 0 || run.rolledBack == 0 {
+				t.Errorf("%d respacings, %d rollbacks", run.respaced, run.rolledBack)
 			}
-			t.Logf("calls %v; %d renumberings; %d rollbacks", run.bins, run.renumbered, run.rolledBack)
+			t.Logf("calls %v; %d respacings; %d rollbacks", run.bins, run.respaced, run.rolledBack)
 		})
 	}
 }
@@ -792,9 +792,9 @@ func TestCaptureRandomWriterReplays(t *testing.T) {
 }
 
 type captureRun struct {
-	trace                  []string // each applied call and the entities it changed
-	bins                   map[string]int
-	renumbered, rolledBack int
+	trace                []string // each applied call and the entities it changed
+	bins                 map[string]int
+	respaced, rolledBack int
 }
 
 // runCaptureSequence runs the random writer for a seed, checking capture
@@ -874,7 +874,7 @@ func runCaptureSequence(t *testing.T, seed uint64, txs int, check bool) (run cap
 				case callNodes:
 					moved := !maps.Equal(ranks, nodeRanksWithout(nodeRanks(t, tx, account), ranks))
 					if moved {
-						run.renumbered++
+						run.respaced++
 					}
 					if !subset(changed, stamped) {
 						t.Fatalf("tx %d %s: inputs of %v changed, stamped %v", i, call.name, changed, stamped)

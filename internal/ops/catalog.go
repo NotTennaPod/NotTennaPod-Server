@@ -3,6 +3,7 @@ package ops
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -343,6 +344,16 @@ func (observeOp) Apply(ctx *protocol.ApplyContext, f *protocol.Fact) (protocol.O
 		passing = append(passing, pass{it, ev, kfam, counts})
 	}
 	aliased := false
+	// The survivors whose contributions a merge walk redirected an item into:
+	// placed once, after every item (placeAll is a function of the identity
+	// state, so one placement after the last item is the placement after each).
+	var placing []string
+	place := func(p string) error {
+		if !slices.Contains(placing, p) {
+			placing = append(placing, p)
+		}
+		return nil
+	}
 	for _, x := range passing {
 		ref, e := x.it.ref, x.it.ref.EpisodeID
 		v := newView(ctx)
@@ -367,7 +378,7 @@ func (observeOp) Apply(ctx *protocol.ApplyContext, f *protocol.Fact) (protocol.O
 			aliased = aliased || a
 		}
 		if pr != o.podcast {
-			if err := walkMerges(ctx, e, o.podcast, ref.Occurrence, f.OpID); err != nil {
+			if err := walkMerges(ctx, e, o.podcast, ref.Occurrence, f.OpID, place); err != nil {
 				return protocol.Outcome{}, err
 			}
 		}
@@ -389,7 +400,12 @@ func (observeOp) Apply(ctx *protocol.ApplyContext, f *protocol.Fact) (protocol.O
 	if aliased {
 		// A registration added a lookup alias: every contribution goes where it
 		// routes now.
-		if err := placeAll(ctx, f.OpID, pr); err != nil {
+		if !slices.Contains(placing, pr) {
+			placing = append(placing, pr)
+		}
+	}
+	if len(placing) > 0 {
+		if err := placeAll(ctx, f.OpID, placing...); err != nil {
 			return protocol.Outcome{}, err
 		}
 	}
@@ -549,7 +565,15 @@ func noteCatalogItem(ctx *protocol.ApplyContext, ref EpisodeRef, fieldValues map
 		if err := acct.AddEpisode(ref.EpisodeID, ref.PodcastID, string(occ), node); err != nil {
 			return false, err
 		}
-		if err := ctx.PublishRecord("episode", ref.EpisodeID, "identity", map[string]any{"podcast_id": ref.PodcastID, "occurrence": ref.Occurrence}); err != nil {
+		// Its identity names the end of its podcast's merge chain: the
+		// survivor, when a podcast merge recovered with a smaller rank merged
+		// the podcast away before this fetch (PROTOCOL §6.11).
+		v := newView(ctx)
+		top := v.podcastRoot(ref.PodcastID)
+		if v.err != nil {
+			return false, v.err
+		}
+		if err := ctx.PublishRecord("episode", ref.EpisodeID, "identity", map[string]any{"podcast_id": top, "occurrence": ref.Occurrence}); err != nil {
 			return false, err
 		}
 	}
@@ -986,14 +1010,23 @@ const refreshPartSize = 200
 // inputs {podcast_id, refresh_id, part, outcome (success, failure or
 // re-parse), generation_id (the generation the fetch started under, else the
 // podcast's latest; null for a re-parse), fetch_time}; result {status?,
-// population? (true), feed? ({base, fields}), items: [{episode_id,
-// occurrence, base, fields}]}. Part 0 holds the status, the population
-// marker, the feed record and the first refreshPartSize changed items, and
-// exists whenever anything is written: admissions and the move depend on it.
+// population? (true), feed? ({base, fields}), seen?, evidence?, items:
+// [{episode_id, occurrence, base, fields}]}. Part 0 holds the status, the
+// population marker, the feed record and the first refreshPartSize changed
+// items, and exists whenever anything is written: admissions and the move
+// depend on it. seen and evidence are in the parts written once the items are
+// derived, at most refreshPartSize of each per part, with parts of no items
+// written for what the item parts do not hold.
 func ApplyServerFetch(ctx *protocol.ApplyContext, x ServerFetch) error {
 	acct := ctx.Account
 	if exists, err := acct.PodcastExists(x.PodcastID); err != nil || !exists {
 		return err
+	}
+	// A merged-away podcast keeps only its subscription record and is fetched
+	// as its survivor (PROTOCOL §9.7): a fetch that started before the merge
+	// writes nothing, so only the survivor's fetches record its evidence.
+	if v := newView(ctx); v.podcastMerge(x.PodcastID) != nil || v.err != nil {
+		return v.err
 	}
 	feedFields, items := x.records()
 	if x.MetadataOnly && len(items) > 0 {
@@ -1146,6 +1179,7 @@ func ApplyServerFetch(ctx *protocol.ApplyContext, x ServerFetch) error {
 	// identity decision; the items then follow in parts 1, ….
 	fitems := fetchItems(items)
 	derived := make([]string, len(items))
+	var fresh []bool // the items whose evidence this fetch recorded first
 	if parsed {
 		before := func() error {
 			_, err := w.part0Now()
@@ -1161,7 +1195,7 @@ func ApplyServerFetch(ctx *protocol.ApplyContext, x ServerFetch) error {
 		// items.
 		newEvidence := false
 		if full {
-			fresh := make([]bool, len(fitems))
+			fresh = make([]bool, len(fitems))
 			for i, it := range fitems {
 				if !it.ok {
 					continue
@@ -1250,6 +1284,21 @@ func ApplyServerFetch(ctx *protocol.ApplyContext, x ServerFetch) error {
 			changed = append(changed, k)
 		}
 	}
+	// The evidence this fetch recorded that no item record it writes carries
+	// (a repeated item, an item of another podcast's episode, an unchanged
+	// record under a new occurrence) is listed with the items' derivation,
+	// so a rebuild or recovery records the same evidence (PROTOCOL §9.7).
+	if full {
+		carried := map[occurrenceKey]bool{}
+		for _, c := range changed {
+			carried[occurrenceOf(c.ref.Occurrence).key()] = true
+		}
+		for i, it := range fitems {
+			if fresh[i] && !carried[it.o.key()] {
+				w.evidence = append(w.evidence, map[string]any{"episode_id": derived[i], "occurrence": it.it.Occurrence})
+			}
+		}
+	}
 	// The server's own discoveries (PROTOCOL §9.4), decided before anything is written:
 	// items new to the server's fetch history, or that it knew as
 	// catalog-only and that now have an enclosure, under Android's date rule
@@ -1310,12 +1359,12 @@ func ApplyServerFetch(ctx *protocol.ApplyContext, x ServerFetch) error {
 		}
 		sort.Strings(w.seen)
 	}
-	w.seenReady = true
+	w.derivedReady = true
 	if full && x.Activity != nil {
 		x.Activity(FetchActivity{ItemRecords: len(changed), NewToServer: len(w.seen), Admitted: len(candidates)})
 	}
 	write := w.part0 != "" || w.feed != nil || len(changed) > 0 || firstPopulation || len(candidates) > 0 || moveRefresh ||
-		len(aliases) > 0 || mergeWith != "" || (x.Status != nil && !x.Reparse) || len(w.seen) > 0
+		len(aliases) > 0 || mergeWith != "" || (x.Status != nil && !x.Reparse) || w.derivedPending()
 	if !write && !parsed {
 		return nil
 	}
@@ -1323,7 +1372,7 @@ func ApplyServerFetch(ctx *protocol.ApplyContext, x ServerFetch) error {
 		if err := w.writeItems(changed); err != nil {
 			return err
 		}
-		if len(w.seen) > 0 && !w.seenDone {
+		for w.derivedPending() {
 			if _, err := w.part(nil); err != nil {
 				return err
 			}
@@ -1455,20 +1504,27 @@ type keptItem struct {
 
 // refreshParts writes one fetch's catalog.refresh parts.
 type refreshParts struct {
-	ctx        *protocol.ApplyContext
-	x          ServerFetch
-	outcome    string
-	generation string // inputs.generation_id ("" for null: a re-parse)
-	creating   string // the podcast's identity node
-	status     map[string]any
-	population bool
-	feed       map[string]any    // the changed feed record (part 0)
-	n          int               // the next part
-	part0      string            // part 0's decision ID once written
-	itemPart   map[string]string // episode → the part holding its record
-	seen       []string          // episodes whose server history this fetch changes without a record
-	seenDone   bool              // a part carries seen
-	seenReady  bool              // seen is computed (the items are derived)
+	ctx          *protocol.ApplyContext
+	x            ServerFetch
+	outcome      string
+	generation   string // inputs.generation_id ("" for null: a re-parse)
+	creating     string // the podcast's identity node
+	status       map[string]any
+	population   bool
+	feed         map[string]any    // the changed feed record (part 0)
+	n            int               // the next part
+	part0        string            // part 0's decision ID once written
+	itemPart     map[string]string // episode → the part holding its record
+	seen         []string          // episodes whose server history this fetch changes without a record
+	evidence     []any             // the evidence no written record carries: {episode_id, occurrence}
+	seenAt       int               // seen[:seenAt] is in a written part
+	evidenceAt   int               // evidence[:evidenceAt] is in a written part
+	derivedReady bool              // seen and evidence are computed (the items are derived)
+}
+
+// derivedPending reports whether some of seen or evidence still needs a part.
+func (w *refreshParts) derivedPending() bool {
+	return w.seenAt < len(w.seen) || w.evidenceAt < len(w.evidence)
 }
 
 // part0Now is part 0, written now (without items) if it is not yet.
@@ -1527,16 +1583,23 @@ func (w *refreshParts) part(chunk []keptItem) (string, error) {
 			result["feed"] = map[string]any{"base": base("feed"), "fields": w.feed}
 		}
 	}
-	// seen goes in the first part written once the items are derived: part
-	// 0, or the next part when part 0 was written earlier for identity
-	// evidence.
-	if len(w.seen) > 0 && !w.seenDone && w.seenReady {
-		list := make([]any, len(w.seen))
-		for i, id := range w.seen {
-			list[i] = id
+	// seen and evidence go in the parts written once the items are derived
+	// (from part 0, or from the next part when part 0 was written earlier for
+	// identity evidence), at most refreshPartSize of each per part, so no
+	// part outgrows a request or a page.
+	if w.derivedReady && w.derivedPending() {
+		if n := min(len(w.seen)-w.seenAt, refreshPartSize); n > 0 {
+			list := make([]any, n)
+			for i, id := range w.seen[w.seenAt : w.seenAt+n] {
+				list[i] = id
+			}
+			result["seen"] = list
+			w.seenAt += n
 		}
-		result["seen"] = list
-		w.seenDone = true
+		if n := min(len(w.evidence)-w.evidenceAt, refreshPartSize); n > 0 {
+			result["evidence"] = w.evidence[w.evidenceAt : w.evidenceAt+n]
+			w.evidenceAt += n
+		}
 	}
 	list := make([]any, len(chunk))
 	for i, c := range chunk {

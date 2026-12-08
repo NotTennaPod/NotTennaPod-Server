@@ -12,8 +12,8 @@ import (
 )
 
 // Ranks kept by InsertNode equal contract.CausalOrder after every insertion,
-// including insertions that exhaust a gap and force renumbering.
-func TestRanksFollowCausalOrderIncludingRenumbering(t *testing.T) {
+// including insertions that use up a gap and force a respacing.
+func TestRanksFollowCausalOrderIncludingRespacing(t *testing.T) {
 	ctx := context.Background()
 	s := openTest(t, config{dataDir: t.TempDir()})
 	ids := createAccounts(t, s, 1)
@@ -42,7 +42,7 @@ func TestRanksFollowCausalOrderIncludingRenumbering(t *testing.T) {
 	insert("a", 0, nil)
 	insert("z", 100, nil)
 	// 40 nodes that each land right after "a" (decreasing IDs, same time) halve
-	// the same gap until it is exhausted, forcing renumbering.
+	// the same gap until it is used up, forcing a respacing.
 	for i := 0; i < 40; i++ {
 		insert(fmt.Sprintf("m%03d", 999-i), 1, []string{"a"})
 		check(fmt.Sprintf("gap insertion %d", i))

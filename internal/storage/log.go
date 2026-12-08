@@ -55,6 +55,8 @@ type AccountTx struct {
 	id       string
 	next     *Revision
 	appended bool
+	// What this transaction created (CreatedPodcasts, CreatedGenerations).
+	createdPodcasts, createdGenerations []string
 }
 
 // AccountReader is an account's view of a read transaction.

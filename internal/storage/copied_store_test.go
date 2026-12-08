@@ -12,8 +12,8 @@ import (
 // start as a restored database (the test helper viewstest.NewDataDir relies
 // on it): the database says it had restore metadata, so the store moves the
 // copy to a new timeline once, and the copy's next start is a plain restart.
-// With its metadata copied too, the copy is a restore because the database
-// file was replaced.
+// With its metadata copied too, the copy holds every head the metadata
+// recorded, so it is the same database in another file: not a restore.
 func TestACopiedStoreStartsAsARestore(t *testing.T) {
 	ctx := context.Background()
 	template := filepath.Join(t.TempDir(), "template")
@@ -69,7 +69,7 @@ func TestACopiedStoreStartsAsARestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if s.restoredBecause != "the database file was replaced" {
-		t.Fatalf("a copy with its metadata: restored because %q, want the replaced file", s.restoredBecause)
+	if s.restoredBecause != "" {
+		t.Fatalf("an identical copy with its metadata: restored because %q", s.restoredBecause)
 	}
 }

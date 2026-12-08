@@ -31,6 +31,22 @@ func (o occurrence) row() storage.Occurrence {
 	return storage.Occurrence{GUID: o.guid, Enclosure: o.enclosure, PubDate: o.pub}
 }
 
+// occurrenceKey identifies an occurrence: GUID, enclosure and publication
+// time (or none).
+type occurrenceKey struct {
+	guid, enclosure string
+	dated           bool
+	pub             int64
+}
+
+func (o occurrence) key() occurrenceKey {
+	k := occurrenceKey{guid: o.guid, enclosure: o.enclosure}
+	if o.pub != nil {
+		k.dated, k.pub = true, *o.pub
+	}
+	return k
+}
+
 // occurrenceOf reads an occurrence object's evidence: its guid,
 // enclosure_url and publication_time members (k and v are not evidence).
 func occurrenceOf(o map[string]any) occurrence {
@@ -1833,8 +1849,10 @@ func settleMerged(ctx *protocol.ApplyContext) error {
 // walkMerges: through each podcast merge of a chain, the episode a reference
 // to a merged-away podcast reaches at each survivor is registered (if new)
 // and the previous one redirected to it, whether or not the merge had seen
-// the episode.
-func walkMerges(ctx *protocol.ApplyContext, e, p string, occ map[string]any, node string) error {
+// the episode. place is called with each survivor whose contributions must
+// then be placed again (placeAll); a caller may place them at once or, for
+// many references in one fact, once after all of them.
+func walkMerges(ctx *protocol.ApplyContext, e, p string, occ map[string]any, node string, place func(podcast string) error) error {
 	o, kfam := occurrenceOf(occ), guidKind(occ)
 	seen := map[string]bool{}
 	for !seen[p] {
@@ -1861,7 +1879,7 @@ func walkMerges(ctx *protocol.ApplyContext, e, p string, occ map[string]any, nod
 			if err := mergeEpisode(ctx, m.Into, e, next, node); err != nil {
 				return err
 			}
-			if err := placeAll(ctx, node, m.Into); err != nil {
+			if err := place(m.Into); err != nil {
 				return err
 			}
 		}

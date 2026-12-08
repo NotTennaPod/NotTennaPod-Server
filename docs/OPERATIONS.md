@@ -66,7 +66,7 @@ docker exec -it nottennapod nottennapod-server restore --from /config/backups/da
 
 The command stops the server, restores, and starts it again ([Commands](#commands)); onto a new machine, restore before the first start ([Restoring onto an empty `/config`](#restoring-onto-an-empty-config)).
 
-The restore verifies the backup's signature and every key first and changes nothing if anything fails. It keeps the previous database as `nottennapod.db.pre-restore-<time>`, carries current logins forward, and reports what it restored. Afterwards every device is asked to sign in again and then recovers what the backup lacked; nothing on the phones is lost. Accounts created after the backup are not in it.
+The restore verifies the backup's signature and every key first and changes nothing if anything fails. It keeps the previous database as `nottennapod.db.pre-restore-<time>`, carries current logins forward, and reports what it restored. Afterwards phones and browsers stay signed in, except those signed out since the backup was made (a revoked device, a changed or reset password, a disabled, demoted or deleted account); onto a new machine, or from a backup older than the server's record of sign-outs (its latest 256), every one signs in again. Each phone then recovers what the backup lacked; nothing on the phones is lost. Accounts created after the backup are not in it.
 
 The kept databases (`nottennapod.db.pre-restore-*`, with any `-wal` and `-shm` beside them) stay in the data folder and are never deleted automatically; the service page shows how many there are and their size. Delete them yourself, with the server stopped, once the restored library is as you want it.
 
@@ -84,7 +84,7 @@ FFmpeg 8.0.x (for example Ubuntu 26.04's 8.0.1) logs a spurious Opus parser erro
 
 ## Checking a data directory
 
-`make acceptance-witness DATA=<dir>` checks a copy of a stopped server's data directory without writing to it: database integrity, the archive and sealed values authenticated with the directory's own keys, every account's log digest chain and the rebuild invariant.
+`make acceptance-witness DATA=<dir>` checks a copy of a stopped server's data directory without writing to it: database integrity, the archive and sealed values authenticated with the directory's own keys, every account's log digest chain and the rebuild invariant. A database written by a server whose fetches did not yet list every identity evidence row they recorded (a repeated item, for example) holds rows a rebuild cannot derive; the witness leaves only those out and reports how many per account, and fails on any other difference.
 
 ## Running in Docker
 
@@ -192,24 +192,28 @@ Put the backup and the key bundle in `<host-config-dir>/export` first, owned by 
 
 ### Moving a data directory into Docker
 
-A data directory of the server run directly moves into the container as it is. The copy needs no backup or key bundle, but the server sees that its database is a different file and treats the move as a restore: every account moves to a new epoch, every phone and browser must sign in again, and each phone then runs its recovery once. Nothing is lost.
+A data directory of the server run directly moves into the container as it is. The copy needs no backup or key bundle. The server checks the database's content, not its file: a copy that holds everything the server committed is not a restore, so phones and browsers stay signed in and nothing recovers. (A data directory last run by a release from before this check is compared by its file once, and the move is then treated as a restore: every account moves to a new epoch and each phone runs its recovery once. Nothing is lost.)
 
-1. Let every phone and browser finish syncing, so nothing waits to be sent. A phone's recovery then only confirms what it has: the copy holds everything it saw.
-2. Stop the server.
-3. Copy the stopped data directory to `<host-config-dir>/data` (`cp -a`, no links).
-4. Start the container; it fixes the ownership. Its log says the database was restored or rolled back.
-5. Sign in again on every phone and in every browser.
+1. Stop the server.
+2. Copy the stopped data directory to `<host-config-dir>/data` (`cp -a`, no links).
+3. Start the container; it fixes the ownership.
 
 Keep the old data directory until the phones have synced with the container.
 
 ### Updating and rolling back
 
-The new image runs the migrations at start; an older image refuses a migrated database. A migration that fails leaves the database as it was, and the server does not start. Migration 0030 refuses, before the database's schema or rows change, a database holding a server-resolved queue add (`queue.resolved_add`, which earlier servers made only for a client without the queue capability, and no NotTennaPod client is one; PROTOCOL §7.6). The previous image still runs such a database; a restore that would make one live is refused before it records anything, or, when an earlier image recorded it, before any of its remaining steps, so the earlier image can still finish it.
+The new image runs the migrations at start; an older image refuses a migrated database. A migration that fails leaves the database as it was, and the server does not start. Migration 0031 refuses, before the database's schema or rows change, a database holding a server-resolved queue add (`queue.resolved_add`, which earlier servers made only for a client without the queue capability, and no NotTennaPod client is one; PROTOCOL §7.6). The previous image still runs such a database; a restore that would make one live is refused before it records anything, or, when an earlier image recorded it, before any of its remaining steps, so the earlier image can still finish it.
 
 1. Before updating, take a backup from the service page and note the current tag.
 2. Pull or build the new image, then `docker compose up -d`. The service page shows the new version.
 
-To go back, stop the deployment first (`docker compose down`), run the old tag in a one-off container with `restore --from <that backup> --keys <keys-file>`, as above, and start the old tag. Keep the key bundle and its passphrase at hand. Devices sign in again and send what the backup lacked.
+To go back, stop the deployment first (`docker compose down`), run the old tag in a one-off container with `restore --from <that backup> --keys <keys-file>`, as above, and start the old tag. Keep the key bundle and its passphrase at hand. A release that keeps sign-ins across a restore signs in again only the devices signed out since the backup; an earlier release, which does not, signs every device and browser out. Every phone sends what the backup lacked.
+
+An older release refuses the fields of `/config/data/restore-state.json` it does not know once this release has started (`restore-state.json is damaged: json: unknown field "heads"`), for a restore as for a start. Before running such a release, with the server stopped:
+
+1. Remove `heads` and `auth_journal` from `/config/data/restore-state.json` (and, inside `restore` if a restore is unfinished, `new_metadata` and `report.sign_ins_kept`). For a release that does not know the birth time either (`unknown field "birth"`), also remove `db_file.birth`.
+2. For a release that does not know the birth time, if the host may have restarted since this release last started, also set `db_file.dev` to the database file's current device number (`stat -c %d /config/data/nottennapod.db`, in the container). Otherwise the older release, which compares the device number, takes the database for a restored one and signs every device out.
+3. Keep the file owned by `PUID`:`PGID`, mode 0600: edit it in the container as that user, or run `chown <PUID>:<PGID>` and `chmod 600` on it after editing it on the host. The server refuses a file that belongs to another user.
 
 ### Stopping
 

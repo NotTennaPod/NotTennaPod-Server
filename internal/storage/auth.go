@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -405,7 +406,7 @@ func (a *AccountTx) SetPassword(passwordHash string, keep []byte) error {
 	if n, _ := res.RowsAffected(); n != 1 {
 		return ErrNoAccount
 	}
-	a.w.markAuthChange()
+	a.w.markAuthChange(authEntry{Account: a.id})
 	_, err = tx.ExecContext(ctx, `DELETE FROM auth_tokens WHERE account_id = ? AND token_hash IS NOT ?`, a.id, keep)
 	return err
 }
@@ -422,7 +423,7 @@ func (a *AccountTx) RehashPassword(passwordHash string, version int64) error {
 // auth revision (PROTOCOL §11).
 func (a *AccountTx) SetAdmin(admin bool) error {
 	if !admin {
-		a.w.markAuthChange()
+		a.w.markAuthChange(authEntry{Account: a.id})
 	}
 	return a.execOne(`UPDATE account_logins SET is_admin = ? WHERE account_id = ?`, boolInt(admin), a.id)
 }
@@ -436,7 +437,7 @@ func (a *AccountTx) Rename(username, usernameKey string) error {
 // raises the auth revision (PROTOCOL §11).
 func (a *AccountTx) SetState(state string) error {
 	if state != "active" {
-		a.w.markAuthChange()
+		a.w.markAuthChange(authEntry{Account: a.id})
 	}
 	return a.execOne(`UPDATE accounts SET state = ? WHERE account_id = ?`, state, a.id)
 }
@@ -486,7 +487,7 @@ func (a *AccountTx) ResumeInstallation(installID string) error {
 // RevokeInstallation deletes the installation's credentials and records the
 // revocation; the row stays (PROTOCOL §5). It raises the auth revision (PROTOCOL §11).
 func (a *AccountTx) RevokeInstallation(installID string) error {
-	a.w.markAuthChange()
+	a.w.markAuthChange(authEntry{Account: a.id, Install: installID})
 	if err := a.execOne(`UPDATE installations SET revoked_at = COALESCE(revoked_at, ?) WHERE account_id = ? AND install_id = ?`,
 		a.w.nowMillis(), a.id, installID); err != nil {
 		return err
@@ -515,7 +516,7 @@ func (a *AccountTx) FinishSupersession(successor string) error {
 		}
 		// Revoking a superseded installation's credentials raises the auth
 		// revision (PROTOCOL §11).
-		a.w.markAuthChange()
+		a.w.markAuthChange(authEntry{Account: a.id, Install: inst.PendingPredecessor})
 		if err := a.DeleteInstallationCredentials(inst.PendingPredecessor); err != nil {
 			return err
 		}
@@ -584,21 +585,37 @@ func (a *AccountTx) DeleteCredential(hash []byte) error {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n > 0 {
-		a.w.markAuthChange()
+		a.w.markAuthChange(authEntry{Account: a.id, Hash: hex.EncodeToString(hash)})
 	}
 	return nil
 }
 
-// DeleteInstallationCredentials deletes every credential bound to the installation.
+// DeleteInstallationCredentials deletes every credential bound to the
+// installation. Deleting any is an access removal (signing in again on the
+// installation replaces its credential): journalled, so no restore brings
+// the replaced one back (PROTOCOL §11).
 func (a *AccountTx) DeleteInstallationCredentials(installID string) error {
-	_, err := a.w.tx.ExecContext(a.w.ctx, `DELETE FROM auth_tokens WHERE account_id = ? AND install_id = ?`, a.id, installID)
-	return err
+	res, err := a.w.tx.ExecContext(a.w.ctx, `DELETE FROM auth_tokens WHERE account_id = ? AND install_id = ?`, a.id, installID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n > 0 {
+		a.w.markAuthChangeOnce(authEntry{Account: a.id, Install: installID})
+	}
+	return nil
 }
 
-// DeleteInstallationCredentialsOfKind deletes the installation's credentials of one kind.
+// DeleteInstallationCredentialsOfKind deletes the installation's credentials
+// of one kind, journalled as DeleteInstallationCredentials is.
 func (a *AccountTx) DeleteInstallationCredentialsOfKind(installID, kind string) error {
-	_, err := a.w.tx.ExecContext(a.w.ctx, `DELETE FROM auth_tokens WHERE account_id = ? AND install_id = ? AND kind = ?`, a.id, installID, kind)
-	return err
+	res, err := a.w.tx.ExecContext(a.w.ctx, `DELETE FROM auth_tokens WHERE account_id = ? AND install_id = ? AND kind = ?`, a.id, installID, kind)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n > 0 {
+		a.w.markAuthChangeOnce(authEntry{Account: a.id, Install: installID, Kind: kind})
+	}
+	return nil
 }
 
 // DeleteExpiredWebSessions deletes the installation's web sessions that are
@@ -650,7 +667,7 @@ func (a *AccountTx) DeleteWebSessionsOnSupersessionPath(installID string) error 
 			return err
 		}
 		if n, _ := res.RowsAffected(); n > 0 {
-			a.w.markAuthChange()
+			a.w.markAuthChange(authEntry{Account: a.id, Install: next.InstallID, Kind: "web"})
 		}
 		seen[next.InstallID] = true
 		from = next

@@ -8,9 +8,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -320,6 +322,16 @@ func (b *commitBuilder) body() storage.CommitBody {
 }
 
 // Push runs one push in one write transaction (PROTOCOL §6.4).
+//
+// A push that archives, creates or opens what an entry held back by the
+// account's last recovery derivation waits for (storage/heldback.go)
+// derives the account again in recovery mode, in the push's own commit: the
+// held-back entry and everything that depends on it take effect, so the
+// account is what its whole archive's replay gives (PROTOCOL §6.11). An
+// account of at least StagingThreshold entries runs the push with that
+// derivation in a staging copy and publishes both together; the request is
+// answered within PushWait all the same (PushAnswered). Any other push
+// derives nothing and reads nothing for it.
 func (s *Service) Push(ctx context.Context, req PushRequest, authorize Authorize) (*PushResponse, error) {
 	keys, err := s.Store.ReceiptKeys(ctx)
 	if err != nil || len(keys) == 0 {
@@ -343,11 +355,71 @@ func (s *Service) Push(ctx context.Context, req PushRequest, authorize Authorize
 	if s.secretsPrepared != nil {
 		s.secretsPrepared()
 	}
+	release, err := s.enterPush(ctx, req.AccountID, req.InstallID)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	resp, derived, err := s.push(ctx, req, authorize, keys, secrets, receive, false)
+	if !errors.Is(err, errPushDerives) {
+		if derived {
+			pushDerivations.Add(1)
+		}
+		return resp, err
+	}
+	// The push lets a held-back entry take effect on an account large
+	// enough to derive in a staging copy: the push runs there with the
+	// derivation, and both are published together, with the push's
+	// transport state; the uploader is authorized again at publication.
+	check := func(tx *storage.WriteTx) error {
+		inst, err := authorize(tx)
+		if err != nil {
+			return err
+		}
+		if inst.InstallID != req.InstallID {
+			return protoErr(403, "forbidden", "install_id is not this credential's installation.")
+		}
+		return nil
+	}
+	staged, _, err := s.stagedFor(ctx, req.AccountID, req.InstallID, check, func(ss *Service) error {
+		var err error
+		resp, derived, err = ss.push(ctx, req, authorize, keys, secrets, receive, true)
+		return err
+	})
+	if !staged && err == nil {
+		resp, derived, err = s.push(ctx, req, authorize, keys, secrets, receive, true)
+	}
+	if err == nil && derived {
+		pushDerivations.Add(1)
+	}
+	return resp, err
+}
+
+// errPushDerives rolls back a push that lets a held-back entry take effect
+// on an account that may derive in a staging copy: Push runs it again with
+// the derivation, staged or in place.
+var errPushDerives = errors.New("protocol: the push derives the account")
+
+// pushDerivations counts the pushes that derived their account again.
+var pushDerivations atomic.Int64
+
+// PushDerivations returns how many committed pushes derived their account
+// again since the process started (a held-back entry took effect).
+func PushDerivations() int64 { return pushDerivations.Load() }
+
+// push runs a push's transaction, and reports whether it derived the
+// account again. derive derives it whether or not the push lets a held-back
+// entry take effect; otherwise a push that does, on a service that may
+// stage, answers errPushDerives, having changed nothing.
+func (s *Service) push(ctx context.Context, req PushRequest, authorize Authorize, keys []storage.ReceiptKey, secrets []preparedSecret,
+	receive int64, derive bool) (*PushResponse, bool, error) {
 	var resp *PushResponse
 	var finalHead storage.Head
 	var after *commitBuilder
-	err = s.Store.Write(ctx, func(tx *storage.WriteTx) error {
-		after = nil
+	var report RebuildReport
+	derived := false
+	err := s.Store.Write(ctx, func(tx *storage.WriteTx) error {
+		after, derived, report = nil, false, RebuildReport{}
 		inst, err := authorize(tx)
 		if err != nil {
 			return err
@@ -391,10 +463,37 @@ func (s *Service) Push(ctx context.Context, req PushRequest, authorize Authorize
 		if err := p.flushDirty(); err != nil {
 			return err
 		}
+		if !derive && p.unblocks() {
+			if s.stagingThreshold() >= 0 {
+				return errPushDerives
+			}
+			derive = true
+		}
+		if derive && len(p.b.slots) > 0 {
+			// The whole archive, this push's entries included, is derived
+			// again in recovery mode; the commit carries what changed.
+			recovered, err := acct.HasRecoveries()
+			if err != nil {
+				return err
+			}
+			if _, err := s.rebuildAccount(acct, req.AccountID, recovered, &report, p.b); err != nil {
+				return err
+			}
+			for _, rec := range report.Changed {
+				p.b.record(rec)
+			}
+			derived = true
+		}
 		if len(p.b.slots) > 0 {
 			if err := s.publishQueue(&ApplyContext{Account: acct, AccountID: req.AccountID, Namespace: namespace, NormalizedTime: receive,
-				ReceiveTime: receive, Revision: rev, commit: p.b, flush: p.flushDirty}, false, true); err != nil {
+				ReceiveTime: receive, Revision: rev, commit: p.b, flush: p.flushDirty}, derived, true); err != nil {
 				return err
+			}
+			if derived {
+				// The commit carries each changed record as it is stored now.
+				if err := settleRecords(acct, p.b); err != nil {
+					return err
+				}
 			}
 			if _, _, err := acct.AppendCommit(p.b.body()); err != nil {
 				return err
@@ -422,12 +521,44 @@ func (s *Service) Push(ctx context.Context, req PushRequest, authorize Authorize
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if after != nil {
 		after.runAfter(finalHead)
 	}
-	return resp, nil
+	if n := len(report.Mismatches); derived && n > 0 {
+		slog.Info("sync: a push derived the account again; replay results differ from receipts, the receipts decide",
+			"account", req.AccountID, "count", n, "first", report.Mismatches[:min(n, 3)])
+	}
+	return resp, derived, nil
+}
+
+// unblocks reports whether the push archived, created or opened what an
+// entry held back by the account's last recovery derivation waits for. It
+// reads only the store's memory (storage.AccountTx.HeldBackKept).
+func (p *pusher) unblocks() bool {
+	h, ok := p.acct.HeldBackKept()
+	if !ok {
+		return false
+	}
+	for _, id := range p.acct.CreatedPodcasts() {
+		if h.Podcasts[id] {
+			return true
+		}
+	}
+	for _, id := range p.acct.CreatedGenerations() {
+		if h.Generations[id] {
+			return true
+		}
+	}
+	for _, a := range p.b.accepted {
+		if f, _ := a["fact"].(map[string]any); f != nil {
+			if id, _ := f["op_id"].(string); h.Facts[id] {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // checkLineage applies PROTOCOL §6.4 lineage checks to a cursor and watermark.

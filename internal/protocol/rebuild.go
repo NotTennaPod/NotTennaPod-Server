@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sort"
 	"strings"
@@ -227,19 +228,9 @@ func (s *Service) rebuildAccount(acct *storage.AccountTx, accountID string, reco
 		if err := r.refoldAll(); err != nil {
 			return false, err
 		}
-		// The queue_position records: every scope's published key (from the
-		// archived layouts), no new layout (the caller's commit records it).
-		// The replay state carries over to the caller's commit.
-		rev, err := acct.NextRevision()
-		if err != nil {
+		if err := r.publishAll(b); err != nil {
 			return false, err
 		}
-		scratch := &commitBuilder{ids: map[string]bool{}, random: r, queueAll: true}
-		pc := &ApplyContext{Account: acct, AccountID: accountID, Namespace: namespace, Revision: rev, commit: scratch}
-		if err := s.publishQueue(pc, true, false); err != nil {
-			return false, err
-		}
-		b.queueTouched, b.queueAll, b.queueState = nil, false, scratch.queueState
 	}
 	lost, err := acct.RestoreSaved()
 	if err != nil {
@@ -254,7 +245,82 @@ func (s *Service) rebuildAccount(acct *storage.AccountTx, accountID string, reco
 	if err := acct.DropRebuildCopies(); err != nil {
 		return false, err
 	}
-	return complete, nil
+	if !recovery {
+		return complete, nil // only a recovery's replay holds anything back
+	}
+	// What the replay held back for good (storage/heldback.go): a push that
+	// creates it derives the account again.
+	return complete, acct.NoteHeldBack()
+}
+
+// rebuildSince derives a recovered account again from its rewind window's
+// base (storage.RewindToBase, PROTOCOL §6.11): the derived state is rewound
+// to what the restored database held, which is the replay of the archive up
+// to the base, and only the archive after the base (every entry lost or made
+// since the restore) is replayed, in recovery mode, as rebuildAccount
+// replays it; then the scopes whose contributions changed since the base are
+// refolded, the queue is published in full, and report.Changed is set to
+// the records that differ from the published ones. The caller has checked
+// that nothing it joined is at or before the base.
+func (s *Service) rebuildSince(acct *storage.AccountTx, accountID string, base storage.Revision, report *RebuildReport, b *commitBuilder) error {
+	acct.Uninterruptible()
+	namespace, err := acct.Namespace()
+	if err != nil {
+		return err
+	}
+	r := &rebuilder{s: s, acct: acct, accountID: accountID, namespace: namespace, report: report, recovery: true}
+	// A rewind that cannot set every row back (a constraint the restored
+	// rows and today's no longer satisfy together) changes nothing: the
+	// account is derived from its whole archive instead.
+	if err := acct.Savepoint("rewind"); err != nil {
+		return err
+	}
+	if err := acct.RewindToBase(base); err != nil {
+		if rerr := acct.RollbackTo("rewind"); rerr != nil {
+			return rerr
+		}
+		slog.Warn("recovery: the restored state cannot be rewound to; deriving the whole archive", "account", accountID, "error", err)
+		return errNotRewound
+	}
+	if err := acct.Release("rewind"); err != nil {
+		return err
+	}
+	positions, err := acct.FactPositionsAfter(base)
+	if err != nil {
+		return err
+	}
+	decisions, prior, err := acct.DecisionsAfter(base)
+	if err != nil {
+		return err
+	}
+	if err := r.index(positions, decisions, prior); err != nil {
+		return err
+	}
+	if _, err := r.replay(); err != nil {
+		return err
+	}
+	scopes, err := acct.RewindScopes()
+	if err != nil {
+		return err
+	}
+	if err := r.refold(scopes); err != nil {
+		return err
+	}
+	if err := r.publishAll(b); err != nil {
+		return err
+	}
+	if report.LostRows, err = acct.RewindRestoreSaved(); err != nil {
+		return err
+	}
+	changed, removed, err := acct.RewindRecordChanges()
+	if err != nil {
+		return err
+	}
+	report.Changed = recordChanges(changed, removed)
+	if err := acct.DropRebuildCopies(); err != nil {
+		return err
+	}
+	return acct.NoteHeldBack()
 }
 
 // beginRebuild marks a rebuild of the account as running until the returned
@@ -422,6 +488,15 @@ func (r *rebuilder) load() error {
 	if err != nil {
 		return err
 	}
+	return r.index(positions, decisions, nil)
+}
+
+// index lays out the entries to replay: the facts at positions and the
+// decisions, in receipt order. prior are decisions made before the replay
+// starts (up to a rewind's base) that compete with the replayed ones: they
+// are made already, and rank before them.
+func (r *rebuilder) index(positions []storage.FactPosition, decisions, prior []storage.DecisionRow) error {
+	var err error
 	if r.installs, err = r.acct.AcceptingInstallations(); err != nil {
 		return err
 	}
@@ -437,6 +512,16 @@ func (r *rebuilder) load() error {
 		r.entries = append(r.entries, &archiveEntry{epoch: p.Epoch, seq: p.Seq, index: p.Index, id: p.OpID})
 	}
 	r.bySubject = map[[2]string][]*archivedDecision{}
+	for _, row := range prior {
+		v, err := contract.DecodeJSON(row.Decision)
+		if err != nil {
+			return fmt.Errorf("protocol: rebuild: decision %s: %w", row.DecisionID, err)
+		}
+		obj, _ := v.(map[string]any)
+		d := &archivedDecision{row: row, obj: obj, consumed: true}
+		key := [2]string{row.DecisionType, row.Subject}
+		r.bySubject[key] = append(r.bySubject[key], d)
+	}
 	for _, row := range decisions {
 		v, err := contract.DecodeJSON(row.Decision)
 		if err != nil {
@@ -956,6 +1041,11 @@ func (r *rebuilder) refoldAll() error {
 	if err != nil {
 		return err
 	}
+	return r.refold(scopes)
+}
+
+// refold refolds the scopes once the archive is replayed.
+func (r *rebuilder) refold(scopes []string) error {
 	c := ApplyContext{Account: r.acct, AccountID: r.accountID, Namespace: r.namespace, Revision: r.last,
 		commit: &commitBuilder{ids: map[string]bool{}, random: r}}
 	for _, scope := range scopes {
@@ -963,6 +1053,24 @@ func (r *rebuilder) refoldAll() error {
 			return err
 		}
 	}
+	return nil
+}
+
+// publishAll publishes the queue_position records once the archive is
+// replayed: every scope's published key (from the archived layouts), no new
+// layout (the caller's commit records it). The replay state carries over to
+// the caller's commit b.
+func (r *rebuilder) publishAll(b *commitBuilder) error {
+	rev, err := r.acct.NextRevision()
+	if err != nil {
+		return err
+	}
+	scratch := &commitBuilder{ids: map[string]bool{}, random: r, queueAll: true}
+	pc := &ApplyContext{Account: r.acct, AccountID: r.accountID, Namespace: r.namespace, Revision: rev, commit: scratch}
+	if err := r.s.publishQueue(pc, true, false); err != nil {
+		return err
+	}
+	b.queueTouched, b.queueAll, b.queueState = nil, false, scratch.queueState
 	return nil
 }
 

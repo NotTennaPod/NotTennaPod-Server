@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -141,6 +142,47 @@ func replaceFile(t *testing.T, dir string, data []byte) {
 	}
 }
 
+// editIdentity changes the database file identity restore-state.json holds,
+// as a reboot (another device number), an earlier server (no birth time: the
+// earlier form, {dev, ino}) or a new file that took a freed inode number
+// would make it differ.
+func editIdentity(t *testing.T, dir string, edit func(*fileIdentity)) {
+	t.Helper()
+	path := filepath.Join(dir, stateName)
+	st := readState(t, dir)
+	if st == nil || st.DBFile == nil {
+		t.Fatal("no db_file in restore-state.json")
+	}
+	edit(st.DBFile)
+	out, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, out, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if st.DBFile.Birth == 0 && bytes.Contains(out, []byte(`"birth"`)) {
+		t.Fatalf("not the earlier form: %s", out)
+	}
+}
+
+// editState changes the stopped server's restore-state.json.
+func editState(t *testing.T, dir string, edit func(*restoreState)) {
+	t.Helper()
+	st := readState(t, dir)
+	if st == nil {
+		t.Fatal("no restore-state.json")
+	}
+	edit(st)
+	out, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, stateName), out, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // serverWithData opens a data directory with three accounts that have commits
 // at epoch 1 and one device token.
 func serverWithData(t *testing.T, dir string) (s *Store, ids []string, install string, token []byte) {
@@ -180,15 +222,18 @@ func TestStartupDetectionMatrix(t *testing.T) {
 	ctx := context.Background()
 	cases := []struct {
 		name, signal string // signal: the reason startup must give, alone
+		// signedOut: the transition signs the device out (its metadata
+		// cannot show that no access removal was lost)
+		signedOut bool
 		// prepare runs with the server open, then stops it and changes files;
 		// it returns whether the next start must detect a restore.
 		prepare func(t *testing.T, dir string, s *Store) bool
 	}{
-		{"a normal restart: no change", "", func(t *testing.T, dir string, s *Store) bool {
+		{"a normal restart: no change", "", false, func(t *testing.T, dir string, s *Store) bool {
 			s.Close()
 			return false
 		}},
-		{"a backup copied into place: detected (marker)", "it is a backup copy", func(t *testing.T, dir string, s *Store) bool {
+		{"a backup copied into place: detected (marker)", "it is a backup copy", false, func(t *testing.T, dir string, s *Store) bool {
 			info, err := s.Backup(ctx, t.TempDir())
 			if err != nil {
 				t.Fatal(err)
@@ -197,26 +242,68 @@ func TestStartupDetectionMatrix(t *testing.T) {
 			writeInPlace(t, dir, rawDatabaseOf(t, info.Path)) // same incarnation, same inode: only the marker tells
 			return true
 		}},
-		{"an older raw copy replacing the file: detected (file identity)", "the database file was replaced", func(t *testing.T, dir string, s *Store) bool {
+		{"an older raw copy replacing the file: detected (heads)", "it lacks commits the server made", false, func(t *testing.T, dir string, s *Store) bool {
 			data := rawCopy(t, s)
 			appendWithCallerRow(ctx, s, firstAccount(t, s))
 			s.Close()
-			replaceFile(t, dir, data) // same incarnation, no marker: only the inode tells
+			replaceFile(t, dir, data) // same incarnation, no marker: only the heads tell
 			return true
 		}},
-		{"an earlier incarnation's copy written over the file in place: detected (token)", "its incarnation is not the current one", func(t *testing.T, dir string, s *Store) bool {
+		{"an older raw copy written over the file in place: detected (heads)", "it lacks commits the server made", false, func(t *testing.T, dir string, s *Store) bool {
+			data := rawCopy(t, s)
+			appendWithCallerRow(ctx, s, firstAccount(t, s))
+			s.Close()
+			writeInPlace(t, dir, data) // same incarnation, same inode, no marker, no access removal
+			return true
+		}},
+		{"a copy from before an account was made: detected (heads)", "it lacks commits the server made", false, func(t *testing.T, dir string, s *Store) bool {
+			data := rawCopy(t, s)
+			createAccounts(t, s, 1)
+			s.Close()
+			writeInPlace(t, dir, data)
+			return true
+		}},
+		{"an identical copy in a new file (a moved or copied data folder): not detected", "", false, func(t *testing.T, dir string, s *Store) bool {
+			data := rawCopy(t, s)
+			s.Close()
+			replaceFile(t, dir, data)
+			return false
+		}},
+		{"an earlier incarnation's copy written over the file in place: detected (token)", "its incarnation is not the current one", false, func(t *testing.T, dir string, s *Store) bool {
 			data := rawCopy(t, s)
 			s.Close()
 			openTest(t, config{dataDir: dir}).Close() // a later incarnation
 			writeInPlace(t, dir, data)
 			return true
 		}},
-		{"metadata deleted: detected (flag)", "restore-state.json is missing although it existed", func(t *testing.T, dir string, s *Store) bool {
+		{"a reboot that gives the file another device number: not detected", "", false, func(t *testing.T, dir string, s *Store) bool {
+			s.Close()
+			editIdentity(t, dir, func(id *fileIdentity) { id.Dev++ })
+			return false
+		}},
+		{"metadata from before the birth time, with another device number: not detected", "", false, func(t *testing.T, dir string, s *Store) bool {
+			s.Close()
+			editIdentity(t, dir, func(id *fileIdentity) { id.Dev, id.Birth = id.Dev+7, 0 })
+			return false
+		}},
+		{"a new file with the old inode number and the same content: not detected", "", false, func(t *testing.T, dir string, s *Store) bool {
+			s.Close()
+			editIdentity(t, dir, func(id *fileIdentity) { id.Birth -= 1_000_000_000 })
+			return false
+		}},
+		{"metadata from before the heads, the file replaced: detected (file identity)", "the database file was replaced", false, func(t *testing.T, dir string, s *Store) bool {
+			data := rawCopy(t, s)
+			s.Close()
+			replaceFile(t, dir, data)
+			editState(t, dir, func(st *restoreState) { st.Heads = nil })
+			return true
+		}},
+		{"metadata deleted: detected (flag)", "restore-state.json is missing although it existed", true, func(t *testing.T, dir string, s *Store) bool {
 			s.Close()
 			os.Remove(filepath.Join(dir, stateName))
 			return true
 		}},
-		{"the same incarnation rolled back in place after a revocation: detected (auth revision)", "its auth revision is older than the server's", func(t *testing.T, dir string, s *Store) bool {
+		{"the same incarnation rolled back in place after a revocation: detected (auth revision)", "its auth revision is older than the server's", true, func(t *testing.T, dir string, s *Store) bool {
 			data := rawCopy(t, s)
 			account, install := tokenOf(t, s)
 			if err := revoke(s, account, install); err != nil {
@@ -248,8 +335,8 @@ func TestStartupDetectionMatrix(t *testing.T) {
 						t.Errorf("epoch %d, high-water mark before %d, now %d", e, metaBefore.EpochHighWater, st.EpochHighWater)
 					}
 				}
-				if tokenWorks(t, s2, token) {
-					t.Error("a token survived the transition")
+				if works := tokenWorks(t, s2, token); works == tc.signedOut {
+					t.Errorf("the token works after the transition: %v, want %v", works, !tc.signedOut)
 				}
 			} else if !tokenWorks(t, s2, token) {
 				t.Error("a normal restart lost a token")
@@ -309,6 +396,13 @@ func assertSettled(t *testing.T, s *Store) {
 		t.Errorf("file identity %v, want %v", st.DBFile, id)
 	case st.EpochHighWater < f.maxEpoch:
 		t.Errorf("high-water mark %d below epoch %d", st.EpochHighWater, f.maxEpoch)
+	}
+	heads, err := readHeads(context.Background(), s.reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(st.Heads, heads) {
+		t.Errorf("recorded heads %v, database %v", st.Heads, heads)
 	}
 }
 
@@ -371,7 +465,8 @@ func TestCrashInsideTheIncarnationWrite(t *testing.T) {
 // PROTOCOL §14: a crash at each phase of the auth revision write. A crash
 // before the pending revision is written, or after the commit, causes no
 // detection; a pending revision the database has not reached is a fence and
-// runs the transition, which keeps the revoked token dead in every case.
+// runs the transition, which keeps the revoked token dead in every case and
+// every other credential working.
 func TestCrashAtEachPhaseOfTheAuthRevision(t *testing.T) {
 	ctx := context.Background()
 	crash := errors.New("crash")
@@ -412,7 +507,7 @@ func TestCrashAtEachPhaseOfTheAuthRevision(t *testing.T) {
 			if !tc.transit && !tc.committed && !tokenWorks(t, s2, token) {
 				t.Error("a revocation that never committed removed the token")
 			}
-			if !tc.transit && !tokenWorks(t, s2, other) {
+			if !tokenWorks(t, s2, other) {
 				t.Error("another account's token was lost")
 			}
 			assertSettled(t, s2)
@@ -635,8 +730,12 @@ func TestRestoreTransition(t *testing.T) {
 		}
 		return nil
 	})
-	if tokenWorks(t, s, token) || countRows(t, rawDB(t, dir), `SELECT COUNT(*) FROM push_parts`) != 0 {
-		t.Fatal("tokens or push parts of the old timeline survived")
+	if countRows(t, rawDB(t, dir), `SELECT COUNT(*) FROM push_parts`) != 0 {
+		t.Fatal("push parts of the old timeline survived")
+	}
+	// No access removal can be lost in place: every device stays signed in.
+	if !tokenWorks(t, s, token) {
+		t.Fatal("a transition that lost no access removal signed a device out")
 	}
 	if entries, _ := os.ReadDir(views); len(entries) != 0 {
 		t.Fatalf("views left: %v", entries)
@@ -714,4 +813,56 @@ func TestIdentityChangeHooks(t *testing.T) {
 	}); err == nil || calls != nil {
 		t.Fatalf("a rolled-back bulk rewrite: %v, hooks %v", err, calls)
 	}
+}
+
+// The file identity across starts (PROTOCOL §11.3): the inode, and the birth
+// time where both identities have one; never the device number.
+func TestFileIdentityAcrossStarts(t *testing.T) {
+	id := fileIdentity{Dev: 41, Ino: 17234725, Birth: 1_760_000_000_123_456_789}
+	for _, c := range []struct {
+		name string
+		then fileIdentity
+		same bool
+	}{
+		{"identical", id, true},
+		{"another device number", fileIdentity{Dev: 44, Ino: id.Ino, Birth: id.Birth}, true},
+		{"stored before the birth time, another device number", fileIdentity{Dev: 44, Ino: id.Ino}, true},
+		{"no birth time now", fileIdentity{Dev: id.Dev, Ino: id.Ino}, true},
+		{"another inode", fileIdentity{Dev: id.Dev, Ino: id.Ino + 1, Birth: id.Birth}, false},
+		{"another inode, no birth time", fileIdentity{Dev: id.Dev, Ino: id.Ino + 1}, false},
+		{"the same inode number, born later", fileIdentity{Dev: id.Dev, Ino: id.Ino, Birth: id.Birth + 1}, false},
+	} {
+		if got := c.then.sameFile(id); got != c.same {
+			t.Errorf("%s: same %v, want %v", c.name, got, c.same)
+		}
+		if got := id.sameFile(c.then); got != c.same {
+			t.Errorf("%s (reversed): same %v, want %v", c.name, got, c.same)
+		}
+	}
+}
+
+// An existing data directory whose restore-state.json has the earlier form
+// ({dev, ino}) and another device number starts with no new epoch, keeps its
+// tokens, and has the identity rewritten with the birth time.
+func TestEarlierIdentityFormStartsWithoutARestore(t *testing.T) {
+	dir := t.TempDir()
+	s, _, _, token := serverWithData(t, dir)
+	before := epochsOf(t, s)
+	s.Close()
+	editIdentity(t, dir, func(id *fileIdentity) { id.Dev, id.Birth = id.Dev+3, 0 })
+	s2 := openTest(t, config{dataDir: dir})
+	if detected(t, before, s2) || s2.restoredBecause != "" {
+		t.Fatalf("detected a restore: %q", s2.restoredBecause)
+	}
+	if !tokenWorks(t, s2, token) {
+		t.Error("a token was lost")
+	}
+	now, err := identityOf(filepath.Join(dir, databaseName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := readState(t, dir); st.DBFile == nil || *st.DBFile != now {
+		t.Errorf("identity %+v, want it rewritten as %+v", st.DBFile, now)
+	}
+	assertSettled(t, s2)
 }

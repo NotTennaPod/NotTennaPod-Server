@@ -50,6 +50,14 @@ func (s *Service) stagingThreshold() int64 {
 // uploader is authorized again there (a revocation during the staged rebuild wins).
 func (s *Service) staged(ctx context.Context, accountID string, check func(*storage.WriteTx) error,
 	fn func(staged *Service) error) (bool, time.Duration, error) {
+	return s.stagedFor(ctx, accountID, "", check, fn)
+}
+
+// stagedFor is staged; for a push (installID set), the installation's
+// transport state is published with the account's
+// (storage.PublishStagedPush).
+func (s *Service) stagedFor(ctx context.Context, accountID, installID string, check func(*storage.WriteTx) error,
+	fn func(staged *Service) error) (bool, time.Duration, error) {
 	threshold := s.stagingThreshold()
 	if threshold < 0 {
 		return false, 0, nil
@@ -87,7 +95,8 @@ func (s *Service) staged(ctx context.Context, accountID string, check func(*stor
 			st.Close()
 			return true, 0, err
 		}
-		ss := &Service{Store: st, Registry: s.Registry, Box: s.Box, Now: s.Now, Random: s.Random, StagingThreshold: -1}
+		ss := &Service{Store: st, Registry: s.Registry, Box: s.Box, Now: s.Now, Random: s.Random, StagingThreshold: -1,
+			beforeCommit: s.beforeCommit}
 		err = fn(ss)
 		if cerr := st.Close(); err == nil {
 			err = cerr
@@ -97,7 +106,11 @@ func (s *Service) staged(ctx context.Context, accountID string, check func(*stor
 			return true, 0, err
 		}
 		began := time.Now()
-		err = s.Store.PublishStaged(ctx, filepath.Join(dir, "nottennapod.db"), accountID, base, check)
+		if installID != "" {
+			err = s.Store.PublishStagedPush(ctx, filepath.Join(dir, "nottennapod.db"), accountID, installID, base, check)
+		} else {
+			err = s.Store.PublishStaged(ctx, filepath.Join(dir, "nottennapod.db"), accountID, base, check)
+		}
 		locked := time.Since(began)
 		published = err == nil
 		_ = os.RemoveAll(dir)

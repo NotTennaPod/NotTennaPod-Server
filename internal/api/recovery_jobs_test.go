@@ -122,8 +122,9 @@ func (r *recoveryEnv) latePoll(g *gate, rounds int, entries ...any) (string, int
 
 // A request that stops waiting is answered server_busy with retry_after;
 // the job goes on and publishes. An identical request meanwhile waits for
-// it, any other upload is busy, and only one derivation runs. Afterwards an
-// identical repeat is evaluated afresh (known).
+// it and joins no derivation of its own; any other upload waits for the
+// next derivation (busy here, its wait being short) and is joined there.
+// Afterwards an identical repeat of either is evaluated afresh (known).
 func TestRecoveryUploadBusyWhileRunning(t *testing.T) {
 	r := newRecoveryEnv(t)
 	r.raise()
@@ -143,13 +144,22 @@ func TestRecoveryUploadBusyWhileRunning(t *testing.T) {
 	}
 	other, oc := r.fact(1)
 	r.upload(map[string]any{"fact": other, "receipt": oc}).expect(http.StatusServiceUnavailable, "server_busy")
+	// Its row is written in the server's lifetime, beside its request.
+	for deadline := time.Now().Add(time.Minute); r.jobRows() != 2; {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d job rows; the other upload waits for the next derivation", r.jobRows())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	g.let()
 	r.jobEnded()
-	if n := g.runs.Load(); n != 1 {
-		t.Errorf("%d attempts; want one derivation for the identical requests", n)
+	if n := g.runs.Load(); n != 2 {
+		t.Errorf("%d attempts; want one derivation for the identical requests and one for the other", n)
 	}
-	if n := r.e.count("SELECT count(*) FROM facts WHERE account_id=? AND op_id=?", r.account, f["op_id"]); n != 1 {
-		t.Fatalf("the job did not publish: %d", n)
+	for _, op := range []any{f["op_id"], other["op_id"]} {
+		if n := r.e.count("SELECT count(*) FROM facts WHERE account_id=? AND op_id=?", r.account, op); n != 1 {
+			t.Fatalf("a job did not publish: %d", n)
+		}
 	}
 	if n := r.jobRows(); n != 0 {
 		t.Fatalf("%d job rows after publication", n)
@@ -158,8 +168,8 @@ func TestRecoveryUploadBusyWhileRunning(t *testing.T) {
 	if st := uploadStatus(t, r.upload(entry)); st != "known" {
 		t.Fatalf("repeat after publication: %s", st)
 	}
-	if st := uploadStatus(t, r.upload(map[string]any{"fact": other, "receipt": oc})); st != "joined" {
-		t.Fatalf("the other upload after the job: %s", st)
+	if st := uploadStatus(t, r.upload(map[string]any{"fact": other, "receipt": oc})); st != "known" {
+		t.Fatalf("the other upload after its job: %s", st)
 	}
 }
 
@@ -902,13 +912,13 @@ func TestRecoveryJobOwnFenceOnlyOnItsTimeline(t *testing.T) {
 }
 
 // An upload answered at once and another device's staged job of the same
-// account: installation A's part of
-// an incomplete frame is evaluated while installation B's upload, which
-// joins, starts its job. A's evaluation holds the account's rebuild claim
-// across its transaction, so B is answered busy rather than copying the
-// account under it (or, had B's copy come first, A would be busy and write
-// nothing). After B's job published, A's acknowledged part and its
-// recovery's request count are intact.
+// account: installation A's part of an incomplete frame is evaluated while
+// installation B's upload, which joins, arrives. A's evaluation holds the
+// account's rebuild claim across its transaction, so B waits for the
+// account's next derivation (never answered busy for it), and that
+// derivation copies the account only after A's evaluation ended, never under
+// it. After B's job published, A's acknowledged part and its recovery's
+// request count are intact.
 func TestRecoveryJobCheapUploadRacesStagedJob(t *testing.T) {
 	r := newRecoveryEnv(t)
 	r.raise()
@@ -948,43 +958,37 @@ func TestRecoveryJobCheapUploadRacesStagedJob(t *testing.T) {
 	d := b.decision(1)
 	bDone := make(chan *response, 1)
 	go func() { bDone <- b.upload(map[string]any{"decision": d}) }()
-	var bFirst *response
+	for r.svc().RecoveryJobsQueuedForTest(r.account) != 1 {
+		select {
+		case res := <-bDone:
+			t.Fatalf("B answered while A's evaluation held the account: %d %s", res.status, res.raw)
+		case <-bEntered:
+			t.Fatal("B's job copied the account under A's evaluation")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
 	select {
-	case bFirst = <-bDone: // answered at once: A holds the account
-	case <-bEntered: // B's job copied the account while A was about to write
-	case <-time.After(5 * time.Minute):
-		t.Fatal("B neither answered nor staged")
+	case <-bEntered:
+		t.Fatal("B's job copied the account under A's evaluation")
+	default:
 	}
 	letA.Do(func() { close(releaseA) })
 	aRes := <-aDone
+	<-bEntered // B's job copies the account once A's evaluation ended
 	letB.Do(func() { close(releaseB) })
-	if bFirst == nil {
-		bFirst = <-bDone
-	} else {
-		bFirst.expect(http.StatusServiceUnavailable, "server_busy")
-		if st := uploadStatus(t, b.upload(map[string]any{"decision": d})); st != "joined" {
-			t.Fatalf("B's retry: %s", st)
-		}
+	if st := uploadStatus(t, <-bDone); st != "joined" {
+		t.Fatalf("B: %s", st)
 	}
 	r.jobEnded()
 	if n := r.e.count("SELECT count(*) FROM decisions WHERE account_id=? AND decision_id=?", r.account, d["decision_id"]); n != 1 {
-		t.Fatalf("B's decision published %d times: %s", n, bFirst.raw)
+		t.Fatalf("B's decision published %d times", n)
+	}
+	if st := uploadStatus(t, aRes); st != "part_stored" {
+		t.Fatalf("A: %s", st)
 	}
 	stored := r.e.count("SELECT count(*) FROM push_parts WHERE account_id=? AND install_id=? AND install_seq<0", r.account, r.p.install)
-	switch aRes.status {
-	case http.StatusOK:
-		if st := uploadStatus(t, aRes); st != "part_stored" {
-			t.Fatalf("A: %s", st)
-		}
-		if stored != 1 || requests() != before+1 {
-			t.Fatalf("B's publication lost what A was answered: %d parts stored, request count %d (was %d)", stored, requests(), before)
-		}
-	case http.StatusServiceUnavailable:
-		if stored != 0 || requests() != before {
-			t.Fatalf("A was answered busy but wrote: %d parts, request count %d (was %d)", stored, requests(), before)
-		}
-	default:
-		t.Fatalf("A: %d %s", aRes.status, aRes.raw)
+	if stored != 1 || requests() != before+1 {
+		t.Fatalf("B's publication lost what A was answered: %d parts stored, request count %d (was %d)", stored, requests(), before)
 	}
 }
 

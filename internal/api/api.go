@@ -71,6 +71,10 @@ type Server struct {
 
 	streamsDone chan struct{} // closed by Shutdown: event streams end
 	streamsOnce sync.Once
+	// lifetime ends when shutdown begins: the sync writes that outlast their
+	// requests stop (request.detach).
+	lifetime    context.Context
+	endLifetime context.CancelFunc
 	libraries   *views.Cache // the read API's libraries: each account's, built once and shared
 	previews    *admission   // feed previews running
 	keyExports  *keyExports  // recovery keys: sealings and exports waiting for confirmation
@@ -106,6 +110,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	s := &Server{cfg: cfg, mux: http.NewServeMux(), streamsDone: make(chan struct{}), libraries: views.NewCache(cfg.Store, cfg.Views, cfg.Now),
 		previews: newAdmission(previewsServer, previewsPerAccount), keyExports: newKeyExports()}
+	s.lifetime, s.endLifetime = context.WithCancel(context.Background())
 	if cfg.PublicURL != "" {
 		u, err := url.Parse(cfg.PublicURL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || (u.Path != "" && u.Path != "/") {
@@ -173,7 +178,13 @@ func (s *Server) WarmLibraries(ctx context.Context) {
 
 // Close stops the read model's warmers and waits for them; call it before
 // the store closes.
-func (s *Server) Close() { s.libraries.Close() }
+func (s *Server) Close() {
+	s.endLifetime()
+	if s.cfg.Protocol != nil {
+		s.cfg.Protocol.WaitPushes()
+	}
+	s.libraries.Close()
+}
 
 // ---- errors
 
@@ -348,6 +359,24 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, e endpoint) {
 	}
 	writeJSON(w, r, status, body)
 }
+
+// detach makes the rest of a sync write independent of its client: a push
+// or a recovery request read whole and authenticated runs to its end whether
+// or not the client still waits, and its retry is answered from what it kept
+// (PROTOCOL §6.4). Only the server's shutdown stops it. A request is
+// detached after its body is read, so a client that leaves earlier costs
+// nothing.
+func (req *request) detach() {
+	req.ctx = detachedContext{Context: req.s.lifetime, values: req.r.Context()}
+}
+
+// detachedContext is the server's lifetime with a request's values.
+type detachedContext struct {
+	context.Context
+	values context.Context
+}
+
+func (c detachedContext) Value(key any) any { return c.values.Value(key) }
 
 func (req *request) run(e endpoint) (int, any, error) {
 	r := req.r

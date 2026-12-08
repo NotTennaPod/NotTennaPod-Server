@@ -12,20 +12,20 @@ import (
 	"testing"
 )
 
-// Migration 0030 (PROTOCOL §7.6): the server no longer resolves or replays
+// Migration 0031 (PROTOCOL §7.6): the server no longer resolves or replays
 // queue.resolved_add decisions. A database that holds one refuses to
 // upgrade and keeps its schema and every row; one that holds other decisions
 // upgrades.
 
-// beforeMigration0030 is the migrations before 0030.
-func beforeMigration0030(t *testing.T) []migration {
+// beforeMigration0031 is the migrations before 0031.
+func beforeMigration0031(t *testing.T) []migration {
 	t.Helper()
 	for i, m := range embeddedMigrations {
-		if m.name == "0030_no_server_resolved_adds.sql" {
+		if m.name == "0031_no_server_resolved_adds.sql" {
 			return embeddedMigrations[:i]
 		}
 	}
-	t.Fatal("no migration 0030_no_server_resolved_adds.sql")
+	t.Fatal("no migration 0031_no_server_resolved_adds.sql")
 	return nil
 }
 
@@ -77,9 +77,9 @@ func whole(t *testing.T, path string) map[string][]string {
 // The refusal comes before the schema or any row changes, also on a database Open
 // would otherwise repair first: one whose read-model capture trigger is
 // missing (the capture repair raises every account's view clock).
-func TestMigration0030RefusesServerResolvedAdds(t *testing.T) {
+func TestMigration0031RefusesServerResolvedAdds(t *testing.T) {
 	ctx := context.Background()
-	before := beforeMigration0030(t)
+	before := beforeMigration0031(t)
 	dir := t.TempDir()
 	s := openTest(t, config{dataDir: dir, migrations: before})
 	account := createAccounts(t, s, 1)[0]
@@ -119,7 +119,7 @@ func TestMigration0030RefusesServerResolvedAdds(t *testing.T) {
 func TestRestoreRefusesServerResolvedAdds(t *testing.T) {
 	ctx := context.Background()
 	fx := &restoreFixture{dir: t.TempDir(), pass: []byte(fixturePass), ids: map[string]string{}, tokens: map[string][]byte{}}
-	s := openTest(t, config{dataDir: fx.dir, migrations: beforeMigration0030(t)})
+	s := openTest(t, config{dataDir: fx.dir, migrations: beforeMigration0031(t)})
 	account := createAccounts(t, s, 1)[0]
 	insertDecision(t, s, account, "d-add", "queue.resolved_add")
 	info, err := s.Backup(ctx, t.TempDir())
@@ -204,7 +204,7 @@ func withMigrations(t *testing.T, ms []migration) func() {
 func oldRestoreStopped(t *testing.T, step string) *restoreFixture {
 	t.Helper()
 	ctx := context.Background()
-	back := withMigrations(t, beforeMigration0030(t))
+	back := withMigrations(t, beforeMigration0031(t))
 	defer back()
 	fx := &restoreFixture{dir: t.TempDir(), pass: []byte(fixturePass), ids: map[string]string{}, tokens: map[string][]byte{}}
 	s := openTest(t, config{dataDir: fx.dir})
@@ -334,7 +334,7 @@ func TestARecordedRestoreOfServerResolvedAddsIsRefused(t *testing.T) {
 				if !errors.Is(err, ErrRestoreRefused) {
 					t.Fatalf("not reported as a refused restore: %v", err)
 				}
-				back := withMigrations(t, beforeMigration0030(t))
+				back := withMigrations(t, beforeMigration0031(t))
 				defer back()
 				if _, err := fx.restore(config{}); err != nil {
 					t.Fatalf("the earlier server finishing its restore: %v", err)

@@ -12,14 +12,13 @@ import (
 // earlierInsertRank is the causal rank placement of the earlier server,
 // kept as the oracle: immediately before the first node after the last
 // dependency whose priority is greater (else last); the midpoint of the gap;
-// and a gap used up renumbers the whole account to (i+1)·rankGap. A database
-// an earlier server wrote holds exactly these values, and its rebuild
-// replays them, so this server must place every node as it did.
-func earlierInsertRank(a *AccountTx, nodeID string, t int64, deps []string) error {
+// and a gap used up renumbers the whole account to (i+1)·rankGap (renumbered
+// reports it).
+func earlierInsertRank(a *AccountTx, nodeID string, t int64, deps []string) (renumbered bool, err error) {
 	ctx, tx := a.w.ctx, a.w.tx
 	last, err := a.lastRank(deps)
 	if err != nil {
-		return err
+		return false, err
 	}
 	for attempt := 0; attempt < 2; attempt++ {
 		var nextRank sql.NullInt64
@@ -27,7 +26,7 @@ func earlierInsertRank(a *AccountTx, nodeID string, t int64, deps []string) erro
 			CROSS JOIN node_order o ON o.account_id = n.account_id AND o.node_id = n.node_id
 			WHERE n.account_id = ?1 AND n.normalized_time >= ?3 AND (n.normalized_time > ?3 OR n.node_id > ?4) AND o.rank > ?2`,
 			a.id, last, t, nodeID).Scan(&nextRank); err != nil {
-			return err
+			return renumbered, err
 		}
 		next, found := nextRank.Int64, nextRank.Valid
 		var prev int64
@@ -38,7 +37,7 @@ func earlierInsertRank(a *AccountTx, nodeID string, t int64, deps []string) erro
 			err = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(rank), ?2) FROM node_order WHERE account_id = ?1 AND rank > ?2`, a.id, last).Scan(&prev)
 		}
 		if err != nil {
-			return err
+			return renumbered, err
 		}
 		var rank int64
 		switch {
@@ -49,37 +48,39 @@ func earlierInsertRank(a *AccountTx, nodeID string, t int64, deps []string) erro
 		default:
 			ids, err := queryStrings(ctx, tx, `SELECT node_id FROM node_order WHERE account_id = ? ORDER BY rank`, a.id)
 			if err != nil {
-				return err
+				return renumbered, err
 			}
 			for i, id := range ids {
 				if _, err := tx.ExecContext(ctx, `UPDATE node_order SET rank = ? WHERE account_id = ? AND node_id = ?`, -int64(i+1), a.id, id); err != nil {
-					return err
+					return renumbered, err
 				}
 			}
 			for i, id := range ids {
 				if _, err := tx.ExecContext(ctx, `UPDATE node_order SET rank = ? WHERE account_id = ? AND node_id = ?`, int64(i+1)*rankGap, a.id, id); err != nil {
-					return err
+					return renumbered, err
 				}
 			}
 			if last, err = a.lastRank(deps); err != nil {
-				return err
+				return renumbered, err
 			}
+			renumbered = true
 			continue
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO node_order (account_id, node_id, rank) VALUES (?, ?, ?)`, a.id, nodeID, rank)
-		return err
+		return renumbered, err
 	}
-	return errors.New("cannot place node")
+	return renumbered, errors.New("cannot place node")
 }
 
-// Every node is placed exactly as the earlier server placed it, after every
+// Every node is placed in the order the earlier server placed it, after every
 // insert of random sequences that do what its databases did: tied times,
 // siblings of one dependency placed before one another, runs after one
 // another that use up a gap (so the earlier server renumbered), offline
-// chains before later history, and late arrivals anywhere. So a database it
-// wrote rebuilds to the same ranks (the rebuild invariant, and make
-// acceptance-witness on an upgraded server).
-func TestRanksArePlacedAsTheEarlierServerPlacedThem(t *testing.T) {
+// chains before later history, and late arrivals anywhere. Until a gap is
+// used up the ranks are the earlier server's too; after, this server respaces
+// only the nodes around it, so the ranks differ and the order stays. So a
+// database it wrote rebuilds to the same order.
+func TestNodesArePlacedInTheEarlierServersOrder(t *testing.T) {
 	for seed := range uint64(3) {
 		withGraph(t, func(g *causalGraph) {
 			tx := g.a.w
@@ -90,6 +91,7 @@ func TestRanksArePlacedAsTheEarlierServerPlacedThem(t *testing.T) {
 			old := tx.Account(other.ID)
 			r := mrand.New(mrand.NewPCG(seed, 61))
 			var all []string
+			renumbered := false // the earlier server has used up a gap
 			insert := func(id string, at int64, deps ...string) {
 				t.Helper()
 				slices.Sort(deps)
@@ -101,14 +103,22 @@ func TestRanksArePlacedAsTheEarlierServerPlacedThem(t *testing.T) {
 					old.id, id, at); err != nil {
 					t.Fatal(err)
 				}
-				if err := earlierInsertRank(old, id, at, deps); err != nil {
+				r, err := earlierInsertRank(old, id, at, deps)
+				if err != nil {
 					t.Fatal(err)
 				}
+				renumbered = renumbered || r
 				all = append(all, id)
+				if got, want := orderOf(t, g.a), orderOf(t, old); !slices.Equal(got, want) {
+					t.Fatalf("seed %d, after %s (%d nodes): the order is not the earlier server's", seed, id, len(all))
+				}
+				if renumbered {
+					return
+				}
 				got, want := ranksOf(t, g.a), ranksOf(t, old)
 				for node, rank := range want {
 					if got[node] != rank {
-						t.Fatalf("seed %d, after %s (%d nodes): %s at rank %d, the earlier server's %d", seed, id, len(all), node, got[node], rank)
+						t.Fatalf("seed %d, after %s (%d nodes, no gap used up yet): %s at rank %d, the earlier server's %d", seed, id, len(all), node, got[node], rank)
 					}
 				}
 			}
@@ -151,6 +161,16 @@ func pickDeps(r *mrand.Rand, all []string, k int) []string {
 		}
 	}
 	return out
+}
+
+// orderOf is the account's nodes in rank order.
+func orderOf(t *testing.T, a *AccountTx) []string {
+	t.Helper()
+	ids, err := queryStrings(a.w.ctx, a.w.tx, `SELECT node_id FROM node_order WHERE account_id = ? ORDER BY rank`, a.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ids
 }
 
 func ranksOf(t *testing.T, a *AccountTx) map[string]int64 {

@@ -18,9 +18,16 @@ type WriteTx struct {
 	store    *Store
 	accounts map[string]*AccountTx
 
-	authChange bool        // an access-removing change was made (PROTOCOL §11)
-	raised     int64       // the auth revision this transaction writes, once raised
-	transition *transition // a restore transition made in this transaction (PROTOCOL §11)
+	authChange  bool        // an access-removing change was made (PROTOCOL §11)
+	authEntries []authEntry // what it removed, for the journal (PROTOCOL §11.3)
+	deleted     []string    // accounts deleted in this transaction
+	raised      int64       // the auth revision this transaction writes, once raised
+	transition  *transition // a restore transition made in this transaction (PROTOCOL §11)
+	// heads are every account's log head just before the commit, read by
+	// write transaction gen, for the metadata (PROTOCOL §11.3; nil: not
+	// recorded).
+	heads map[string]logHead
+	gen   uint64
 	// evidenceEpoch is the epoch a recovered receipt or decision evidenced
 	// (PROTOCOL §6.11): a transition in this transaction moves above it.
 	evidenceEpoch int64
@@ -28,6 +35,9 @@ type WriteTx struct {
 	opened        bool            // a podcast generation was opened (notify.go)
 	capture       *captureState   // the read model's capture, when suspended (viewchanges.go)
 	audit         *viewAudit      // the test-only capture audit (viewaudit.go)
+	// undo restores in-memory state this transaction changed, when it does
+	// not commit (keepHeldBack).
+	undo []func()
 }
 
 // ReadTx is a read transaction on one WAL snapshot.
@@ -70,6 +80,9 @@ func (s *Store) Write(ctx context.Context, fn func(*WriteTx) error) error {
 			if !commitTried {
 				w.revert()
 			}
+			for i := len(w.undo) - 1; i >= 0; i-- {
+				w.undo[i]()
+			}
 			_ = tx.Rollback()
 		}
 	}()
@@ -96,6 +109,9 @@ func (s *Store) Write(ctx context.Context, fn func(*WriteTx) error) error {
 	if err := w.endViewAudit(); err != nil {
 		return err
 	}
+	if err := w.readHeadsForMetadata(); err != nil {
+		return err
+	}
 	if err := w.raiseAuthRevision(); err != nil {
 		return err
 	}
@@ -112,6 +128,8 @@ func (s *Store) Write(ctx context.Context, fn func(*WriteTx) error) error {
 		return fmt.Errorf("storage: commit: %w", err)
 	}
 	committed = true
+	// The metadata records the heads before Write returns: no answer
+	// depends on a commit the next start cannot check (PROTOCOL §11.3).
 	w.finish()
 	s.identityChanged(w)
 	s.notify(w.committedAccounts(), w.transition != nil, w.opened || len(w.changed) > 0)
@@ -191,7 +209,9 @@ func (w *WriteTx) DeleteAccount(id string) error {
 	if n, _ := res.RowsAffected(); n != 1 {
 		return ErrNoAccount
 	}
-	w.markAuthChange()
+	w.markAuthChange(authEntry{Account: id})
+	w.deleted = append(w.deleted, id)
+	w.keepHeldBack(id, HeldBack{})
 	return nil
 }
 

@@ -73,6 +73,17 @@ func publishedTables() []string {
 // the head. ErrImportChanged reports a head that moved (the caller stages
 // again).
 func (s *Store) PublishStaged(ctx context.Context, staging, accountID string, base Head, check func(*WriteTx) error) error {
+	return s.publishStaged(ctx, staging, accountID, "", base, check)
+}
+
+// PublishStagedPush is PublishStaged for a push staged with the derivation
+// it causes: the installation's transport state (its consumed slots and
+// watermark, its stored push parts) is the staged push's too.
+func (s *Store) PublishStagedPush(ctx context.Context, staging, accountID, installID string, base Head, check func(*WriteTx) error) error {
+	return s.publishStaged(ctx, staging, accountID, installID, base, check)
+}
+
+func (s *Store) publishStaged(ctx context.Context, staging, accountID, installID string, base Head, check func(*WriteTx) error) error {
 	publishMu.Lock()
 	defer publishMu.Unlock()
 	if s.closed.Load() {
@@ -174,7 +185,32 @@ func (s *Store) PublishStaged(ctx context.Context, staging, accountID string, ba
 			accountID, base.Seq); err != nil {
 			return fmt.Errorf("storage: publishing the log: %w", err)
 		}
-		return acct.execOne(`UPDATE account_logs SET head_seq = ?, head_digest = ? WHERE account_id = ?`, staged.Seq, staged.Digest, accountID)
+		if installID != "" {
+			// The pushing installation's transport state: its slots consumed
+			// after base, its watermark, and its push parts (its pushes run
+			// one at a time, so the live ones are the copy's at base).
+			for _, q := range []struct {
+				sql  string
+				args []any
+			}{
+				{`INSERT INTO main.transport_slots SELECT * FROM staging.transport_slots WHERE account_id = ? AND install_id = ? AND seq > ?`,
+					[]any{accountID, installID, base.Seq}},
+				{`UPDATE main.installations SET consumed_seq = (SELECT consumed_seq FROM staging.installations WHERE account_id = ?1 AND install_id = ?2)
+					WHERE account_id = ?1 AND install_id = ?2`, []any{accountID, installID}},
+				{`DELETE FROM main.push_parts WHERE account_id = ? AND install_id = ? AND install_seq > 0`, []any{accountID, installID}},
+				{`INSERT INTO main.push_parts SELECT * FROM staging.push_parts WHERE account_id = ? AND install_id = ? AND install_seq > 0`,
+					[]any{accountID, installID}},
+			} {
+				if _, err := tx.tx.ExecContext(ctx, q.sql, q.args...); err != nil {
+					return fmt.Errorf("storage: publishing the push's transport state: %w", err)
+				}
+			}
+		}
+		if err := acct.execOne(`UPDATE account_logs SET head_seq = ?, head_digest = ? WHERE account_id = ?`, staged.Seq, staged.Digest, accountID); err != nil {
+			return err
+		}
+		// What the published derivation holds back (heldback.go).
+		return acct.NoteHeldBack()
 	})
 }
 

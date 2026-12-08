@@ -136,6 +136,7 @@ func newEnvIn(t *testing.T, dir string, opts ...func(*Config)) *env {
 		// A recovery upload's job may outlast its request: it ends before
 		// the store closes and the data directory goes.
 		t.Cleanup(cfg.Protocol.WaitRecoveryJobsForTest)
+		t.Cleanup(cfg.Protocol.WaitPushes)
 	}
 	return e
 }

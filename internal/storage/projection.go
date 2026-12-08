@@ -10,19 +10,32 @@ import (
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
 )
 
-// rankGap spaces new ranks; renumbering restores it when a gap is exhausted.
+// rankGap spaces new ranks.
 const rankGap = 1 << 20
+
+// respaceGap is the gap a respacing leaves between the nodes it moves on each
+// side of the gap it makes room in: room for 16 more nodes placed one after
+// another in each.
+const respaceGap = 1 << 16
+
+// respaceWindow is the fewest nodes on each side of a used-up gap that a
+// respacing moves; it doubles until their neighbours leave enough room.
+const respaceWindow = 8
 
 // rankPlacementRows counts the nodes read finding new nodes' places (tests
 // bound it).
 var rankPlacementRows atomic.Int64
 
+// respacedNodes counts the nodes respacings moved (tests bound it).
+var respacedNodes atomic.Int64
+
 // insertRank gives a new sink node its place in the account's causal order
 // (PROTOCOL §7.2): immediately before the first node after its last
 // dependency whose (normalized_time, node_id) is greater, else last. Its
-// rank is the midpoint of the gap there, and a gap used up renumbers the
-// account: the ranks the earlier servers gave, so a database one of them
-// wrote rebuilds to the same ranks (the rebuild invariant).
+// rank is the midpoint of the gap there, as the earlier servers placed it. A
+// gap used up respaces the nodes around it (respace), never the account: the
+// order is the earlier servers', and the ranks are theirs until a gap was
+// used up.
 func (a *AccountTx) insertRank(nodeID string, t int64, deps []string) error {
 	last, err := a.lastRank(deps) // rank of the last dependency (0 if none)
 	if err != nil {
@@ -40,7 +53,7 @@ func (a *AccountTx) insertRank(nodeID string, t int64, deps []string) error {
 		case next-prev >= 2:
 			rank = prev + (next-prev)/2
 		default:
-			if err := a.renumber(); err != nil {
+			if err := a.respace(prev, next); err != nil {
 				return err
 			}
 			if last, err = a.lastRank(deps); err != nil {
@@ -164,35 +177,92 @@ func (a *AccountTx) lastRank(nodes []string) (int64, error) {
 	return last, err
 }
 
-// renumber respaces every rank of the account, keeping the order.
-func (a *AccountTx) renumber() error {
+// respace makes room in the used-up gap between the nodes ranked prev and
+// next (adjacent), keeping the order. It moves the nodes nearest the gap,
+// respaceWindow on each side at first, between the ranks of their outer
+// neighbours, which stay: each side's nodes respaceGap apart next to its
+// neighbour, and the gap the rest, at least half the window's span. The
+// window doubles until it has that room; one that reaches the last node
+// spaces its nodes rankGap apart after its first neighbour. Nodes placed one
+// after another in one place (an offline device's facts before the history
+// the account gained since, or siblings placed before one another) halve the
+// gap they land in, so they use it up every 20 or so; leaving the room in the
+// gap, rather than spreading it evenly, keeps the next window as small, so a
+// burst moves a few nodes a fact however long it is, and the nodes moved are
+// never the account's.
+func (a *AccountTx) respace(prev, next int64) error {
 	ctx, tx := a.w.ctx, a.w.tx
-	rows, err := tx.QueryContext(ctx, `SELECT node_id FROM node_order WHERE account_id = ? ORDER BY rank`, a.id)
-	if err != nil {
-		return err
+	side := func(query string, from int64, n int) ([]rankedNode, error) {
+		rows, err := tx.QueryContext(ctx, query, a.id, from, n)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var out []rankedNode
+		for rows.Next() {
+			var x rankedNode
+			if err := rows.Scan(&x.id, &x.rank); err != nil {
+				return nil, err
+			}
+			out = append(out, x)
+		}
+		return out, rows.Err()
 	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
+	for k := respaceWindow; ; k *= 2 {
+		// The window and one neighbour beyond it on each side.
+		before, err := side(`SELECT node_id, rank FROM node_order WHERE account_id = ? AND rank <= ? ORDER BY rank DESC LIMIT ?`, prev, k+1)
+		if err != nil {
 			return err
 		}
-		ids = append(ids, id)
-	}
-	rows.Close()
-	// Two passes so the unique index never sees a collision: negative, then final.
-	for i, id := range ids {
-		if _, err := tx.ExecContext(ctx, `UPDATE node_order SET rank = ? WHERE account_id = ? AND node_id = ?`, -int64(i+1), a.id, id); err != nil {
+		after, err := side(`SELECT node_id, rank FROM node_order WHERE account_id = ? AND rank >= ? ORDER BY rank LIMIT ?`, next, k+1)
+		if err != nil {
 			return err
 		}
-	}
-	for i, id := range ids {
-		if _, err := tx.ExecContext(ctx, `UPDATE node_order SET rank = ? WHERE account_id = ? AND node_id = ?`, int64(i+1)*rankGap, a.id, id); err != nil {
-			return err
+		lo := int64(0) // the rank below the window (ranks are positive)
+		if len(before) > k {
+			lo, before = before[k].rank, before[:k]
 		}
+		slices.Reverse(before)
+		open := len(after) <= k // the window reaches the last node
+		var hi int64
+		if !open {
+			hi, after = after[k].rank, after[:k]
+		}
+		moved := slices.Concat(before, after)
+		ranks := make([]int64, len(moved))
+		switch {
+		case open:
+			for i := range moved {
+				slot := int64(i + 1)
+				if i >= len(before) {
+					slot++ // past the gap's slot
+				}
+				ranks[i] = lo + slot*rankGap
+			}
+		case (hi-lo)/2 < int64(len(moved)+2)*respaceGap:
+			continue // too little room: a wider window
+		default:
+			for i := range before {
+				ranks[i] = lo + int64(i+1)*respaceGap
+			}
+			for j := range after {
+				ranks[len(before)+j] = hi - int64(len(after)-j)*respaceGap
+			}
+		}
+		// Two passes so the unique index never sees a collision: negative, then final.
+		for i, x := range moved {
+			if _, err := tx.ExecContext(ctx, `UPDATE node_order SET rank = ? WHERE account_id = ? AND node_id = ?`, -int64(i+1), a.id, x.id); err != nil {
+				return err
+			}
+		}
+		for i, x := range moved {
+			if _, err := tx.ExecContext(ctx, `UPDATE node_order SET rank = ? WHERE account_id = ? AND node_id = ?`, ranks[i], a.id, x.id); err != nil {
+				return err
+			}
+		}
+		respacedNodes.Add(int64(len(moved)))
+		return nil
 	}
-	return nil
 }
 
 // RankedNode is a causal node in rank order.
@@ -416,8 +486,12 @@ func (a *AccountTx) PodcastByAlias(normalized string) (string, error) {
 
 // CreatePodcast registers a podcast with its first alias.
 func (a *AccountTx) CreatePodcast(podcastID, creatingOp string) error {
-	_, err := a.w.tx.ExecContext(a.w.ctx, `INSERT INTO podcasts (account_id, podcast_id, creating_op) VALUES (?, ?, ?)`, a.id, podcastID, creatingOp)
-	return err
+	if _, err := a.w.tx.ExecContext(a.w.ctx, `INSERT INTO podcasts (account_id, podcast_id, creating_op) VALUES (?, ?, ?)`, a.id, podcastID,
+		creatingOp); err != nil {
+		return err
+	}
+	a.createdPodcasts = append(a.createdPodcasts, podcastID)
+	return nil
 }
 
 // PodcastExists reports whether the podcast is registered.
@@ -499,9 +573,12 @@ func (a *AccountTx) Generations(podcastID string) ([]GenerationRow, error) {
 
 // CreateGeneration registers a generation.
 func (a *AccountTx) CreateGeneration(id, podcastID, creatingOp, predecessor string) error {
-	_, err := a.w.tx.ExecContext(a.w.ctx, `INSERT INTO generations (account_id, generation_id, podcast_id, creating_op, predecessor) VALUES (?, ?, ?, ?, NULLIF(?, ''))`,
-		a.id, id, podcastID, creatingOp, predecessor)
-	return err
+	if _, err := a.w.tx.ExecContext(a.w.ctx, `INSERT INTO generations (account_id, generation_id, podcast_id, creating_op, predecessor) VALUES (?, ?, ?, ?, NULLIF(?, ''))`,
+		a.id, id, podcastID, creatingOp, predecessor); err != nil {
+		return err
+	}
+	a.createdGenerations = append(a.createdGenerations, id)
+	return nil
 }
 
 // CloseGeneration records the unsubscribe that closed a generation.

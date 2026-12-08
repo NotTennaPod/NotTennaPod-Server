@@ -75,6 +75,9 @@ type RestoreReport struct {
 	Renamed          []string `json:"renamed"`           // "old → new"
 	LoginsCarried    []string `json:"logins_carried"`
 	LoginsKept       []string `json:"logins_kept"`
+	// SignInsKept: devices and browsers stay signed in, except those signed
+	// out since the backup (PROTOCOL §11.3); false: every one signs in again.
+	SignInsKept bool `json:"sign_ins_kept,omitempty"`
 }
 
 // String is the report as the restore command prints it.
@@ -98,7 +101,11 @@ func (r *RestoreReport) String() string {
 	list("Logins carried from the previous database", r.LoginsCarried)
 	list("Logins kept from the backup", r.LoginsKept)
 	fmt.Fprintf(&b, "Logins: %s.\n", r.LoginsFrom)
-	b.WriteString("Every device and browser must sign in again; devices then return what the backup lacks.\n")
+	if r.SignInsKept {
+		b.WriteString("Devices and browsers stay signed in, except those signed out since the backup; devices then return what the backup lacks.\n")
+	} else {
+		b.WriteString("Every device and browser must sign in again; devices then return what the backup lacks.\n")
+	}
 	return b.String()
 }
 
@@ -223,12 +230,12 @@ func restore(ctx context.Context, cfg config, opts RestoreOptions) (*RestoreRepo
 		exported = now.UnixMilli()
 	}
 	if err := m.update("restore-"+stepStage, func(st *restoreState) {
+		st.KeysExportedAt = max(st.KeysExportedAt, exported)
+		st.Restore = &restoreProgress{Step: stepStage, Backup: backup, BackupSHA256: digest, StartedAt: now.UnixMilli(), Incarnation: contract.NewUUID(),
+			PreRestore: pre, NewMetadata: st.ServerID == ""}
 		if st.ServerID == "" {
 			st.ServerID = serverID
 		}
-		st.KeysExportedAt = max(st.KeysExportedAt, exported)
-		st.Restore = &restoreProgress{Step: stepStage, Backup: backup, BackupSHA256: digest, StartedAt: now.UnixMilli(), Incarnation: contract.NewUUID(),
-			PreRestore: pre}
 	}); err != nil {
 		return nil, err
 	}
@@ -286,7 +293,7 @@ func (r *restorer) prestage(backup string, v *verifiedBackup) (err error) {
 	if err != nil {
 		return err
 	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || (fileIdentity{Dev: uint64(st.Dev), Ino: uint64(st.Ino)}) != v.identity {
+	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || uint64(st.Dev) != v.identity.Dev || uint64(st.Ino) != v.identity.Ino {
 		return refuse
 	}
 	if err := r.needFree(fi.Size(), 0, "copy the backup into it"); err != nil {
@@ -543,8 +550,18 @@ func (r *restorer) run() error {
 			if err != nil {
 				return err
 			}
+			// The restored database's heads are the server's from now on.
+			heads, err := headsOfFile(r.ctx, r.path(databaseName))
+			if err != nil {
+				return err
+			}
 			if err := r.m.update("restore-"+stepDone, func(st *restoreState) {
-				st.Incarnation, st.NextIncarnation, st.DBFile = p.Incarnation, "", &id
+				st.Incarnation, st.NextIncarnation, st.DBFile, st.Heads = p.Incarnation, "", &id, heads
+				var entries []authEntry
+				if p.Report == nil || !p.Report.SignInsKept {
+					entries = []authEntry{{All: true}}
+				}
+				addToJournal(st, p.AuthRevision, entries)
 				st.EpochHighWater = max(st.EpochHighWater, p.Epoch)
 				st.AuthRevision = max(st.AuthRevision, p.AuthRevision)
 				if st.PendingAuthRevision <= p.AuthRevision {
@@ -1465,6 +1482,7 @@ func inspectLive(ctx context.Context, path string) liveDB {
 // (rollback-journal mode, no WAL) for the swap. It returns the report.
 func (r *restorer) transition(p *restoreProgress, serverID string) (*RestoreReport, error) {
 	live := inspectLive(r.ctx, r.path(databaseName))
+	st := r.m.state()
 	rep := &RestoreReport{Backup: p.Backup, Epoch: p.Epoch}
 	if _, err := os.Stat(r.path(databaseName)); err == nil {
 		rep.PreRestore = p.PreRestore
@@ -1475,7 +1493,20 @@ func (r *restorer) transition(p *restoreProgress, serverID string) (*RestoreRepo
 			return err
 		}
 		err = s.Write(ctx, func(w *WriteTx) error {
-			if err := w.applyTransition(p.Epoch, p.Incarnation, p.AuthRevision); err != nil {
+			// The backup's credentials stay, except those an access removal
+			// since the backup took away (PROTOCOL §11.3): all of them when
+			// the metadata is new or its journal does not reach back to the
+			// backup.
+			staged, err := readDBFacts(w.ctx, w.tx)
+			if err != nil {
+				return err
+			}
+			loss := accessLoss{All: true}
+			if !p.NewMetadata {
+				loss = lostAccess(st, staged.authRevision)
+			}
+			rep.SignInsKept = !loss.All
+			if _, err := w.applyTransition(p.Epoch, p.Incarnation, p.AuthRevision, loss); err != nil {
 				return err
 			}
 			return w.carryLogins(live, serverID, p.StartedAt, rep)

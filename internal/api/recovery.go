@@ -121,6 +121,7 @@ func (req *request) recoveryInventory() (int, any, error) {
 		}
 		entries[i] = e
 	}
+	req.detach()
 	results, err := req.s.cfg.Protocol.RecoveryInventory(req.ctx, req.principal.accountID(), installID, recoveryID, entries, req.authorizeSync())
 	if err != nil {
 		return 0, nil, protocolError(err)
@@ -193,6 +194,7 @@ func (req *request) recoveryUpload() (int, any, error) {
 	// The upload runs as a job that outlives the request (PROTOCOL §6.11),
 	// with this credential's authority, checked again at its publication.
 	cred := protocol.StoredCredential{Hash: req.principal.cred.Hash, Kind: req.principal.cred.Kind}
+	req.detach()
 	resp, err := req.s.cfg.Protocol.SubmitRecoveryUpload(req.ctx, ureq, req.authorizeSync(), cred)
 	if err != nil {
 		return 0, nil, protocolError(err)
@@ -217,6 +219,7 @@ func (req *request) recoveryFinish() (int, any, error) {
 	if !ok {
 		return 0, nil, invalid("complete must be a boolean.")
 	}
+	req.detach()
 	sum, err := req.s.cfg.Protocol.RecoveryFinish(req.ctx, req.principal.accountID(), installID, recoveryID, complete, req.authorizeSync())
 	if err != nil {
 		return 0, nil, protocolError(err)

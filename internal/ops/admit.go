@@ -38,6 +38,24 @@ func registerAdmits(r *protocol.Registry) {
 
 func admitNothing(*protocol.ApplyContext, map[string]any) error { return nil }
 
+// podcastDerived returns storage.ErrNotFound when the podcast a decision
+// names does not exist: a recovery's archive may lack what created it (the
+// registration's resolution that did). The decision then applies nothing (a
+// recovery's replay rolls its admit step back), as it does in every replay of
+// an archive that creates the podcast no earlier. A creation recovered later
+// at a position before the decision changes the archive before it, so the
+// account is derived over the decision again.
+func podcastDerived(c *protocol.ApplyContext, podcast string) error {
+	exists, err := c.Account.PodcastExists(podcast)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return fmt.Errorf("ops: podcast %s: %w", podcast, storage.ErrNotFound)
+	}
+	return nil
+}
+
 // admitImportManifest admits an import.manifest: the import's whole queue is
 // one replay step at its place (PROTOCOL §7.6).
 func admitImportManifest(c *protocol.ApplyContext, d map[string]any) error {
@@ -63,9 +81,10 @@ func malformed(d map[string]any, what string) error {
 // writeItems and the catalog items it notes): part 0's population marker and
 // its podcast-scope effect (the feed observation, or the refresh status);
 // each item's record as an observation at the part, routed by the item's
-// evidence as ApplyServerFetch's part routes it; on a successful fetch
-// the items' identity evidence; the catalog items the part's records and its
-// seen list change.
+// evidence as ApplyServerFetch's part routes it, to the episode's merge
+// survivor (an earlier-ranked merge may be admitted first, PROTOCOL §6.11);
+// on a successful fetch the items' identity evidence; the catalog items the
+// part's records and its seen list change.
 func admitRefreshPart(c *protocol.ApplyContext, d map[string]any) error {
 	id, inputs, result := decisionParts(d)
 	acct := c.Account
@@ -78,6 +97,18 @@ func admitRefreshPart(c *protocol.ApplyContext, d map[string]any) error {
 	if podcast == "" {
 		return malformed(d, "no podcast")
 	}
+	if err := podcastDerived(c, podcast); err != nil {
+		return err
+	}
+	// A podcast merge recovered with a smaller rank is admitted before a
+	// later fetch of the podcast it merged away (PROTOCOL §6.11), which keeps
+	// only its subscription record: the fetch's feed record and status are not
+	// its records.
+	v := newView(c)
+	mergedAway := v.podcastMerge(podcast) != nil
+	if v.err != nil {
+		return v.err
+	}
 	if part == 0 {
 		if population, _ := boolean(result["population"]); population {
 			if err := acct.SetPopulation(generation, id); err != nil {
@@ -86,7 +117,7 @@ func admitRefreshPart(c *protocol.ApplyContext, d map[string]any) error {
 		}
 		status, _ := object(result["status"])
 		feed, hasFeed := object(result["feed"])
-		if hasFeed || status != nil {
+		if (hasFeed || status != nil) && !mergedAway {
 			e := projection.Effect{Kind: projection.KindRefreshStatus, Refresh: status}
 			if hasFeed {
 				fields, _ := object(feed["fields"])
@@ -113,34 +144,45 @@ func admitRefreshPart(c *protocol.ApplyContext, d map[string]any) error {
 		if e == "" {
 			return malformed(d, "an item without its episode")
 		}
-		list = append(list, item{EpisodeRef{EpisodeID: e, PodcastID: podcast, Occurrence: occ}, fields})
-		if err := c.ContributeAs(id, protocol.ItemScope(e), projection.Effect{Kind: projection.KindObservation, Observed: fields,
-			RevisionBase: base, FetchTime: fetchTime, Ref: observedRef(e, podcast, occ, fields)}); err != nil {
+		er := v.root(e)
+		if v.err != nil {
+			return v.err
+		}
+		list = append(list, item{EpisodeRef{EpisodeID: er, PodcastID: podcast, Occurrence: occ}, fields})
+		eff := projection.Effect{Kind: projection.KindObservation, Observed: fields,
+			RevisionBase: base, FetchTime: fetchTime, Ref: observedRef(e, podcast, occ, fields)}
+		if er != e {
+			eff.Member = e
+		}
+		if err := c.ContributeAs(id, protocol.ItemScope(er), eff); err != nil {
 			return err
 		}
 	}
 	// A complete fetch records every item's identity evidence (by the
-	// podcast's identity node), and where it derived.
+	// podcast's identity node), and where it derived: its records' items,
+	// then the evidence it lists that no record carries.
 	newEvidence := false
-	if outcome == "success" && len(list) > 0 {
+	evidence, _ := result["evidence"].([]any)
+	if outcome == "success" && len(list)+len(evidence) > 0 {
 		creating, err := acct.PodcastCreatingOp(podcast)
 		if err != nil {
 			return err
 		}
+		refs := make([]EpisodeRef, 0, len(list)+len(evidence))
 		for _, it := range list {
-			o := occurrenceOf(it.ref.Occurrence)
-			if o.guid == "" && o.enclosure == "" {
-				continue
-			}
-			isNew, err := recordEvidence(c, podcast, o, creating, guidKind(it.ref.Occurrence))
-			if err != nil {
-				return err
-			}
-			newEvidence = newEvidence || isNew
-			if err := setEvidenceEpisode(c, podcast, o, it.ref.EpisodeID); err != nil {
-				return err
-			}
+			refs = append(refs, it.ref)
 		}
+		for _, raw := range evidence {
+			x, _ := object(raw)
+			e, _ := str(x, "episode_id")
+			occ, _ := object(x["occurrence"])
+			refs = append(refs, EpisodeRef{EpisodeID: e, PodcastID: podcast, Occurrence: occ})
+		}
+		isNew, err := recordEvidenceOf(c, podcast, creating, refs)
+		if err != nil {
+			return err
+		}
+		newEvidence = isNew
 	}
 	server := outcome == "success" || outcome == "re-parse"
 	for _, it := range list {
@@ -163,6 +205,9 @@ func admitRefreshPart(c *protocol.ApplyContext, d map[string]any) error {
 		}
 		for _, raw := range seen {
 			e, _ := raw.(string)
+			if e = v.root(e); v.err != nil {
+				return v.err
+			}
 			fields, err := recordValue(acct, "episode", e, "metadata")
 			if err != nil {
 				return err
@@ -189,6 +234,41 @@ func admitRefreshPart(c *protocol.ApplyContext, d map[string]any) error {
 	return nil
 }
 
+// recordEvidenceOf records each reference's occurrence as evidence of a
+// podcast by its identity node, deriving to the episode the reference names
+// (a fetch's recording, admitted); true when any of it was new. The evidence
+// is the merge chain's survivor's, deriving to the episode's root: a podcast
+// merge recovered with a smaller rank is admitted before a later fetch of the
+// podcast it merged away (PROTOCOL §6.11, §9.7). Live, and in a rebuild in
+// the archive's order, both are the podcast and the episode themselves.
+func recordEvidenceOf(c *protocol.ApplyContext, podcast, creating string, refs []EpisodeRef) (bool, error) {
+	v := newView(c)
+	top := v.podcastRoot(podcast)
+	if v.err != nil {
+		return false, v.err
+	}
+	newEvidence := false
+	for _, r := range refs {
+		o := occurrenceOf(r.Occurrence)
+		if o.guid == "" && o.enclosure == "" {
+			continue
+		}
+		isNew, err := recordEvidence(c, top, o, creating, guidKind(r.Occurrence))
+		if err != nil {
+			return false, err
+		}
+		newEvidence = newEvidence || isNew
+		e := v.root(r.EpisodeID)
+		if v.err != nil {
+			return false, v.err
+		}
+		if err := setEvidenceEpisode(c, top, o, e); err != nil {
+			return false, err
+		}
+	}
+	return newEvidence, nil
+}
+
 // admitAdmission admits a discovery.admission (admit): its record and filing
 // at its place (the proposal, or the admission itself for the server's own
 // discovery).
@@ -210,6 +290,9 @@ func admitMoved(c *protocol.ApplyContext, d map[string]any) error {
 	id, inputs, result := decisionParts(d)
 	podcast, _ := str(inputs, "podcast_id")
 	generation, _ := str(inputs, "generation_id")
+	if err := podcastDerived(c, podcast); err != nil {
+		return err
+	}
 	var aliases []map[string]any
 	list, _ := result["aliases"].([]any)
 	for _, x := range list {
@@ -255,6 +338,9 @@ func admitOccurrenceMapping(c *protocol.ApplyContext, d map[string]any) error {
 	id, inputs, result := decisionParts(d)
 	podcast, _ := str(inputs, "podcast_id")
 	guid, _ := str(inputs, "guid")
+	if err := podcastDerived(c, podcast); err != nil {
+		return err
+	}
 	r := storage.Release{GUID: guid, Node: id}
 	r.EpisodeID, _ = str(result, "episode_id")
 	if u, ok := str(result, "enclosure"); ok {
@@ -292,6 +378,11 @@ func admitPodcastMerge(c *protocol.ApplyContext, d map[string]any) error {
 	id, _, result := decisionParts(d)
 	source, _ := str(result, "source")
 	survivor, _ := str(result, "into")
+	for _, p := range []string{source, survivor} {
+		if err := podcastDerived(c, p); err != nil {
+			return err
+		}
+	}
 	fromGen, intoGen, rehome := "", "", false
 	gens, _ := result["generations"].([]any)
 	for _, x := range gens {
@@ -354,6 +445,28 @@ func admitImportEpisode(c *protocol.ApplyContext, d map[string]any) error {
 	importID, _ := str(inputs, "import_id")
 	list, _ := result["rows"].([]any)
 	if rows := importedRowsFrom(importID, generation, ref, list); len(rows) > 0 {
+		// The rows are evidence the import's fetch recorded for this episode;
+		// recorded here too, an archive whose fetch part does not list the
+		// evidence of the rows after the first keeps it (PROTOCOL §9.7).
+		refs := make([]EpisodeRef, 0, len(list))
+		for _, x := range list {
+			m, _ := object(x)
+			occ, _ := object(m["occurrence"])
+			refs = append(refs, EpisodeRef{EpisodeID: ref.EpisodeID, PodcastID: ref.PodcastID, Occurrence: occ})
+		}
+		creating, err := c.Account.PodcastCreatingOp(ref.PodcastID)
+		if err != nil {
+			return err
+		}
+		isNew, err := recordEvidenceOf(c, ref.PodcastID, creating, refs)
+		if err != nil {
+			return err
+		}
+		if isNew {
+			if err := publishIdentityRules(c, c.OpID, ref.PodcastID); err != nil {
+				return err
+			}
+		}
 		return applyImportEpisode(c, d, generation, ref, importedEffect(rows, true), catalog)
 	}
 	imported, _ := object(result["imported"])
@@ -392,6 +505,10 @@ func admitProvisionalResolution(c *protocol.ApplyContext, d map[string]any) erro
 		if eg == generation || eg == "" || mode != "opened" {
 			return nil
 		}
+		// A podcast the archive does not create (yet): nothing to open.
+		if exists, err := acct.PodcastExists(podcast); err != nil || !exists {
+			return err
+		}
 		// The effective resolution's podcast: the provisional generation joins
 		// the effective one (PROTOCOL §9.7's join), so what was accepted on it stays.
 		if _, err := acct.Generation(generation); errors.Is(err, storage.ErrNotFound) {
@@ -418,6 +535,11 @@ func admitProvisionalResolution(c *protocol.ApplyContext, d map[string]any) erro
 		return nil
 	}
 	if _, err := acct.Generation(generation); !errors.Is(err, storage.ErrNotFound) {
+		return err
+	}
+	// An opening of a podcast the archive does not create (yet): nothing
+	// to open.
+	if exists, err := acct.PodcastExists(podcast); err != nil || !exists {
 		return err
 	}
 	row, err := acct.Fact(op)

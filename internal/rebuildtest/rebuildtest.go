@@ -19,8 +19,27 @@ import (
 // Check runs the invariant on one account.
 func Check(t testing.TB, svc *protocol.Service, account string) {
 	t.Helper()
+	check(t, svc, account, false)
+}
+
+// CheckOlderArchive is Check for a copy of a server's database, which may have
+// been written by a server whose fetches did not list all the identity
+// evidence they record: an item a fetch wrote no record of (a repeated item,
+// for example) left an evidence row, by the podcast's identity node, that no
+// archived entry names and a rebuild cannot derive (PROTOCOL §9.7). Such rows,
+// present before the rebuild and absent after it, are left out of the
+// comparison and counted, and the count is returned and logged; every other
+// difference fails as in Check, so a rebuild that adds, changes or loses any
+// other row still fails it. Tests use Check, which tolerates none.
+func CheckOlderArchive(t testing.TB, svc *protocol.Service, account string) int {
+	t.Helper()
+	return check(t, svc, account, true)
+}
+
+func check(t testing.TB, svc *protocol.Service, account string, older bool) (tolerated int) {
+	t.Helper()
 	if t.Failed() || t.Skipped() {
-		return
+		return 0
 	}
 	ctx := context.Background()
 	// A store closed before the check fails it too: the check runs on the
@@ -28,7 +47,7 @@ func Check(t testing.TB, svc *protocol.Service, account string) {
 	before, err := svc.Store.DerivedState(ctx, account)
 	if err != nil {
 		t.Errorf("rebuild invariant: %v", err)
-		return
+		return 0
 	}
 	headBefore := head(t, svc.Store, account)
 	ranksInCausalOrder(t, svc.Store, account, "before the rebuild")
@@ -36,7 +55,7 @@ func Check(t testing.TB, svc *protocol.Service, account string) {
 	after, derr := svc.Store.DerivedState(ctx, account)
 	if derr != nil {
 		t.Errorf("rebuild invariant: %v", derr)
-		return
+		return 0
 	}
 	ranksInCausalOrder(t, svc.Store, account, "after the rebuild")
 	switch {
@@ -51,13 +70,16 @@ func Check(t testing.TB, svc *protocol.Service, account string) {
 		t.Errorf("rebuild invariant: the head moved from %d to %d without a commit", headBefore, h)
 	}
 	if !report.Committed {
-		if n := DropUnarchivedEvidence(before, after); n > 0 {
-			t.Logf("rebuild invariant: %d fetch evidence rows no archived entry names", n)
+		if older {
+			if tolerated = dropUnarchivedEvidence(before, after); tolerated > 0 {
+				t.Logf("rebuild invariant: %d fetch evidence rows no archived entry names (written before fetches listed their evidence)", tolerated)
+			}
 		}
 		if diff := Diff(before, after); diff != "" {
 			t.Errorf("rebuild invariant: derived state differs after the rebuild:\n%s", diff)
 		}
 	}
+	return tolerated
 }
 
 // ranksInCausalOrder checks that the account's causal nodes in rank order
@@ -109,18 +131,18 @@ func Describe(r protocol.RebuildReport) string {
 	return b.String()
 }
 
-// DropUnarchivedEvidence removes from before the identity evidence a rebuild cannot derive: rows a
-// server fetch recorded (by the podcast's identity node) for an item it wrote no record of, which
-// no archived entry names. The rebuild may lose such rows; it never adds or changes one. It returns
-// how many it removed.
-func DropUnarchivedEvidence(before, after map[string][]string) int {
+// dropUnarchivedEvidence removes from before the evidence rows a rebuild
+// cannot derive from an older archive: rows of a server fetch (by a podcast's
+// identity node) that the rebuild does not have. It returns how many it
+// removed.
+func dropUnarchivedEvidence(before, after map[string][]string) int {
 	creating := map[string]bool{}
 	for _, row := range before["podcasts"] {
 		if v, ok := field(row, "creating_op"); ok {
 			creating[v] = true
 		}
 	}
-	var kept []string
+	kept := []string{}
 	dropped := 0
 	for _, row := range before["identity_occurrences"] {
 		if _, ok := slices.BinarySearch(after["identity_occurrences"], row); !ok {
@@ -130,9 +152,6 @@ func DropUnarchivedEvidence(before, after map[string][]string) int {
 			}
 		}
 		kept = append(kept, row)
-	}
-	if kept == nil {
-		kept = []string{}
 	}
 	before["identity_occurrences"] = kept
 	return dropped

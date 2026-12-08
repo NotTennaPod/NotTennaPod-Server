@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -354,6 +355,102 @@ func TestTheWitnessFindsDriftedDerivedState(t *testing.T) {
 	}
 }
 
+// The causal order is the derived state's obligation, not the rank values
+// spacing it: the same order spaced as an earlier server spaced it (which
+// renumbered an account, or a single gap, differently) passes, while a
+// different order, or a rank that is not positive, is reported.
+func TestTheWitnessComparesTheCausalOrderNotItsRanks(t *testing.T) {
+	cases := []struct {
+		name    string
+		respace func(ranks []int64) []int64
+		drifted bool
+	}{
+		{name: "one node moved within its gap", respace: func(r []int64) []int64 { r[len(r)/2]++; return r }},
+		{name: "the account renumbered", respace: func(r []int64) []int64 {
+			for i := range r {
+				r[i] = int64(i+1)*3_000 + 7
+			}
+			return r
+		}},
+		{name: "two nodes swapped", drifted: true, respace: func(r []int64) []int64 { r[1], r[2] = r[2], r[1]; return r }},
+		{name: "a rank not positive", drifted: true, respace: func(r []int64) []int64 { r[0] = 0; return r }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.respace(f.alice.id, c.respace)
+			res := Verify(t, f.dir)
+			if !c.drifted {
+				if len(res.Problems) > 0 {
+					t.Fatalf("problems in the same causal order:\n%s", problems(res))
+				}
+				return
+			}
+			// The rebuild's report: the derived state's node_order differs (a
+			// different order may also be reported as not the causal order).
+			found := false
+			for _, p := range res.Problems {
+				t.Logf("reported: %s", p)
+				if p.Account != f.alice.id || p.Check != CheckRebuild {
+					t.Errorf("problem %s", p)
+				}
+				found = found || strings.Contains(p.Detail, "derived state differs after the rebuild") && strings.Contains(p.Detail, "node_order: ")
+			}
+			if !found {
+				t.Errorf("node_order is not reported:\n%s", problems(res))
+			}
+		})
+	}
+}
+
+// respace gives an account's causal nodes, in rank order, the ranks respace
+// returns for their current ones, as an earlier server or a bug would.
+func (f *fixture) respace(account string, respace func(ranks []int64) []int64) {
+	f.t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(f.dir, "nottennapod.db"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := db.Begin()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer tx.Rollback()
+	rows, err := tx.Query(`SELECT node_id, rank FROM node_order WHERE account_id = ? ORDER BY rank`, account)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var nodes []string
+	var ranks []int64
+	for rows.Next() {
+		var node string
+		var rank int64
+		if err := rows.Scan(&node, &rank); err != nil {
+			f.t.Fatal(err)
+		}
+		nodes, ranks = append(nodes, node), append(ranks, rank)
+	}
+	if err := rows.Close(); err != nil {
+		f.t.Fatal(err)
+	}
+	if len(nodes) < 3 {
+		f.t.Fatalf("%d causal nodes, want at least 3", len(nodes))
+	}
+	ranks = respace(slices.Clone(ranks))
+	// Two passes so the unique index never sees a collision: negative, then final.
+	for _, rank := range []func(i int) int64{func(i int) int64 { return -int64(i + 1) }, func(i int) int64 { return ranks[i] }} {
+		for i, node := range nodes {
+			if _, err := tx.Exec(`UPDATE node_order SET rank = ? WHERE account_id = ? AND node_id = ?`, rank(i), account, node); err != nil {
+				f.t.Fatal(err)
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 // A fact changed in the archive (its content no longer the one its receipt
 // signs) is reported for its account, although the log and the rebuild
 // still agree: recovery would refuse that evidence.
@@ -560,5 +657,84 @@ func TestTheWitnessRefusesARunningServer(t *testing.T) {
 	res := Verify(t, f.dir)
 	if len(res.Problems) != 1 || res.Problems[0].Check != CheckOpen || !strings.Contains(res.Problems[0].Detail, storage.ErrLocked.Error()) {
 		t.Fatalf("problems:\n%s", problems(res))
+	}
+}
+
+// olderFetchEvidence adds the evidence row a server fetch made before fetches
+// listed every occurrence they record: an item it wrote no record of (here a
+// repeated item of one episode on another enclosure), by the podcast's
+// identity node (or node, when not nil), which no archived entry names.
+func (f *fixture) olderFetchEvidence(m *member, episode string, node any) {
+	f.t.Helper()
+	f.exec(`INSERT INTO identity_occurrences (account_id, podcast_id, guid, enclosure, pub_date, episode_id, node_id, kind)
+		SELECT account_id, podcast_id, 'one', 'https://cdn.example.com/one-repeated.mp3', NULL, ?, coalesce(?, creating_op), 'rss-guid'
+		FROM podcasts WHERE account_id = ? AND podcast_id = ?`, episode, node, m.id, m.podcast)
+}
+
+// A database written by a server whose fetches did not list every evidence
+// row they recorded passes: those rows alone are left out of the rebuild's
+// comparison, counted for their account.
+func TestTheWitnessToleratesEvidenceAnOlderFetchDidNotList(t *testing.T) {
+	f := newFixture(t)
+	f.olderFetchEvidence(f.alice, f.alice.listened, nil)
+	res := Verify(t, f.dir)
+	if len(res.Problems) > 0 {
+		t.Fatalf("problems:\n%s", problems(res))
+	}
+	for _, a := range res.Accounts {
+		want := 0
+		if a.ID == f.alice.id {
+			want = 1
+		}
+		if a.UnarchivedEvidence != want || (want > 0) != strings.Contains(strings.Join(a.Log, "; "), "1 fetch evidence rows no archived entry names") {
+			t.Errorf("account %s: %d tolerated, log %q", a.Username, a.UnarchivedEvidence, a.Log)
+		}
+	}
+}
+
+// Any other difference in the evidence still fails the witness: a row of
+// another node than a fetch's, a row the rebuild derives otherwise, and a
+// row the rebuild derives that the database lost.
+func TestTheWitnessFindsOtherEvidenceDrift(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		drift func(f *fixture)
+	}{
+		{"a row of another node", func(f *fixture) { f.olderFetchEvidence(f.alice, f.alice.listened, f.newID()) }},
+		{"a fetch's row derived otherwise", func(f *fixture) {
+			f.exec(`UPDATE identity_occurrences SET episode_id = ?, node_id = (SELECT creating_op FROM podcasts WHERE account_id = ?2 AND podcast_id = ?3)
+				WHERE account_id = ?2 AND podcast_id = ?3`, f.alice.marked, f.alice.id, f.alice.podcast)
+		}},
+		{"a lost row", func(f *fixture) {
+			f.exec(`DELETE FROM identity_occurrences WHERE account_id = ? AND podcast_id = ?`, f.alice.id, f.alice.podcast)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, store := openFixture(t, filepath.Join(t.TempDir(), "data"))
+			// An observation of the listened episode: one evidence row the archive derives.
+			one := f.episode(f.alice, "one")
+			fields := map[string]any{"title": "Episode one", "description": nil, "link": nil, "pub_date": f.clock - 60*minute, "image_url": nil,
+				"payment_link": nil, "media": map[string]any{"url": "https://cdn.example.com/one.mp3", "size": "1000", "mime_type": "audio/mpeg", "duration": int64(0)},
+				"chapters": nil, "chapter_url": nil, "transcript_url": nil, "transcript_type": nil, "social_interact_url": nil}
+			f.push(f.alice, "catalog.observe", []any{map[string]any{"entity": "episode", "id": one["episode_id"]}, map[string]any{"entity": "podcast", "id": f.alice.podcast}},
+				map[string]any{"podcast_id": f.alice.podcast, "batch_id": f.newID(), "parser_version": "test/1", "fetch_time": f.clock,
+					"items": []any{map[string]any{"episode": one, "fields": fields}}})
+			if err := store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if res := Verify(t, f.dir); len(res.Problems) > 0 {
+				t.Fatalf("problems before the drift:\n%s", problems(res))
+			}
+			tc.drift(f)
+			res := Verify(t, f.dir)
+			if len(res.Problems) != 1 {
+				t.Fatalf("problems:\n%s", problems(res))
+			}
+			p := res.Problems[0]
+			t.Logf("reported: %s", p)
+			if p.Account != f.alice.id || p.Check != CheckRebuild || !strings.Contains(p.Detail, "identity_occurrences: ") {
+				t.Errorf("problem %s", p)
+			}
+		})
 	}
 }

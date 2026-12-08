@@ -1162,9 +1162,12 @@ def _check_catalog_decision_body(obj):
       the fetch's start; null for a re-parse), fetch_time}; result {status? (part 0 of a
       success or failure), population? (true, part 0), feed? ({base, fields}, part 0),
       seen? (the sorted episodes whose server history changed without a written record,
-      in the first part written after the items are derived: part 0, or part 1 when part 0
-      went first for identity evidence; absent when empty), items: [{episode_id, occurrence,
-      base, fields}]}.
+      at most PART_ITEMS per part, in order, in the parts from the first written after the
+      items are derived: part 0, or part 1 when part 0 went first for identity evidence;
+      absent when empty), evidence? (likewise chunked from the same part: [{episode_id,
+      occurrence}], in item order, the occurrences this successful fetch recorded first that
+      no item of its parts carries, each with the episode its item derived to; absent when
+      empty), items: [{episode_id, occurrence, base, fields}]}.
     * `discovery.admission`, subject `admission:<G>:<E>`: inputs {found_by (the proposal,
       or the refresh part that found the episode), enqueue_location? (present exactly when
       the server resolved the queue placement)}; result {episode_id, generation_id,
@@ -1187,13 +1190,22 @@ def _check_catalog_decision_body(obj):
         _int(inp["fetch_time"], "inputs.fetch_time")
         if subj != "refresh:%s:%s:%d" % (inp["podcast_id"], inp["refresh_id"], inp["part"]):
             raise _Invalid("subject must be refresh:<podcast>:<refresh id>:<part>")
-        _members(res, ("items",), ("status", "population", "feed", "seen"), "result")
+        _members(res, ("items",), ("status", "population", "feed", "seen", "evidence"), "result")
         if ("status" in res or "population" in res or "feed" in res) and inp["part"] != 0:
             raise _Invalid("status, population and feed belong to part 0")
         if "seen" in res:
             if (not isinstance(res["seen"], list) or not res["seen"] or not all(c.is_episode_id(e) for e in res["seen"])
                     or [_bkey(e) for e in res["seen"]] != sorted(set(_bkey(e) for e in res["seen"]))):
                 raise _Invalid("result.seen is a non-empty sorted array of distinct episode IDs")
+        if "evidence" in res:
+            if inp["outcome"] != "success" or not isinstance(res["evidence"], list) or not res["evidence"]:
+                raise _Invalid("result.evidence is a non-empty array, of a successful fetch")
+            for i, x in enumerate(res["evidence"]):
+                w = "result.evidence[%d]" % i
+                _members(x, ("episode_id", "occurrence"), (), w)
+                if not c.is_episode_id(x["episode_id"]):
+                    raise _Invalid("%s.episode_id is not an episode ID" % w)
+                _members(x["occurrence"], ("k", "v"), ("guid", "enclosure_url", "title", "publication_time"), w + ".occurrence")
         if "status" in res:
             _status_value(res["status"], "result.status")
         if "population" in res and res["population"] is not True:
@@ -3048,19 +3060,31 @@ class Engine(object):
 
     def _write_parts(self, P, R, outcome, G, ft, feed, changed, bases, part0_extra, start=0):
         """Writes the catalog.refresh parts of one fetch: the first part written holds
-        `part0_extra` (part 0: status, population, seen; a later first part: seen) and, as
-        part 0, the feed record; the changed items follow in parts of at most PART_ITEMS
-        (CHOICE: the first part carries the first ones). A part depends on the revisions its
-        records replace and the podcast's identity node (its creating fact). Returns (the
+        `part0_extra` (part 0: status, population) and, as part 0, the feed record; the
+        changed items, `seen` and `evidence` (in `part0_extra` when present) follow in parts
+        of at most PART_ITEMS of each, from the first part written (CHOICE: the first part
+        carries the first ones; a part with no item is written for what the item parts do
+        not hold), so no part outgrows a request or a page. A part depends on the revisions
+        its records replace and the podcast's identity node (its creating fact). Returns (the
         first part's ID, {episode: its part's ID}, {record key: part ID})."""
         creating = self.podcasts[P]["creating_op"]
-        chunks = [changed[i:i + PART_ITEMS] for i in range(0, len(changed), PART_ITEMS)] or [[]]
+        extra = dict(part0_extra)
+        listed = dict((k, extra.pop(k)) for k in ("seen", "evidence") if k in extra)
+
+        def chunked(xs):
+            return [xs[i:i + PART_ITEMS] for i in range(0, len(xs), PART_ITEMS)]
+        chunks = chunked(changed)
+        lists = dict((k, chunked(v)) for k, v in listed.items())
+        chunks += [[]] * (max([len(chunks), 1] + [len(v) for v in lists.values()]) - len(chunks))
         part0, part_of, written = None, {}, {}
         for n, chunk in enumerate(chunks, start):
             deps = {creating}
             result = {}
             if n == start:
-                result.update(copy.deepcopy(part0_extra))
+                result.update(copy.deepcopy(extra))
+            for k, v in lists.items():
+                if n - start < len(v):
+                    result[k] = copy.deepcopy(v[n - start])
             if n == 0:
                 if feed is not None:
                     b = bases.get(("meta", "podcast", P))
@@ -3091,8 +3115,9 @@ class Engine(object):
     def _history_changes(self, P, kept, changed):
         """The episodes of kept items whose
         server fetch history this fetch changes (new to it, or catalog-only there and now
-        with an enclosure) without a changed record in any part. Listed in part 0 as `seen`
-        (sorted), which they force, so the history is recoverable from decisions alone."""
+        with an enclosure) without a changed record in any part. Listed as the parts' `seen`
+        (sorted, `_write_parts`), which they force, so the history is recoverable from decisions
+        alone."""
         seen = self.server_seen.get(P, {})
         written = set(it["episode_id"] for it in changed)
         out = []
@@ -3172,10 +3197,11 @@ class Engine(object):
         # disputes), then its derivation.
         self._ctx["before_identity"] = part0_for_identity
         try:
-            self._identify_items(R, P, fx["items"], detect=True)
+            new = self._identify_items(R, P, fx["items"], detect=True)
         finally:
             self._ctx["before_identity"] = None
         feed_changed, kept, changed, cur_revs = self._changes(P, fx)
+        evidence = self._listed_evidence(new, changed)
         seen = self.server_seen.get(P, {})
         # The newest effective date (any source's latest dated
         # observation) over the items the server's fetches have seen.
@@ -3228,20 +3254,23 @@ class Engine(object):
         due = self._status_due(P, "success", status)
         seen_ids = self._history_changes(P, kept, changed)
         part0, part_of, written = None, {}, {}
+        derived = {}
+        if seen_ids:
+            derived["seen"] = seen_ids
+        if evidence:
+            derived["evidence"] = evidence
         if "part0" in early:
-            # Part 0 went first; the items and `seen` follow in parts 1.. (a part with no item
-            # is written just to carry `seen`; only one part carries it).
+            # Part 0 went first; the items, `seen` and `evidence` follow in parts 1.. (a part
+            # with no item is written just to carry what the item parts do not).
             part0, written = early["part0"], dict(early["written"])
-            if changed or seen_ids:
-                _, part_of, w = self._write_parts(P, R, "success", G, ft, None, changed, cap["bases"],
-                                                  {"seen": seen_ids} if seen_ids else {}, start=1)
+            if changed or derived:
+                _, part_of, w = self._write_parts(P, R, "success", G, ft, None, changed, cap["bases"], derived, start=1)
                 written.update(w)
-        elif feed_changed or changed or first_pop or cands or move or due or other is not None or seen_ids:
+        elif feed_changed or changed or first_pop or cands or move or due or other is not None or derived:
             extra = {"status": status}
             if first_pop:
                 extra["population"] = True
-            if seen_ids:
-                extra["seen"] = seen_ids
+            extra.update(derived)
             part0, part_of, written = self._write_parts(P, R, "success", G, ft, fx["feed"] if feed_changed else None,
                                                         changed, cap["bases"], extra)
             self.status_logged[P] = {"class": "success", "error": None, "last_attempt": ft}
@@ -3278,14 +3307,17 @@ class Engine(object):
         every item's episode by the server's derivation (PROTOCOL §9.7). All evidence and disputes of a fetch are settled
         before any item is derived (the two-pass observation, extended to disputes), so a
         newest-first feed reusing a GUID derives each release to its own episode. A
-        re-parse only derives (CHOICE: it records no evidence of its own here, matches
-        nothing and disputes nothing; its parts' items are evidence when admitted, like any
-        part's).
+        re-parse only derives (CHOICE: it records no evidence, matches nothing and disputes
+        nothing; its parts' items are not evidence when admitted either: it reads a stored response
+        again and observes no feed, as the server's derivation has it).
 
         Repeated items (PROTOCOL §15 item 6): the server keeps
         the first item per derived episode; the later ones write no record and are not
-        discovered. CHOICE: their evidence still counts (it was observed)."""
+        discovered. CHOICE: their evidence still counts (it was observed); the fetch's parts
+        list it (`_listed_evidence`). Returns the items whose evidence this fetch recorded
+        first, each with its derived episode."""
         creating = self.podcasts[P]["creating_op"]
+        new = []
         if detect:
             self._guid_changes(R, P, items, creating)
             new = [it for it in items if self._record(P, it["occ3"], None, it["kfam"])]
@@ -3302,6 +3334,17 @@ class Engine(object):
                 seen.add(E)
                 kept.append(it)
         items[:] = kept
+        return new
+
+    @staticmethod
+    def _listed_evidence(new, changed):
+        """The evidence a successful fetch's parts list (PROTOCOL §9.7): of the occurrences it
+        recorded first, in item order, those no changed item (no written record) carries, so
+        a rebuild or recovery records all of a fetch's evidence: a repeated item's, an item
+        bound to another podcast's episode, an unchanged record under a new occurrence."""
+        carried = set(it["occ3"] for it in changed)
+        return [{"episode_id": it["episode_id"], "occurrence": copy.deepcopy(it["occurrence"])}
+                for it in new if it["occ3"] not in carried]
 
     def _guid_changes(self, R, P, items, creating):
         """PROTOCOL §9.7: old candidates are the podcast's roots the server's earlier
@@ -4454,8 +4497,9 @@ class Engine(object):
             b = self._binding(E)
             if b is not None and b["podcast_id"] != P:
                 continue  # never written live (the fetch skips such items); a malformed recovery
-            # A part's items are identity evidence (recorded earlier live, so only a
-            # replay or recovery adds them here); their records go to the root.
+            # A successful fetch's part's items are identity evidence (recorded earlier live,
+            # so only a replay or recovery adds them here; a re-parse records none, PROTOCOL
+            # §9.7); their records go to the root.
             media = x["fields"]["media"]
             g = x["occurrence"].get("guid")
             occ3 = (c.guid_trim(g) if isinstance(g, str) else None, self._norm(media["url"]) if media is not None else None,
@@ -4463,7 +4507,7 @@ class Engine(object):
             Er = self._root(E)
             # Evidence of the merge chain's survivor (a merge may be admitted first).
             kf = "atom-id" if x["occurrence"].get("k") == "atom-id" else "rss-guid"
-            if self._record(self._podcast_root(P), occ3, did, kf):
+            if inp["outcome"] == "success" and self._record(self._podcast_root(P), occ3, did, kf):
                 self._set_evidence_episode(self._podcast_root(P), occ3, Er)
             # Like a device's observation, the item's record follows its occurrence (where
             # it routes now), so a dispute found later that splits the GUID's evidence into
@@ -4472,6 +4516,12 @@ class Engine(object):
                 "base": x["base"], "fields": x["fields"], "fetch_time": ft, "dec": did}, orig=E, occ=occ3,
                 ref=(E, P, None, kf)))
             self._note_observation(did, P, Er, ft, x["fields"])
+        # The evidence the part lists that no record carries (recorded earlier live, so only a
+        # replay or recovery adds it here), as its items' evidence is recorded.
+        for x in res.get("evidence", ()):
+            occ3, kf = self._occ3(x["occurrence"])
+            if self._record(self._podcast_root(P), occ3, did, kf):
+                self._set_evidence_episode(self._podcast_root(P), occ3, self._root(x["episode_id"]))
         if res.get("population"):
             self.populated.add(inp["generation_id"])
         if "status" in res:

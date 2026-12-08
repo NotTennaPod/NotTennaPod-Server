@@ -36,6 +36,7 @@ var (
 // Shutdown ends every event stream, so a graceful shutdown need not wait for them.
 func (s *Server) Shutdown() {
 	s.streamsOnce.Do(func() { close(s.streamsDone) })
+	s.endLifetime()
 }
 
 func (req *request) events() (int, any, error) {

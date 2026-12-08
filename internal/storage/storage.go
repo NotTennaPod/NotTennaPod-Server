@@ -39,7 +39,7 @@ var (
 
 // ErrServerResolvedAdds is returned by Open for a database that holds
 // server-resolved queue adds, which this server no longer replays (migration
-// 0030).
+// 0031).
 var ErrServerResolvedAdds = errors.New("storage: the database holds server-resolved queue adds (queue.resolved_add), which this server no longer replays")
 
 const (
@@ -82,6 +82,11 @@ type Store struct {
 	dbIdentity      fileIdentity
 	receiptKeys     []ReceiptKey
 	restoredBecause string // why startup ran the transition, if it did
+	// headsLive: startup's detection is done, and every commit records its
+	// heads in the metadata (heads.go); writeGen numbers the write
+	// transactions that read them.
+	headsLive atomic.Bool
+	writeGen  atomic.Uint64
 
 	// life is held shared by every Write and exclusively by Close, so Close waits
 	// for writes in progress before releasing the database and the lock. (Reads do
@@ -91,6 +96,7 @@ type Store struct {
 
 	backupMu sync.Mutex // one backup at a time (backup.go)
 	memo     sync.Map   // in-memory caches of derived state (AccountTx.Memo)
+	heldBack sync.Map   // account → its HeldBack index, when not empty (heldback.go)
 	notes    notifier   // commit listeners (notify.go)
 
 	// now is the server's wall clock (WithClock): the time of what the

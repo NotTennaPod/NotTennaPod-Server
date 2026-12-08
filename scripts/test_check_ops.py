@@ -195,7 +195,9 @@ class RunnerTests(unittest.TestCase):
             "tops": ["TestRuleVectors", "TestPlain", "TestQueueReplayMeasure",
                      "TestUnsubscribeManyEpisodeScopes", "TestHistoryClearAndResetLoad",
                      "TestLongOfflineSessionUpload", "TestRebuildLoad", "TestRotationPerformance",
-                     "TestSortedAddWithLongQueueHistory", "TestConcentratedHistoryIsStaged", "TestQueueEditWorkBudget"],
+                     "TestSortedAddWithLongQueueHistory", "TestConcentratedHistoryIsStaged", "TestQueueEditWorkBudget",
+                     "TestPushCostFollowsWhatItCarries", "TestRecoveryCostFollowsWhatWasLost",
+                     "TestObservingAMergedAwayPodcastCostsWhatItCarries"],
             "cases": [],
             "race_skips": {
                 "TestUnsubscribeManyEpisodeScopes": "load test (make check runs it without the race detector)",
@@ -206,6 +208,9 @@ class RunnerTests(unittest.TestCase):
                 "TestSortedAddWithLongQueueHistory": "load test (make check runs it without the race detector)",
                 "TestConcentratedHistoryIsStaged": "load test",
                 "TestQueueEditWorkBudget": "load test (make check runs it without the race detector)",
+                "TestPushCostFollowsWhatItCarries": "load test (make check runs it without the race detector)",
+                "TestRecoveryCostFollowsWhatWasLost": "load test (make check runs it without the race detector)",
+                "TestObservingAMergedAwayPodcastCostsWhatItCarries": "load test (make check runs it without the race detector)",
             },
         }
         # The fixed cases TestRuleVectors finds itself; generated ones are added below.
@@ -260,8 +265,8 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("-race", run["command"])
         self.assertNotIn("-run", run["command"])
         self.assertEqual(run["coverage"]["tops"], sorted(self.config["tops"]))
-        # Under race the eight loads skip with their reason, and the opt-in measurement.
-        self.assertEqual(len(run["coverage"]["skips"]), 9)
+        # Under race the eleven loads skip with their reason, and the opt-in measurement.
+        self.assertEqual(len(run["coverage"]["skips"]), 12)
         manifest = self.run_quietly(self.runner())
         [run] = [r for r in manifest["invocations"] if r["label"] == "ops"]
         self.assertNotIn("-race", run["command"])

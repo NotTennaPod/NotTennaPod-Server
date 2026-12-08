@@ -19,7 +19,7 @@ export GOFLAGS
 # check's last step runs them at full size without it. The importer's queue
 # budget, smaller under race and -short too, runs at full size in MEDIUM's and
 # FULL's run of every package, once.
-FULL_SIZE_TESTS = ^(TestQueueAdmissionMatchesTheRangeScan|TestImportQueueAdmissionIsLinear|TestOutOfRankQueueAdmissionIsLinear|TestQueueAdmissionIsFlatInUnrelatedHistory|TestSmallCommandsAfterAWideFact|TestConnectedHistoryCostsOneReadOfIt|TestOfflineBurstPlacementReadsAFewRows|TestRanksArePlacedAsTheEarlierServerPlacedThem|TestPlacementIsTheEarlierLookups|TestNodeAfterManyDependencies)$$
+FULL_SIZE_TESTS = ^(TestQueueAdmissionMatchesTheRangeScan|TestImportQueueAdmissionIsLinear|TestOutOfRankQueueAdmissionIsLinear|TestQueueAdmissionIsFlatInUnrelatedHistory|TestSmallCommandsAfterAWideFact|TestConnectedHistoryCostsOneReadOfIt|TestOfflineBurstPlacementReadsAFewRows|TestNodesArePlacedInTheEarlierServersOrder|TestUsedUpGapsRespaceTheirNeighbourhood|TestPlacementIsTheEarlierLookups|TestNodeAfterManyDependencies)$$
 
 # The long race run (docs/TESTING.md, FULL): make check LONG_RACE=1, which make
 # full runs. Everything runs under the race detector then, RACE_FREE_TESTS and
@@ -66,7 +66,8 @@ CORE_TESTS = \
 	'internal/storage:TestMigration*' 'internal/storage/backup*_test.go' 'internal/storage/restore*_test.go' \
 	internal/storage/startup_test.go internal/storage/integrity_test.go internal/storage/keysfile_test.go \
 	internal/storage/account_cascade_test.go internal/storage:TestAccountIsolation \
-	internal/ops:TestRuleVectors internal/ops/recovery_test.go 'internal/ops/staged_*_test.go' \
+	internal/storage/rewind_test.go \
+	internal/ops:TestRuleVectors internal/ops/recovery_test.go internal/ops/recovery_accounts_test.go 'internal/ops/staged_*_test.go' \
 	internal/protocol:TestCrashDuringPushAppliesEveryOperationExactlyOnce \
 	internal/importer:TestImportFlow internal/importer:TestImportResumesAfterACrash \
 	internal/importer:TestResumedImportKeepsMergedChapters internal/importer:TestImportResumesAfterAStagingTimeout \
