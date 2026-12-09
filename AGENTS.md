@@ -8,6 +8,14 @@ It is one of four NotTennaPod repositories, checked out side by side: NotTennaPo
 
 [`docs/PROTOCOL.md`](docs/PROTOCOL.md) and the contract vectors ([`contract/`](docs/CONTRACT.md)) define its behaviour. It preserves AntennaPod's meaning (Inbox, played, queue, statistics), and parses feeds as the reference AntennaPod release does. The target is AntennaPod's latest tagged release. The parser, import and views are currently built around AntennaPod 3.12.1; when a new release comes out, compare it with what they were built around and update the code, the contract vectors and the tests. Integration acceptance with the real clients ([PROTOCOL §16](docs/PROTOCOL.md#16-acceptance-scenarios)) is under way; its scenarios are the completion criteria. [ARCHITECTURE](docs/ARCHITECTURE.md) describes the code and [OPERATIONS](docs/OPERATIONS.md) how to run it.
 
+## The pillars
+
+These are of the utmost importance, in every change:
+- The code is elegant and simple, with low technical debt: as simple as it can be while doing what it needs to do, and no simpler. Prefer the simple solution to the complex one. Build each rule once, in the code that owns it, and extend what exists instead of adding a second path. Refactor when a fix needs it.
+- Fix the problems that matter, at their cause, and move on. Don't chase edge cases that don't matter, and don't build complex patchworks of code or patches on patches.
+- Delicate things still require rigor. Anything that could lose or change a person's data, such as sync, backups, restores, migrations, imports and exports, gets careful design and tests that prove it. Rigor still means one clear design, never a patchwork of guards.
+- Never spin in endless rounds of review and fixes on anything, delicate work included. Fix what matters, verify it once, and move on.
+
 ## Rules that matter
 
 - Never lose or change a user's data: not in sync, a restore, an import, an upgrade or a crash.
