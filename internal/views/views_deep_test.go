@@ -16,7 +16,6 @@ import (
 // read within the seek budget whatever its depth (at full size); the registry holds one
 // view, with no rows.
 func TestTwoTabsAnchoredDeep(t *testing.T) {
-	skipUnderRace(t)
 	b := budgets(t)
 	s := openShaped(t, "l", b.large)
 	lib, ref := libOf(t, s)

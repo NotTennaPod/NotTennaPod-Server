@@ -1,12 +1,16 @@
 // Package rebuildtest holds the rebuild invariant (PROTOCOL §6.11) the tests of
 // every package that writes account state end with: rebuilding an account
 // from its archive reproduces its published records with their provenance
-// and its whole derived state, and appends no commit.
+// and its whole derived state, and appends no commit. On a compacted
+// account (PROTOCOL §17.17, "Rebuild and the witness") the invariant is two:
+// every scope's refold from its kept rows equals its records, and the
+// rebuild, from the replay base advanced to the head, reproduces them.
 package rebuildtest
 
 import (
 	"context"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -51,6 +55,7 @@ func check(t testing.TB, svc *protocol.Service, account string, older bool) (tol
 	}
 	headBefore := head(t, svc.Store, account)
 	ranksInCausalOrder(t, svc.Store, account, "before the rebuild")
+	refoldEveryScope(t, svc, account)
 	report, err := svc.Rebuild(ctx, account)
 	after, derr := svc.Store.DerivedState(ctx, account)
 	if derr != nil {
@@ -79,7 +84,42 @@ func check(t testing.TB, svc *protocol.Service, account string, older bool) (tol
 			t.Errorf("rebuild invariant: derived state differs after the rebuild:\n%s", diff)
 		}
 	}
+	if os.Getenv("NTP_BASE_CHECK") != "" {
+		CheckBase(t, svc, account)
+	}
 	return tolerated
+}
+
+// refoldEveryScope checks, on a compacted account, that every scope's
+// refold from its kept rows (decoded from their compact form) equals its
+// records.
+func refoldEveryScope(t testing.TB, svc *protocol.Service, account string) {
+	t.Helper()
+	ctx := context.Background()
+	if err := svc.Store.Write(ctx, func(tx *storage.WriteTx) error {
+		acct := tx.Account(account)
+		if compacted, err := acct.HasCompactedBodies(); err != nil || !compacted {
+			return err
+		}
+		namespace, err := acct.Namespace()
+		if err != nil {
+			return err
+		}
+		scopes, err := acct.ScopesWithPrefix("")
+		if err != nil {
+			return err
+		}
+		differ, err := protocol.SampleRefold(acct, account, namespace, svc.Now().UnixMilli(), scopes)
+		if err != nil {
+			return err
+		}
+		if len(differ) > 0 {
+			t.Errorf("rebuild invariant: the refold of %d of %d scopes differs from their records: %v", len(differ), len(scopes), differ)
+		}
+		return nil
+	}); err != nil {
+		t.Errorf("rebuild invariant: refolding every scope: %v", err)
+	}
 }
 
 // ranksInCausalOrder checks that the account's causal nodes in rank order
@@ -196,4 +236,121 @@ func Diff(before, after map[string][]string) string {
 		}
 	}
 	return strings.Join(out, "\n")
+}
+
+// CheckBase runs the replay base's equivalence (PROTOCOL §17.13) on one
+// account: in a copy of the store, a base built at a commit F of the
+// account's log, and one moved forward from an earlier F in a second
+// advance, each continued to the head, give the account's derived state
+// exactly, and publish nothing. The floors are the log's first commit, its
+// middle, its last but one and its head. Building the base runs the
+// replay with the archive fenced: a read outside a recording accessor
+// fails it.
+func CheckBase(t testing.TB, svc *protocol.Service, account string) {
+	checkBase(t, svc, account, false)
+}
+
+// CheckDirtyEndPass is CheckBase with bases at the first, middle and last
+// commits, deriving from each twice, comparing every row with the main
+// file's: once with the dirty end pass, once refolding every scope. Neither
+// may write anything (the dirty end pass equals refoldAll, the full queue
+// publication and the full record comparison, PROTOCOL §17.14).
+func CheckDirtyEndPass(t testing.TB, svc *protocol.Service, account string) {
+	checkBase(t, svc, account, true)
+}
+
+func checkBase(t testing.TB, svc *protocol.Service, account string, both bool) {
+	t.Helper()
+	if t.Failed() || t.Skipped() {
+		return
+	}
+	ctx := context.Background()
+	commits, err := svc.Store.CommitPositions(ctx, account)
+	if err != nil {
+		t.Errorf("base equivalence: %v", err)
+		return
+	}
+	if len(commits) == 0 {
+		return
+	}
+	pick := map[storage.Revision]bool{}
+	var floors []storage.Revision
+	for _, i := range []int{0, len(commits) / 2, len(commits) - 2, len(commits) - 1} {
+		if i >= 0 && !pick[commits[i]] {
+			pick[commits[i]] = true
+			floors = append(floors, commits[i])
+		}
+	}
+	type plan struct {
+		name string
+		at   []storage.Revision
+	}
+	var plans []plan
+	for _, f := range floors {
+		plans = append(plans, plan{fmt.Sprintf("F=%d:%d", f.Epoch, f.Seq), []storage.Revision{f}})
+	}
+	if testing.Short() {
+		plans = nil // the short size: the two-advance plan alone, or the head
+		if len(floors) < 3 {
+			plans = append(plans, plan{fmt.Sprintf("F=%d:%d", floors[len(floors)-1].Epoch, floors[len(floors)-1].Seq), floors[len(floors)-1:]})
+		}
+	}
+	if len(floors) >= 3 {
+		plans = append(plans, plan{fmt.Sprintf("F=%d:%d then %d:%d", floors[1].Epoch, floors[1].Seq, floors[2].Epoch, floors[2].Seq),
+			[]storage.Revision{floors[1], floors[2]}})
+	}
+	for _, p := range plans {
+		dir := t.TempDir()
+		staged, err := svc.Store.StageCopy(ctx, dir)
+		if err != nil {
+			t.Errorf("base equivalence: copying the store: %v", err)
+			return
+		}
+		cs := &protocol.Service{Store: staged, Registry: svc.Registry, Box: svc.Box, Now: svc.Now, Random: svc.Random, StagingThreshold: -1}
+		func() {
+			defer staged.Close()
+			// The copy's main file records the account's own base, whose
+			// file the copy lacks: each plan builds its own.
+			if err := staged.Write(ctx, func(tx *storage.WriteTx) error { return tx.Account(account).DropBaseState() }); err != nil {
+				t.Errorf("base equivalence %s: %v", p.name, err)
+				return
+			}
+			before, err := staged.DerivedState(ctx, account)
+			if err != nil {
+				t.Errorf("base equivalence %s: %v", p.name, err)
+				return
+			}
+			for _, f := range p.at {
+				rep, err := cs.AdvanceBaseIgnoringFreezeForTest(ctx, account, f)
+				if err != nil {
+					t.Errorf("base equivalence %s: the base at %d:%d: %v", p.name, f.Epoch, f.Seq, err)
+					return
+				}
+				t.Logf("base equivalence %s: the base at %d:%d holds %d waiting entries, %d read-set rows, %d consumed marks",
+					p.name, f.Epoch, f.Seq, rep.Waiting, rep.Reads, rep.Consumed)
+			}
+			report, err := cs.RebuildFromBaseCheckedForTest(ctx, account, false)
+			if err != nil {
+				t.Errorf("base equivalence %s: deriving from the base: %v\n%s", p.name, err, Describe(report))
+				return
+			}
+			if both {
+				all, err := cs.RebuildFromBaseCheckedForTest(ctx, account, true)
+				if err != nil || all.Written > 0 || all.Committed {
+					t.Errorf("base equivalence %s: refolding every scope wrote %d rows: %v\n%s", p.name, all.Written, err, Describe(all))
+				}
+			}
+			after, err := staged.DerivedState(ctx, account)
+			if err != nil {
+				t.Errorf("base equivalence %s: %v", p.name, err)
+				return
+			}
+			if report.Committed || len(report.Changed) > 0 || report.Written > 0 {
+				t.Errorf("base equivalence %s: deriving from the base changed %d rows and published records\n%s", p.name, report.Written, Describe(report))
+			}
+			if diff := Diff(before, after); diff != "" {
+				t.Errorf("base equivalence %s: derived state differs from the full replay's:\n%s", p.name, diff)
+			}
+		}()
+	}
 }

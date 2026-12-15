@@ -49,6 +49,7 @@ import (
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/ops"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/protocol"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/storage"
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/testseed"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/views"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/views/reference"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/views/viewstest"
@@ -297,7 +298,7 @@ type stepKind struct {
 
 // serverKinds are the kinds of step that are the server's commits, not a
 // phone's facts.
-var serverKinds = map[string]bool{"refresh": true, "refresh with a GUID change": true, "podcast merge": true, "rebuild": true, "staged rebuild": true}
+var serverKinds = map[string]bool{"refresh": true, "refresh with a GUID change": true, "podcast merge": true, "rebuild": true}
 
 var stepKinds = []stepKind{
 	{"favorite.set", 8, func(s *commitRun) bool {
@@ -492,7 +493,6 @@ var stepKinds = []stepKind{
 	{"refresh with a GUID change", 1, func(s *commitRun) bool { return s.refresh(true) }},
 	{"podcast merge", 1, func(s *commitRun) bool { return s.mergePodcasts() }},
 	{"rebuild", 1, func(s *commitRun) bool { return s.rebuild(false) }},
-	{"staged rebuild", 1, func(s *commitRun) bool { return s.rebuild(true) }},
 }
 
 // byID is episodes sorted by ID, as lists of references are.
@@ -675,14 +675,30 @@ func (s *commitRun) mergePodcasts() bool {
 // (in a copy, then published); either raises the generation.
 func (s *commitRun) rebuild(staged bool) bool {
 	svc := s.srv.cfg.Protocol
+	ctx := context.Background()
 	before := s.currentIdentity()
-	svc.StagingThreshold = map[bool]int{false: -1, true: 1}[staged]
-	defer func() { svc.StagingThreshold = 0 }()
-	report, err := svc.Rebuild(context.Background(), s.account)
+	if staged {
+		// A staged derivation over the recovered archive, from a replay base
+		// at the head: its publication writes only what changed, captured
+		// as any write is (the read model's generation does not rise).
+		head, err := s.store.Head(ctx, s.account)
+		if err != nil {
+			s.t.Fatal(err)
+		}
+		if _, err := svc.AdvanceBaseIgnoringFreezeForTest(ctx, s.account, storage.Revision{Epoch: head.Epoch, Seq: head.Seq}); err != nil {
+			s.t.Fatal(err)
+		}
+		report, err := svc.RebuildFromBase(ctx, s.account)
+		if err != nil {
+			s.t.Fatal(err)
+		}
+		return report.Staged && s.currentIdentity().Generation == before.Generation
+	}
+	report, err := svc.Rebuild(ctx, s.account)
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	return report.Staged == staged && s.currentIdentity().Generation > before.Generation
+	return !report.Staged && s.currentIdentity().Generation > before.Generation
 }
 
 // ---- the scheduled transitions
@@ -931,6 +947,8 @@ func newCommitRun(t *testing.T, seed uint64, scale bool) *commitRun {
 	items := 13
 	if scale {
 		items = 108
+	} else if testing.Short() {
+		items = 3 // Same 128 podcasts and transitions, fewer copies per feed.
 	}
 	start := time.Now()
 	before := s.currentIdentity()
@@ -1038,12 +1056,12 @@ func (s *commitRun) run(steps int) {
 }
 
 func TestReadModelRandomCommits(t *testing.T) {
-	steps, seeds, scale := 300, []uint64{1, 2}, os.Getenv("NTP_READMODEL_SCALE") != ""
+	steps, seeds, scale := 300, testseed.WithExtra(1, 2), os.Getenv("NTP_READMODEL_SCALE") != ""
 	if scale {
 		steps, seeds = 100, []uint64{11}
 	}
 	if v, err := strconv.ParseUint(os.Getenv("NTP_READMODEL_SEED"), 10, 64); err == nil {
-		seeds = []uint64{v} // one seed (a change's run, SHORT), as in the views' sequences
+		seeds = []uint64{v} // one seed (a change or merge), as in the views' sequences
 	}
 	if v, err := strconv.Atoi(os.Getenv("NTP_READMODEL_STEPS")); err == nil {
 		steps = v

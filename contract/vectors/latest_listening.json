@@ -1,0 +1,24 @@
+{
+  "suite": "latest_listening",
+  "cases": [
+    {"records": [], "expected": null},
+    {"records": [
+      {"entity": "episode", "id": "e1:l0000-000000", "field_group": "last_played", "value": {"time": 2000}},
+      {"entity": "episode", "id": "e1:l0000-000000", "field_group": "history", "value": {"time": null}},
+      {"entity": "episode", "id": "e1:l0001-000000", "field_group": "history", "value": {"time": 3000}},
+      {"entity": "episode", "id": "e1:l0001-000000", "field_group": "statistics_units", "value": {"units": [{"last_played": 4000}]}}
+    ], "expected": {"episode_id": "e1:l0000-000000", "last_played": 2000}},
+    {"records": [
+      {"entity": "episode", "id": "e1:l0001-000000", "field_group": "last_played", "value": {"time": 2000}}
+    ], "expected": {"episode_id": "e1:l0001-000000", "last_played": 2000}},
+    {"records": [
+      {"entity": "episode", "id": "e1:l0000-000000", "field_group": "last_played", "value": {"time": 3000}}
+    ], "expected": {"episode_id": "e1:l0000-000000", "last_played": 3000}},
+    {"records": [
+      {"entity": "episode", "id": "e1:l0001-000000", "field_group": "last_played", "value": {"time": 4000}}
+    ], "expected": {"episode_id": "e1:l0001-000000", "last_played": 4000}},
+    {"records": [
+      {"entity": "podcast", "id": "p1:l0001", "field_group": "subscription", "value": {"state": "removed", "generation_id": "g1:0000000000000001"}}
+    ], "expected": {"episode_id": "e1:l0000-000000", "last_played": 3000}}
+  ]
+}

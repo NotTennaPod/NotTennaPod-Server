@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/storage"
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/testseed"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/views"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/views/reference"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/views/viewstest"
@@ -857,7 +858,7 @@ func (s *sequence) saveTraceOnFailure(seed uint64, steps int) {
 }
 
 // seeds are the seeds to run: NTP_READMODEL_REPLAY's (a saved trace's),
-// NTP_READMODEL_SEED's, or def.
+// NTP_READMODEL_SEED's, or the fixed seeds and any extra release seed.
 func seeds(def ...uint64) []uint64 {
 	if tr, ok := replay(); ok {
 		return []uint64{tr.Seed}
@@ -865,7 +866,7 @@ func seeds(def ...uint64) []uint64 {
 	if v, err := strconv.ParseUint(os.Getenv("NTP_READMODEL_SEED"), 10, 64); err == nil {
 		return []uint64{v}
 	}
-	return def
+	return testseed.WithExtra(def...)
 }
 
 func replay() (failureTrace, bool) {
@@ -955,11 +956,17 @@ func TestIncrementalEqualsFullBuild(t *testing.T) {
 	for _, seed := range seeds(1, 2, 3) {
 		t.Run(fmt.Sprint("seed ", seed), func(t *testing.T) {
 			t.Parallel()
-			pods := make([]int, 120)
+			// Keep all three parallel histories and every operation under
+			// race. The ordinary run also covers the imported library.
+			count, imported := 120, true
+			if raceFactor > 1 && testing.Short() {
+				count, imported = 12, false
+			}
+			pods := make([]int, count)
 			for i := range pods {
 				pods[i] = 50
 			}
-			store, account := openLibrary(t, viewstest.Spec{Seed: seed, Podcasts: pods, Queue: 300, Now: viewstest.FixedNow, Months: 36, Prefix: "m"}, true)
+			store, account := openLibrary(t, viewstest.Spec{Seed: seed, Podcasts: pods, Queue: 300, Now: viewstest.FixedNow, Months: 36, Prefix: "m"}, imported)
 			runSequence(t, store, account, seed, steps, 50, func(s *sequence) { s.matrixEvery, s.rotating = 250, 8 })
 		})
 	}

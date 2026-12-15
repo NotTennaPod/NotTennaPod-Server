@@ -80,6 +80,12 @@ func (r *PullResponse) Body() ([]byte, error) {
 	if r.Next != "" {
 		m["next"] = r.Next
 	}
+	if r.SyncStamp != nil {
+		m["sync_stamp"] = r.SyncStamp
+	}
+	if r.Floor != nil {
+		m["floor"] = r.Floor
+	}
 	var buf bytes.Buffer
 	err := encodeRaw(&buf, m)
 	return buf.Bytes(), err
@@ -87,9 +93,18 @@ func (r *PullResponse) Body() ([]byte, error) {
 
 // Body encodes the page with its items embedded byte for byte.
 func (r *SnapshotResponse) Body() ([]byte, error) {
-	if r.Prefix {
+	if r.Prefix || r.NoPrefix {
+		m := map[string]any{"prefix": r.Prefix, "head": r.Head}
+		if r.Prefix {
+			m["install_watermark"] = r.InstallWatermark
+			if r.Fork != nil {
+				m["fork"] = r.Fork
+			} else {
+				m["cursor"] = r.Cursor
+			}
+		}
 		var buf bytes.Buffer
-		err := encodeRaw(&buf, map[string]any{"prefix": true, "cursor": r.Cursor, "head": r.Head, "install_watermark": r.InstallWatermark})
+		err := encodeRaw(&buf, m)
 		return buf.Bytes(), err
 	}
 	m := map[string]any{"head": r.Head, "has_more": r.HasMore, "install_watermark": r.InstallWatermark, "items": r.Items}
@@ -98,6 +113,9 @@ func (r *SnapshotResponse) Body() ([]byte, error) {
 	}
 	if r.Manifest != nil {
 		m["manifest"] = r.Manifest
+	}
+	if r.Delta != nil {
+		m["delta"] = *r.Delta
 	}
 	var buf bytes.Buffer
 	err := encodeRaw(&buf, m)

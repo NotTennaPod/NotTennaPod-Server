@@ -1,0 +1,175 @@
+{
+ "cases": [
+  {
+   "key": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+   "output": "d80f594af59cc5875fbf780fc3dd03e9172c30afbf2217feda46360df3b9fbdd",
+   "stamp": {
+    "account_id": "11111111-2222-4333-8444-555555555555",
+    "head_seq": 42,
+    "key_id": "k1",
+    "log_id": "6c000000-0000-4000-8000-000000000001",
+    "time": 1760000100000
+   }
+  },
+  {
+   "key": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+   "output": "41021b0aef089c6faa3f7491b246523df4c96d4593aa662ff9fb41b296ff5ff5",
+   "stamp": {
+    "account_id": "11111111-2222-4333-8444-555555555555",
+    "head_seq": 0,
+    "key_id": "k1",
+    "log_id": "6c000000-0000-4000-8000-000000000001",
+    "time": 0
+   }
+  },
+  {
+   "key": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5aa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+   "output": "77c9db2f79ec168c6e325e0624c296c333dbe01c619d72630240691370a3a0b4",
+   "stamp": {
+    "account_id": "0a0b0c0d-0e0f-4011-8213-141516171819",
+    "head_seq": 9007199254740991,
+    "key_id": "k2",
+    "log_id": "6c000000-0000-4000-8000-000000000002",
+    "time": 1760000100123
+   }
+  },
+  {
+   "key": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+   "output": "b9f413eb5378ad702bbb9d59c0650765f08833fa1ee1c85c1da0af433df486c7",
+   "stamp": {
+    "account_id": "11111111-2222-4333-8444-555555555555",
+    "head_seq": 42,
+    "key_id": "key-é",
+    "log_id": "6c000000-0000-4000-8000-000000000001",
+    "time": 1760000100000
+   }
+  },
+  {
+   "account_id": "11111111-2222-4333-8444-555555555555",
+   "counts": true,
+   "description": "valid",
+   "keys": {
+    "k1": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+    "k2": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5aa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+   },
+   "log_id": "6c000000-0000-4000-8000-000000000001",
+   "stamp": {
+    "account_id": "11111111-2222-4333-8444-555555555555",
+    "head_seq": 42,
+    "key_id": "k1",
+    "log_id": "6c000000-0000-4000-8000-000000000001",
+    "mac": "d80f594af59cc5875fbf780fc3dd03e9172c30afbf2217feda46360df3b9fbdd",
+    "time": 1760000100000
+   }
+  },
+  {
+   "account_id": "11111111-2222-4333-8444-555555555555",
+   "counts": false,
+   "description": "a changed MAC",
+   "keys": {
+    "k1": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+    "k2": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5aa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+   },
+   "log_id": "6c000000-0000-4000-8000-000000000001",
+   "stamp": {
+    "account_id": "11111111-2222-4333-8444-555555555555",
+    "head_seq": 42,
+    "key_id": "k1",
+    "log_id": "6c000000-0000-4000-8000-000000000001",
+    "mac": "d80f594af59cc5875fbf780fc3dd03e9172c30afbf2217feda46360df3b9fbd0",
+    "time": 1760000100000
+   }
+  },
+  {
+   "account_id": "0a0b0c0d-0e0f-4011-8213-141516171819",
+   "counts": false,
+   "description": "another account",
+   "keys": {
+    "k1": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+    "k2": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5aa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+   },
+   "log_id": "6c000000-0000-4000-8000-000000000001",
+   "stamp": {
+    "account_id": "11111111-2222-4333-8444-555555555555",
+    "head_seq": 42,
+    "key_id": "k1",
+    "log_id": "6c000000-0000-4000-8000-000000000001",
+    "mac": "d80f594af59cc5875fbf780fc3dd03e9172c30afbf2217feda46360df3b9fbdd",
+    "time": 1760000100000
+   }
+  },
+  {
+   "account_id": "11111111-2222-4333-8444-555555555555",
+   "counts": false,
+   "description": "another log (a replaced library)",
+   "keys": {
+    "k1": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+    "k2": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5aa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+   },
+   "log_id": "6c000000-0000-4000-8000-000000000002",
+   "stamp": {
+    "account_id": "11111111-2222-4333-8444-555555555555",
+    "head_seq": 42,
+    "key_id": "k1",
+    "log_id": "6c000000-0000-4000-8000-000000000001",
+    "mac": "d80f594af59cc5875fbf780fc3dd03e9172c30afbf2217feda46360df3b9fbdd",
+    "time": 1760000100000
+   }
+  },
+  {
+   "account_id": "11111111-2222-4333-8444-555555555555",
+   "counts": false,
+   "description": "signed with the receipt key itself, not the stamp key",
+   "keys": {
+    "k1": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+    "k2": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5aa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+   },
+   "log_id": "6c000000-0000-4000-8000-000000000001",
+   "stamp": {
+    "account_id": "11111111-2222-4333-8444-555555555555",
+    "head_seq": 42,
+    "key_id": "k1",
+    "log_id": "6c000000-0000-4000-8000-000000000001",
+    "mac": "6d9305de498561454d614f86875db9ec9caacbfc157fdc49e0ee6aec8ce6a8a2",
+    "time": 1760000100000
+   }
+  },
+  {
+   "account_id": "11111111-2222-4333-8444-555555555555",
+   "counts": false,
+   "description": "signed with another key than key_id names",
+   "keys": {
+    "k1": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+    "k2": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5aa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+   },
+   "log_id": "6c000000-0000-4000-8000-000000000001",
+   "stamp": {
+    "account_id": "11111111-2222-4333-8444-555555555555",
+    "head_seq": 42,
+    "key_id": "k1",
+    "log_id": "6c000000-0000-4000-8000-000000000001",
+    "mac": "8dee42d19275b1bb99a140a90bbb01f7a76c10a2aa57c5fa2f84bc7a6333ccf0",
+    "time": 1760000100000
+   }
+  },
+  {
+   "account_id": "11111111-2222-4333-8444-555555555555",
+   "counts": false,
+   "description": "an unknown key_id",
+   "keys": {
+    "k1": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+    "k2": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5aa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+   },
+   "log_id": "6c000000-0000-4000-8000-000000000001",
+   "stamp": {
+    "account_id": "11111111-2222-4333-8444-555555555555",
+    "head_seq": 42,
+    "key_id": "k9",
+    "log_id": "6c000000-0000-4000-8000-000000000001",
+    "mac": "e55ec28f5131d884bdaeeef22129a6cfbfa36f6c9413528800d0e8e7695d4e17",
+    "time": 1760000100000
+   }
+  }
+ ],
+ "suite": "sync_stamp"
+}

@@ -150,13 +150,15 @@ func TestStagedHeadMoves(t *testing.T) {
 	if st := uploadStatus(t, r.upload(map[string]any{"decision": d})); st != "joined" {
 		t.Fatal(st)
 	}
-	if calls < 2 {
-		t.Fatalf("head moved without restaging: %d admits", calls)
+	// The derivation catches up with the commit (it replays only what came
+	// after its pre-end checkpoint: the decision is admitted once).
+	if rep := protocol.LastDerivationForTest(); calls != 1 || rep.Attempts != 2 {
+		t.Fatalf("the moved head: %d admits, %d attempts", calls, rep.Attempts)
 	}
 	if n := r.e.count("SELECT count(*) FROM decisions WHERE account_id=? AND decision_id=?", r.account, d["decision_id"]); n != 1 {
 		t.Fatal(n)
 	}
-	t.Logf("admitted %d times across head retry; one publication", calls)
+	t.Logf("admitted %d times across a moved head; one publication", calls)
 }
 
 func TestDuplicateFinalPartWithinSizeBound(t *testing.T) {

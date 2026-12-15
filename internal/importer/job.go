@@ -60,6 +60,12 @@ type Runner struct {
 	Cohort func(ctx context.Context, store *storage.Store, accountID string) ([]string, error)
 	// Now is the clock of the first refresh's report (default the store's).
 	Now func() time.Time
+	// Anchor, when set, is called after every publication: the server takes
+	// an anchor backup (PROTOCOL §17.15).
+	Anchor func()
+	// BackupDir is where a replace's pre-replace backup is written (default
+	// backupsched.DefaultDir of the store's data directory).
+	BackupDir string
 
 	mu        sync.Mutex
 	running   map[string]*work                // processing imports
@@ -142,6 +148,9 @@ var (
 	ErrMismatch     = errors.New("importer: the uploaded file does not match its size and fingerprint")
 	ErrTooLarge     = errors.New("importer: the parts are larger than the file's size")
 	ErrNoSpace      = errors.New("importer: not enough free space on the server")
+	// ErrNotConfirmed is a replace finished without its account's username
+	// (PROTOCOL §17.16).
+	ErrNotConfirmed = errors.New("importer: the replace is not confirmed with the account's username")
 )
 
 var fingerprintForm = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -309,6 +318,18 @@ func (r *Runner) Stop() {
 // Reserve claims the account for an import of this file, or returns the
 // account's import of the same file (PROTOCOL §11.5).
 func (r *Runner) Reserve(ctx context.Context, authorize Authorize, accountID, kind, fingerprint string, size int64, fileName string) (storage.Import, bool, error) {
+	return r.reserve(ctx, authorize, accountID, storage.Import{Kind: kind, Fingerprint: fingerprint, Size: size, FileName: fileName})
+}
+
+// ReserveReplace reserves a replace of the account's library by this file
+// (PROTOCOL §17.16): always a new import, unless it is a retry of the
+// account's replace of the same file in progress.
+func (r *Runner) ReserveReplace(ctx context.Context, authorize Authorize, accountID, kind, fingerprint string, size int64, fileName string) (storage.Import, bool, error) {
+	return r.reserve(ctx, authorize, accountID, storage.Import{Kind: kind, Fingerprint: fingerprint, Size: size, FileName: fileName, Replaces: true})
+}
+
+func (r *Runner) reserve(ctx context.Context, authorize Authorize, accountID string, req storage.Import) (storage.Import, bool, error) {
+	kind, fingerprint, size, fileName := req.Kind, req.Fingerprint, req.Size, req.FileName
 	if (kind != "android_db" && kind != "opml") || !fingerprintForm.MatchString(fingerprint) || size <= 0 || size > MaxFile ||
 		fileName == "" || len(fileName) > 1024 {
 		return storage.Import{}, false, ErrBadRequest
@@ -325,8 +346,8 @@ func (r *Runner) Reserve(ctx context.Context, authorize Authorize, accountID, ki
 			return err
 		}
 		var err error
-		im, created, err = tx.Account(accountID).ReserveImport(storage.Import{ImportID: contract.NewUUID(), Kind: kind, Fingerprint: fingerprint,
-			Size: size, FileName: fileName})
+		req.ImportID = contract.NewUUID()
+		im, created, err = tx.Account(accountID).ReserveImport(req)
 		return err
 	})
 	if err != nil || !created {
@@ -436,10 +457,19 @@ func (r *Runner) room(need int64) error {
 	return nil
 }
 
+// Confirm is what finishing a replace's upload needs (PROTOCOL §17.16): the
+// account's username, typed by the person, and the installation of the
+// browser that confirms it.
+type Confirm struct {
+	Username  string
+	InstallID string
+}
+
 // Finish checks the uploaded chunks against the file's size and fingerprint,
 // assembles the file and starts processing. A mismatch keeps the chunks for
-// a resend.
-func (r *Runner) Finish(ctx context.Context, authorize Authorize, accountID, importID string) (storage.Import, error) {
+// a resend. A replace needs confirm to name the account's username
+// (ErrNotConfirmed) and records its installation.
+func (r *Runner) Finish(ctx context.Context, authorize Authorize, accountID, importID string, confirm Confirm) (storage.Import, error) {
 	unlock := r.lock(importID)
 	defer unlock()
 	im, err := r.get(ctx, accountID, importID)
@@ -457,14 +487,27 @@ func (r *Runner) Finish(ctx context.Context, authorize Authorize, accountID, imp
 		if err := authorize(tx); err != nil {
 			return err
 		}
-		cur, err := tx.Account(accountID).Import(importID)
+		acct := tx.Account(accountID)
+		cur, err := acct.Import(importID)
 		if err != nil {
 			return err
 		}
 		if cur.Status != "uploading" {
 			return nil
 		}
-		return tx.Account(accountID).SetImportStatus(importID, "processing", "")
+		if cur.Replaces {
+			login, err := acct.Login()
+			if err != nil {
+				return err
+			}
+			if confirm.Username != login.Username {
+				return ErrNotConfirmed
+			}
+			if err := acct.ConfirmReplace(importID, confirm.InstallID); err != nil {
+				return err
+			}
+		}
+		return acct.SetImportStatus(importID, "processing", "")
 	})
 	if err != nil {
 		return im, err
@@ -906,7 +949,7 @@ func (r *Runner) stageAndPublish(ctx context.Context, accountID, importID string
 			staging.Close()
 		}
 	}()
-	base, err := r.stagingBase(ctx, staging, accountID)
+	base, err := r.stagingBase(ctx, staging, im)
 	if err != nil {
 		return err
 	}
@@ -934,9 +977,18 @@ func (r *Runner) stageAndPublish(ctx context.Context, accountID, importID string
 		return err
 	}
 	closed = true
+	if im.Replaces {
+		if err := r.fenceAndBackUp(ctx, im); err != nil {
+			r.unwatchRefresh(accountID, importID)
+			return err
+		}
+	}
 	if err := r.Store.PublishImport(ctx, filepath.Join(stagingDir, "nottennapod.db"), accountID, importID, base, result); err != nil {
 		r.unwatchRefresh(accountID, importID)
 		return err
+	}
+	if r.Anchor != nil {
+		r.Anchor()
 	}
 	if r.afterPublish != nil {
 		r.afterPublish(accountID, importID)
@@ -981,9 +1033,11 @@ func (r *Runner) plan(ctx context.Context, im storage.Import) (Plan, error) {
 	}
 }
 
-// stagingBase mirrors the account into a fresh staging store at the live
-// head (recorded there), or returns the head an earlier attempt recorded.
-func (r *Runner) stagingBase(ctx context.Context, staging *storage.Store, accountID string) (storage.Head, error) {
+// stagingBase mirrors the account into a fresh staging store at the head its
+// library starts from (recorded there), or returns the head an earlier
+// attempt recorded. A plain import starts from the account's live head; a
+// replace from its new library's empty log, at the account's epoch.
+func (r *Runner) stagingBase(ctx context.Context, staging *storage.Store, im storage.Import) (storage.Head, error) {
 	var base storage.Head
 	if v, err := staging.Meta(ctx, "import_base"); err != nil {
 		return base, err
@@ -993,25 +1047,69 @@ func (r *Runner) stagingBase(ctx context.Context, staging *storage.Store, accoun
 	var namespace string
 	err := r.Store.Read(ctx, func(tx *storage.ReadTx) error {
 		var err error
-		if base, err = tx.Account(accountID).Head(); err != nil {
+		if base, err = tx.Account(im.AccountID).Head(); err != nil {
 			return err
 		}
-		namespace, err = tx.Account(accountID).Namespace()
+		namespace, err = tx.Account(im.AccountID).Namespace()
 		return err
 	})
 	if err != nil {
 		return base, err
+	}
+	if im.Replaces {
+		base = storage.Head{LogID: im.LogID, Epoch: im.Epoch, Digest: make([]byte, 32)}
 	}
 	b, err := json.Marshal(base)
 	if err != nil {
 		return base, err
 	}
 	return base, staging.Write(ctx, func(tx *storage.WriteTx) error {
-		if err := tx.MirrorAccount(accountID, namespace, base); err != nil {
+		if err := tx.MirrorAccount(im.AccountID, namespace, base); err != nil {
 			return err
 		}
 		return tx.SetMeta("import_base", string(b))
 	})
+}
+
+// fenceAndBackUp runs a staged replace's fence and pre-replace backup
+// (PROTOCOL §17.16, steps 3.1 and 3.2): the fence holds every write into the
+// account at its head H_pre, and the backup, taken through the guarded
+// runner, holds exactly H_pre, the undo's cut. A publication resumed after
+// a crash goes on from the step recorded: a fence set takes its backup
+// again, a backup taken publishes. A backup that fails (insufficient_space
+// among others) fails the import, which clears the fence and changes
+// nothing; a stop leaves the fence to the next start, which resumes.
+func (r *Runner) fenceAndBackUp(ctx context.Context, im storage.Import) error {
+	err := r.Store.Write(ctx, func(tx *storage.WriteTx) error {
+		var err error
+		im, err = tx.Account(im.AccountID).FenceReplace(im.ImportID)
+		return err
+	})
+	if err != nil || im.Phase == storage.ReplacePublishing {
+		return err
+	}
+	r.setPhase(im.ImportID, &Phase{Name: "backing_up"})
+	dir := r.BackupDir
+	if dir == "" {
+		dir = backupsched.DefaultDir(r.Store.Dir())
+	}
+	info, err := backupsched.Manual(ctx, r.Store, dir, backupsched.Guard{Free: r.FreeBytes, Kind: storage.BackupPreReplace})
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return err
+	case errors.Is(err, storage.ErrNoSpace):
+		return &fileFailure{"insufficient_space: " + err.Error()}
+	case err != nil:
+		r.Log.Error("import: the pre-replace backup failed", "import", im.ImportID, "error", logged(err))
+		return &fileFailure{"backup_failed: the backup taken before replacing the library failed; nothing was changed. The server's log has the details"}
+	}
+	if err := r.Store.Write(ctx, func(tx *storage.WriteTx) error {
+		return tx.Account(im.AccountID).ReplaceBackedUp(im.ImportID, filepath.Base(info.Path))
+	}); err != nil {
+		return err
+	}
+	r.setPhase(im.ImportID, &Phase{Name: "publishing"})
+	return nil
 }
 
 // fail marks an import failed, releasing the account, and deletes its files

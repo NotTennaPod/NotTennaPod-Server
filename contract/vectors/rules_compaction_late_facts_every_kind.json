@@ -1,0 +1,4860 @@
+{
+ "cases": [
+  {
+   "about": "late facts of every kind merged under consent, catalog included",
+   "account_id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1",
+   "arrivals": [
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "97c6e15a-2a87-4ccc-a1a4-6bef76974f3d",
+      "author_seq": 1,
+      "client_time": 1760000003002,
+      "dependencies": [],
+      "op_id": "104ffea0-92c0-4aff-aa44-c35555a5af31",
+      "payload": {
+       "new_episodes_action": "inbox"
+      },
+      "targets": [
+       {
+        "entity": "account",
+        "id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000001007,
+     "receive_time": 1760000001007
+    },
+    {
+     "compact": {
+      "floor": [
+       1,
+       1
+      ],
+      "horizon": 1760000001007
+     }
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "104ffea0-92c0-4aff-aa44-c35555a5af31"
+     ],
+     "fact": {
+      "author_id": "97c6e15a-2a87-4ccc-a1a4-6bef76974f3d",
+      "author_seq": 2,
+      "client_time": 1760000006542,
+      "dependencies": [
+       "104ffea0-92c0-4aff-aa44-c35555a5af31"
+      ],
+      "op_id": "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+      "payload": {
+       "feed_url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+      },
+      "previous_op_id": "104ffea0-92c0-4aff-aa44-c35555a5af31",
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000004547,
+     "receive_time": 1760000004547
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 1,
+      "client_time": 1760000006971,
+      "dependencies": [],
+      "op_id": "b25a841a-c7df-45d6-bf43-888a708ea195",
+      "payload": {},
+      "targets": [],
+      "type": "statistics.reset",
+      "type_version": 1
+     },
+     "normalized_time": 1760000006971,
+     "receive_time": 1760000006971
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "b25a841a-c7df-45d6-bf43-888a708ea195"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 2,
+      "client_time": 1760000008834,
+      "dependencies": [
+       "b25a841a-c7df-45d6-bf43-888a708ea195"
+      ],
+      "op_id": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755",
+      "payload": {
+       "feed_url": "https://feeds0.example.com/show0/feed.xml"
+      },
+      "previous_op_id": "b25a841a-c7df-45d6-bf43-888a708ea195",
+      "targets": [],
+      "type": "podcast.register_preview",
+      "type_version": 1
+     },
+     "normalized_time": 1760000008834,
+     "receive_time": 1760000008834
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "2e36ad66-7ee4-4e61-8e31-7751eb137f50"
+     ],
+     "fact": {
+      "author_id": "97c6e15a-2a87-4ccc-a1a4-6bef76974f3d",
+      "author_seq": 3,
+      "client_time": 1760000016230,
+      "dependencies": [
+       "2e36ad66-7ee4-4e61-8e31-7751eb137f50"
+      ],
+      "op_id": "21e2f69c-d497-417b-9697-a62de7fbf0a2",
+      "payload": {
+       "feed_url": "HTTPS://Feeds0.Example.COM/show0/feed.xml",
+       "policy": {
+        "keep_updated": false,
+        "new_episodes_action": "inbox"
+       }
+      },
+      "previous_op_id": "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000014235,
+     "receive_time": 1760000014235
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 1,
+      "client_time": 1760000042432,
+      "dependencies": [
+       "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4",
+      "payload": {},
+      "targets": [],
+      "type": "statistics.reset",
+      "type_version": 1
+     },
+     "normalized_time": 1760000019106,
+     "receive_time": 1760000019106
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 2,
+      "client_time": 1760000048234,
+      "dependencies": [
+       "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4"
+      ],
+      "op_id": "ad828ac1-a2b6-45c7-b658-080e7a89658b",
+      "payload": {
+       "episode": {
+        "episode_id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+        "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+        "occurrence": {
+         "enclosure_url": "https://cdn1.example.org/audio/s1-e1.mp3?t=75",
+         "guid": "guid-1-1",
+         "k": "rss-guid",
+         "publication_time": 1755416146003,
+         "title": "Ep. 1 — \"quoted\"",
+         "v": "guid-1-1"
+        },
+        "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+       },
+       "reset_position": true
+      },
+      "previous_op_id": "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4",
+      "targets": [
+       {
+        "entity": "episode",
+        "generation": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+        "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71"
+       }
+      ],
+      "type": "episode.mark_played",
+      "type_version": 1
+     },
+     "normalized_time": 1760000024908,
+     "receive_time": 1760000024908
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 3,
+      "client_time": 1760000032244,
+      "dependencies": [
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "02a744b8-9580-454f-966f-834ac0fd85aa",
+      "payload": {
+       "feed_url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+      },
+      "previous_op_id": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755",
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000032244,
+     "receive_time": 1760000032244
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 1,
+      "client_time": 1760000016409,
+      "dependencies": [
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "c3ad279c-be2b-49fe-8ade-decad5c4bdb7",
+      "payload": {
+       "author": "2e90f816-4680-4456-b230-e3ad23141753",
+       "head": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      },
+      "targets": [],
+      "type": "installation.fork",
+      "type_version": 1
+     },
+     "normalized_time": 1760000016409,
+     "receive_time": 1760000036164
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "c3ad279c-be2b-49fe-8ade-decad5c4bdb7"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 2,
+      "client_time": 1760000027605,
+      "dependencies": [
+       "c3ad279c-be2b-49fe-8ade-decad5c4bdb7"
+      ],
+      "op_id": "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+      "payload": {
+       "new_episodes_action": "inbox"
+      },
+      "previous_op_id": "c3ad279c-be2b-49fe-8ade-decad5c4bdb7",
+      "targets": [
+       {
+        "entity": "account",
+        "id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000027605,
+     "receive_time": 1760000036181
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "02a744b8-9580-454f-966f-834ac0fd85aa",
+      "21e2f69c-d497-417b-9697-a62de7fbf0a2",
+      "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+      "ad828ac1-a2b6-45c7-b658-080e7a89658b"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 3,
+      "client_time": 1760000036164,
+      "dependencies": [
+       "02a744b8-9580-454f-966f-834ac0fd85aa",
+       "21e2f69c-d497-417b-9697-a62de7fbf0a2",
+       "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+       "ad828ac1-a2b6-45c7-b658-080e7a89658b"
+      ],
+      "op_id": "6465f2f0-8ad0-4fff-a888-8da7c1373392",
+      "payload": {},
+      "previous_op_id": "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+      "targets": [],
+      "type": "statistics.reset",
+      "type_version": 1
+     },
+     "normalized_time": 1760000036164,
+     "receive_time": 1760000036188
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "4334b9a9-4443-430d-be79-541b85cc8c15",
+      "author_seq": 1,
+      "client_time": 1760000003679,
+      "dependencies": [],
+      "op_id": "f69a8367-134b-4eb8-ba6f-04a76882b543",
+      "payload": {
+       "credentials_secret": "3f56a89a-5cfc-4ab7-b07a-a1007a8f037e",
+       "feed_url": "https://feeds0.example.com:443/show0/feed.xml#latest",
+       "policy": {
+        "keep_updated": false,
+        "new_episodes_action": "inbox"
+       }
+      },
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000003679,
+     "receive_time": 1760000037982
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 1,
+      "client_time": 1760000016409,
+      "dependencies": [
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "c3ad279c-be2b-49fe-8ade-decad5c4bdb7",
+      "payload": {
+       "author": "2e90f816-4680-4456-b230-e3ad23141753",
+       "head": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      },
+      "targets": [],
+      "type": "installation.fork",
+      "type_version": 1
+     },
+     "normalized_time": 1760000016409,
+     "receive_time": 1760000049861
+    }
+   ],
+   "expected": {
+    "outcomes": {
+     "02a744b8-9580-454f-966f-834ac0fd85aa": {
+      "outcome": "applied"
+     },
+     "104ffea0-92c0-4aff-aa44-c35555a5af31": {
+      "outcome": "applied"
+     },
+     "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4": {
+      "outcome": "applied"
+     },
+     "21e2f69c-d497-417b-9697-a62de7fbf0a2": {
+      "outcome": "applied"
+     },
+     "2e36ad66-7ee4-4e61-8e31-7751eb137f50": {
+      "outcome": "applied"
+     },
+     "6465f2f0-8ad0-4fff-a888-8da7c1373392": {
+      "outcome": "applied"
+     },
+     "a12bb77d-a94f-47f7-b6d9-13f5e486a11b": {
+      "outcome": "applied"
+     },
+     "ad828ac1-a2b6-45c7-b658-080e7a89658b": {
+      "outcome": "applied"
+     },
+     "b25a841a-c7df-45d6-bf43-888a708ea195": {
+      "outcome": "applied"
+     },
+     "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755": {
+      "outcome": "applied"
+     },
+     "c3ad279c-be2b-49fe-8ade-decad5c4bdb7": {
+      "outcome": "applied"
+     },
+     "f69a8367-134b-4eb8-ba6f-04a76882b543": {
+      "outcome": "applied"
+     }
+    },
+    "records": [
+     {
+      "entity": "account",
+      "field_group": "discovery_policy",
+      "id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1",
+      "value": {
+       "new_episodes_action": "inbox"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "identity",
+      "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+      "value": {
+       "occurrence": {
+        "enclosure_url": "https://cdn1.example.org/audio/s1-e1.mp3?t=75",
+        "guid": "guid-1-1",
+        "k": "rss-guid",
+        "publication_time": 1755416146003,
+        "title": "Ep. 1 — \"quoted\"",
+        "v": "guid-1-1"
+       },
+       "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "play_state",
+      "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+      "value": {
+       "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+       "play_state": "played"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "position",
+      "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+      "value": {
+       "claim_id": "ad828ac1-a2b6-45c7-b658-080e7a89658b",
+       "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+       "position": 0
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds1.example.com/show1/feed.xml",
+         "url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+        }
+       ],
+       "refresh_url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "policy",
+      "id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16",
+      "value": {
+       "keep_updated": true,
+       "new_episodes_action": "global"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16",
+      "value": {
+       "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+       "state": "subscribed"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "credentials",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "secret_id": "3f56a89a-5cfc-4ab7-b07a-a1007a8f037e"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds0.example.com/show0/feed.xml",
+         "url": "https://feeds0.example.com/show0/feed.xml"
+        }
+       ],
+       "refresh_url": "https://feeds0.example.com/show0/feed.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "policy",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "keep_updated": true,
+       "new_episodes_action": "global"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+       "state": "subscribed"
+      }
+     }
+    ],
+    "resolutions": {
+     "02a744b8-9580-454f-966f-834ac0fd85aa": {
+      "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+      "mode": "joined",
+      "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+     },
+     "21e2f69c-d497-417b-9697-a62de7fbf0a2": {
+      "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+      "mode": "joined",
+      "podcast_id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f"
+     },
+     "2e36ad66-7ee4-4e61-8e31-7751eb137f50": {
+      "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+      "mode": "created",
+      "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+     },
+     "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755": {
+      "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+      "mode": "created",
+      "podcast_id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f"
+     },
+     "f69a8367-134b-4eb8-ba6f-04a76882b543": {
+      "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+      "mode": "joined",
+      "podcast_id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f"
+     }
+    }
+   },
+   "namespace": "4e988e37-6cbe-41ac-b630-1c288ef3b9c6"
+  },
+  {
+   "about": "late facts of every kind merged under consent, catalog included",
+   "account_id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1",
+   "arrivals": [
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "97c6e15a-2a87-4ccc-a1a4-6bef76974f3d",
+      "author_seq": 1,
+      "client_time": 1760000003002,
+      "dependencies": [],
+      "op_id": "104ffea0-92c0-4aff-aa44-c35555a5af31",
+      "payload": {
+       "new_episodes_action": "inbox"
+      },
+      "targets": [
+       {
+        "entity": "account",
+        "id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000001007,
+     "receive_time": 1760000001007
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "104ffea0-92c0-4aff-aa44-c35555a5af31"
+     ],
+     "fact": {
+      "author_id": "97c6e15a-2a87-4ccc-a1a4-6bef76974f3d",
+      "author_seq": 2,
+      "client_time": 1760000006542,
+      "dependencies": [
+       "104ffea0-92c0-4aff-aa44-c35555a5af31"
+      ],
+      "op_id": "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+      "payload": {
+       "feed_url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+      },
+      "previous_op_id": "104ffea0-92c0-4aff-aa44-c35555a5af31",
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000004547,
+     "receive_time": 1760000004547
+    },
+    {
+     "compact": {
+      "floor": [
+       1,
+       2
+      ],
+      "horizon": 1760000004547
+     }
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 1,
+      "client_time": 1760000006971,
+      "dependencies": [],
+      "op_id": "b25a841a-c7df-45d6-bf43-888a708ea195",
+      "payload": {},
+      "targets": [],
+      "type": "statistics.reset",
+      "type_version": 1
+     },
+     "normalized_time": 1760000006971,
+     "receive_time": 1760000006971
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "b25a841a-c7df-45d6-bf43-888a708ea195"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 2,
+      "client_time": 1760000008834,
+      "dependencies": [
+       "b25a841a-c7df-45d6-bf43-888a708ea195"
+      ],
+      "op_id": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755",
+      "payload": {
+       "feed_url": "https://feeds0.example.com/show0/feed.xml"
+      },
+      "previous_op_id": "b25a841a-c7df-45d6-bf43-888a708ea195",
+      "targets": [],
+      "type": "podcast.register_preview",
+      "type_version": 1
+     },
+     "normalized_time": 1760000008834,
+     "receive_time": 1760000008834
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "2e36ad66-7ee4-4e61-8e31-7751eb137f50"
+     ],
+     "fact": {
+      "author_id": "97c6e15a-2a87-4ccc-a1a4-6bef76974f3d",
+      "author_seq": 3,
+      "client_time": 1760000016230,
+      "dependencies": [
+       "2e36ad66-7ee4-4e61-8e31-7751eb137f50"
+      ],
+      "op_id": "21e2f69c-d497-417b-9697-a62de7fbf0a2",
+      "payload": {
+       "feed_url": "HTTPS://Feeds0.Example.COM/show0/feed.xml",
+       "policy": {
+        "keep_updated": false,
+        "new_episodes_action": "inbox"
+       }
+      },
+      "previous_op_id": "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000014235,
+     "receive_time": 1760000014235
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 1,
+      "client_time": 1760000042432,
+      "dependencies": [
+       "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4",
+      "payload": {},
+      "targets": [],
+      "type": "statistics.reset",
+      "type_version": 1
+     },
+     "normalized_time": 1760000019106,
+     "receive_time": 1760000019106
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 2,
+      "client_time": 1760000048234,
+      "dependencies": [
+       "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4"
+      ],
+      "op_id": "ad828ac1-a2b6-45c7-b658-080e7a89658b",
+      "payload": {
+       "episode": {
+        "episode_id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+        "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+        "occurrence": {
+         "enclosure_url": "https://cdn1.example.org/audio/s1-e1.mp3?t=75",
+         "guid": "guid-1-1",
+         "k": "rss-guid",
+         "publication_time": 1755416146003,
+         "title": "Ep. 1 — \"quoted\"",
+         "v": "guid-1-1"
+        },
+        "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+       },
+       "reset_position": true
+      },
+      "previous_op_id": "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4",
+      "targets": [
+       {
+        "entity": "episode",
+        "generation": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+        "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71"
+       }
+      ],
+      "type": "episode.mark_played",
+      "type_version": 1
+     },
+     "normalized_time": 1760000024908,
+     "receive_time": 1760000024908
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 3,
+      "client_time": 1760000032244,
+      "dependencies": [
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "02a744b8-9580-454f-966f-834ac0fd85aa",
+      "payload": {
+       "feed_url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+      },
+      "previous_op_id": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755",
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000032244,
+     "receive_time": 1760000032244
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 1,
+      "client_time": 1760000016409,
+      "dependencies": [
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "c3ad279c-be2b-49fe-8ade-decad5c4bdb7",
+      "payload": {
+       "author": "2e90f816-4680-4456-b230-e3ad23141753",
+       "head": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      },
+      "targets": [],
+      "type": "installation.fork",
+      "type_version": 1
+     },
+     "normalized_time": 1760000016409,
+     "receive_time": 1760000036164
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "c3ad279c-be2b-49fe-8ade-decad5c4bdb7"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 2,
+      "client_time": 1760000027605,
+      "dependencies": [
+       "c3ad279c-be2b-49fe-8ade-decad5c4bdb7"
+      ],
+      "op_id": "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+      "payload": {
+       "new_episodes_action": "inbox"
+      },
+      "previous_op_id": "c3ad279c-be2b-49fe-8ade-decad5c4bdb7",
+      "targets": [
+       {
+        "entity": "account",
+        "id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000027605,
+     "receive_time": 1760000036181
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "02a744b8-9580-454f-966f-834ac0fd85aa",
+      "21e2f69c-d497-417b-9697-a62de7fbf0a2",
+      "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+      "ad828ac1-a2b6-45c7-b658-080e7a89658b"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 3,
+      "client_time": 1760000036164,
+      "dependencies": [
+       "02a744b8-9580-454f-966f-834ac0fd85aa",
+       "21e2f69c-d497-417b-9697-a62de7fbf0a2",
+       "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+       "ad828ac1-a2b6-45c7-b658-080e7a89658b"
+      ],
+      "op_id": "6465f2f0-8ad0-4fff-a888-8da7c1373392",
+      "payload": {},
+      "previous_op_id": "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+      "targets": [],
+      "type": "statistics.reset",
+      "type_version": 1
+     },
+     "normalized_time": 1760000036164,
+     "receive_time": 1760000036188
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "4334b9a9-4443-430d-be79-541b85cc8c15",
+      "author_seq": 1,
+      "client_time": 1760000003679,
+      "dependencies": [],
+      "op_id": "f69a8367-134b-4eb8-ba6f-04a76882b543",
+      "payload": {
+       "credentials_secret": "3f56a89a-5cfc-4ab7-b07a-a1007a8f037e",
+       "feed_url": "https://feeds0.example.com:443/show0/feed.xml#latest",
+       "policy": {
+        "keep_updated": false,
+        "new_episodes_action": "inbox"
+       }
+      },
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000003679,
+     "receive_time": 1760000037982,
+     "stale": "merge"
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 1,
+      "client_time": 1760000016409,
+      "dependencies": [
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "c3ad279c-be2b-49fe-8ade-decad5c4bdb7",
+      "payload": {
+       "author": "2e90f816-4680-4456-b230-e3ad23141753",
+       "head": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      },
+      "targets": [],
+      "type": "installation.fork",
+      "type_version": 1
+     },
+     "normalized_time": 1760000016409,
+     "receive_time": 1760000049861
+    }
+   ],
+   "expected": {
+    "outcomes": {
+     "02a744b8-9580-454f-966f-834ac0fd85aa": {
+      "outcome": "applied"
+     },
+     "104ffea0-92c0-4aff-aa44-c35555a5af31": {
+      "outcome": "applied"
+     },
+     "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4": {
+      "outcome": "applied"
+     },
+     "21e2f69c-d497-417b-9697-a62de7fbf0a2": {
+      "outcome": "applied"
+     },
+     "2e36ad66-7ee4-4e61-8e31-7751eb137f50": {
+      "outcome": "applied"
+     },
+     "6465f2f0-8ad0-4fff-a888-8da7c1373392": {
+      "outcome": "applied"
+     },
+     "a12bb77d-a94f-47f7-b6d9-13f5e486a11b": {
+      "outcome": "applied"
+     },
+     "ad828ac1-a2b6-45c7-b658-080e7a89658b": {
+      "outcome": "applied"
+     },
+     "b25a841a-c7df-45d6-bf43-888a708ea195": {
+      "outcome": "applied"
+     },
+     "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755": {
+      "outcome": "applied"
+     },
+     "c3ad279c-be2b-49fe-8ade-decad5c4bdb7": {
+      "outcome": "applied"
+     },
+     "f69a8367-134b-4eb8-ba6f-04a76882b543": {
+      "outcome": "applied"
+     }
+    },
+    "records": [
+     {
+      "entity": "account",
+      "field_group": "discovery_policy",
+      "id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1",
+      "value": {
+       "new_episodes_action": "inbox"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "identity",
+      "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+      "value": {
+       "occurrence": {
+        "enclosure_url": "https://cdn1.example.org/audio/s1-e1.mp3?t=75",
+        "guid": "guid-1-1",
+        "k": "rss-guid",
+        "publication_time": 1755416146003,
+        "title": "Ep. 1 — \"quoted\"",
+        "v": "guid-1-1"
+       },
+       "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "play_state",
+      "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+      "value": {
+       "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+       "play_state": "played"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "position",
+      "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+      "value": {
+       "claim_id": "ad828ac1-a2b6-45c7-b658-080e7a89658b",
+       "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+       "position": 0
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds1.example.com/show1/feed.xml",
+         "url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+        }
+       ],
+       "refresh_url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "policy",
+      "id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16",
+      "value": {
+       "keep_updated": true,
+       "new_episodes_action": "global"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16",
+      "value": {
+       "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+       "state": "subscribed"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "credentials",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "secret_id": "3f56a89a-5cfc-4ab7-b07a-a1007a8f037e"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds0.example.com/show0/feed.xml",
+         "url": "https://feeds0.example.com/show0/feed.xml"
+        }
+       ],
+       "refresh_url": "https://feeds0.example.com/show0/feed.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "policy",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "keep_updated": true,
+       "new_episodes_action": "global"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+       "state": "subscribed"
+      }
+     }
+    ],
+    "resolutions": {
+     "02a744b8-9580-454f-966f-834ac0fd85aa": {
+      "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+      "mode": "joined",
+      "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+     },
+     "21e2f69c-d497-417b-9697-a62de7fbf0a2": {
+      "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+      "mode": "joined",
+      "podcast_id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f"
+     },
+     "2e36ad66-7ee4-4e61-8e31-7751eb137f50": {
+      "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+      "mode": "created",
+      "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+     },
+     "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755": {
+      "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+      "mode": "created",
+      "podcast_id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f"
+     },
+     "f69a8367-134b-4eb8-ba6f-04a76882b543": {
+      "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+      "mode": "joined",
+      "podcast_id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f"
+     }
+    }
+   },
+   "namespace": "4e988e37-6cbe-41ac-b630-1c288ef3b9c6"
+  },
+  {
+   "about": "late facts of every kind merged under consent, catalog included",
+   "account_id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1",
+   "arrivals": [
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "97c6e15a-2a87-4ccc-a1a4-6bef76974f3d",
+      "author_seq": 1,
+      "client_time": 1760000003002,
+      "dependencies": [],
+      "op_id": "104ffea0-92c0-4aff-aa44-c35555a5af31",
+      "payload": {
+       "new_episodes_action": "inbox"
+      },
+      "targets": [
+       {
+        "entity": "account",
+        "id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000001007,
+     "receive_time": 1760000001007
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "104ffea0-92c0-4aff-aa44-c35555a5af31"
+     ],
+     "fact": {
+      "author_id": "97c6e15a-2a87-4ccc-a1a4-6bef76974f3d",
+      "author_seq": 2,
+      "client_time": 1760000006542,
+      "dependencies": [
+       "104ffea0-92c0-4aff-aa44-c35555a5af31"
+      ],
+      "op_id": "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+      "payload": {
+       "feed_url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+      },
+      "previous_op_id": "104ffea0-92c0-4aff-aa44-c35555a5af31",
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000004547,
+     "receive_time": 1760000004547
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 1,
+      "client_time": 1760000006971,
+      "dependencies": [],
+      "op_id": "b25a841a-c7df-45d6-bf43-888a708ea195",
+      "payload": {},
+      "targets": [],
+      "type": "statistics.reset",
+      "type_version": 1
+     },
+     "normalized_time": 1760000006971,
+     "receive_time": 1760000006971
+    },
+    {
+     "compact": {
+      "floor": [
+       1,
+       3
+      ],
+      "horizon": 1760000006971
+     }
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "b25a841a-c7df-45d6-bf43-888a708ea195"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 2,
+      "client_time": 1760000008834,
+      "dependencies": [
+       "b25a841a-c7df-45d6-bf43-888a708ea195"
+      ],
+      "op_id": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755",
+      "payload": {
+       "feed_url": "https://feeds0.example.com/show0/feed.xml"
+      },
+      "previous_op_id": "b25a841a-c7df-45d6-bf43-888a708ea195",
+      "targets": [],
+      "type": "podcast.register_preview",
+      "type_version": 1
+     },
+     "normalized_time": 1760000008834,
+     "receive_time": 1760000008834
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "2e36ad66-7ee4-4e61-8e31-7751eb137f50"
+     ],
+     "fact": {
+      "author_id": "97c6e15a-2a87-4ccc-a1a4-6bef76974f3d",
+      "author_seq": 3,
+      "client_time": 1760000016230,
+      "dependencies": [
+       "2e36ad66-7ee4-4e61-8e31-7751eb137f50"
+      ],
+      "op_id": "21e2f69c-d497-417b-9697-a62de7fbf0a2",
+      "payload": {
+       "feed_url": "HTTPS://Feeds0.Example.COM/show0/feed.xml",
+       "policy": {
+        "keep_updated": false,
+        "new_episodes_action": "inbox"
+       }
+      },
+      "previous_op_id": "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000014235,
+     "receive_time": 1760000014235
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 1,
+      "client_time": 1760000042432,
+      "dependencies": [
+       "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4",
+      "payload": {},
+      "targets": [],
+      "type": "statistics.reset",
+      "type_version": 1
+     },
+     "normalized_time": 1760000019106,
+     "receive_time": 1760000019106
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 2,
+      "client_time": 1760000048234,
+      "dependencies": [
+       "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4"
+      ],
+      "op_id": "ad828ac1-a2b6-45c7-b658-080e7a89658b",
+      "payload": {
+       "episode": {
+        "episode_id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+        "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+        "occurrence": {
+         "enclosure_url": "https://cdn1.example.org/audio/s1-e1.mp3?t=75",
+         "guid": "guid-1-1",
+         "k": "rss-guid",
+         "publication_time": 1755416146003,
+         "title": "Ep. 1 — \"quoted\"",
+         "v": "guid-1-1"
+        },
+        "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+       },
+       "reset_position": true
+      },
+      "previous_op_id": "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4",
+      "targets": [
+       {
+        "entity": "episode",
+        "generation": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+        "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71"
+       }
+      ],
+      "type": "episode.mark_played",
+      "type_version": 1
+     },
+     "normalized_time": 1760000024908,
+     "receive_time": 1760000024908
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 3,
+      "client_time": 1760000032244,
+      "dependencies": [
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "02a744b8-9580-454f-966f-834ac0fd85aa",
+      "payload": {
+       "feed_url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+      },
+      "previous_op_id": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755",
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000032244,
+     "receive_time": 1760000032244
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 1,
+      "client_time": 1760000016409,
+      "dependencies": [
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "c3ad279c-be2b-49fe-8ade-decad5c4bdb7",
+      "payload": {
+       "author": "2e90f816-4680-4456-b230-e3ad23141753",
+       "head": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      },
+      "targets": [],
+      "type": "installation.fork",
+      "type_version": 1
+     },
+     "normalized_time": 1760000016409,
+     "receive_time": 1760000036164
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "c3ad279c-be2b-49fe-8ade-decad5c4bdb7"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 2,
+      "client_time": 1760000027605,
+      "dependencies": [
+       "c3ad279c-be2b-49fe-8ade-decad5c4bdb7"
+      ],
+      "op_id": "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+      "payload": {
+       "new_episodes_action": "inbox"
+      },
+      "previous_op_id": "c3ad279c-be2b-49fe-8ade-decad5c4bdb7",
+      "targets": [
+       {
+        "entity": "account",
+        "id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000027605,
+     "receive_time": 1760000036181
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "02a744b8-9580-454f-966f-834ac0fd85aa",
+      "21e2f69c-d497-417b-9697-a62de7fbf0a2",
+      "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+      "ad828ac1-a2b6-45c7-b658-080e7a89658b"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 3,
+      "client_time": 1760000036164,
+      "dependencies": [
+       "02a744b8-9580-454f-966f-834ac0fd85aa",
+       "21e2f69c-d497-417b-9697-a62de7fbf0a2",
+       "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+       "ad828ac1-a2b6-45c7-b658-080e7a89658b"
+      ],
+      "op_id": "6465f2f0-8ad0-4fff-a888-8da7c1373392",
+      "payload": {},
+      "previous_op_id": "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+      "targets": [],
+      "type": "statistics.reset",
+      "type_version": 1
+     },
+     "normalized_time": 1760000036164,
+     "receive_time": 1760000036188
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "4334b9a9-4443-430d-be79-541b85cc8c15",
+      "author_seq": 1,
+      "client_time": 1760000003679,
+      "dependencies": [],
+      "op_id": "f69a8367-134b-4eb8-ba6f-04a76882b543",
+      "payload": {
+       "credentials_secret": "3f56a89a-5cfc-4ab7-b07a-a1007a8f037e",
+       "feed_url": "https://feeds0.example.com:443/show0/feed.xml#latest",
+       "policy": {
+        "keep_updated": false,
+        "new_episodes_action": "inbox"
+       }
+      },
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000003679,
+     "receive_time": 1760000037982,
+     "stale": "merge"
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 1,
+      "client_time": 1760000016409,
+      "dependencies": [
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "c3ad279c-be2b-49fe-8ade-decad5c4bdb7",
+      "payload": {
+       "author": "2e90f816-4680-4456-b230-e3ad23141753",
+       "head": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      },
+      "targets": [],
+      "type": "installation.fork",
+      "type_version": 1
+     },
+     "normalized_time": 1760000016409,
+     "receive_time": 1760000049861
+    }
+   ],
+   "expected": {
+    "outcomes": {
+     "02a744b8-9580-454f-966f-834ac0fd85aa": {
+      "outcome": "applied"
+     },
+     "104ffea0-92c0-4aff-aa44-c35555a5af31": {
+      "outcome": "applied"
+     },
+     "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4": {
+      "outcome": "applied"
+     },
+     "21e2f69c-d497-417b-9697-a62de7fbf0a2": {
+      "outcome": "applied"
+     },
+     "2e36ad66-7ee4-4e61-8e31-7751eb137f50": {
+      "outcome": "applied"
+     },
+     "6465f2f0-8ad0-4fff-a888-8da7c1373392": {
+      "outcome": "applied"
+     },
+     "a12bb77d-a94f-47f7-b6d9-13f5e486a11b": {
+      "outcome": "applied"
+     },
+     "ad828ac1-a2b6-45c7-b658-080e7a89658b": {
+      "outcome": "applied"
+     },
+     "b25a841a-c7df-45d6-bf43-888a708ea195": {
+      "outcome": "applied"
+     },
+     "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755": {
+      "outcome": "applied"
+     },
+     "c3ad279c-be2b-49fe-8ade-decad5c4bdb7": {
+      "outcome": "applied"
+     },
+     "f69a8367-134b-4eb8-ba6f-04a76882b543": {
+      "outcome": "applied"
+     }
+    },
+    "records": [
+     {
+      "entity": "account",
+      "field_group": "discovery_policy",
+      "id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1",
+      "value": {
+       "new_episodes_action": "inbox"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "identity",
+      "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+      "value": {
+       "occurrence": {
+        "enclosure_url": "https://cdn1.example.org/audio/s1-e1.mp3?t=75",
+        "guid": "guid-1-1",
+        "k": "rss-guid",
+        "publication_time": 1755416146003,
+        "title": "Ep. 1 — \"quoted\"",
+        "v": "guid-1-1"
+       },
+       "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "play_state",
+      "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+      "value": {
+       "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+       "play_state": "played"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "position",
+      "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+      "value": {
+       "claim_id": "ad828ac1-a2b6-45c7-b658-080e7a89658b",
+       "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+       "position": 0
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds1.example.com/show1/feed.xml",
+         "url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+        }
+       ],
+       "refresh_url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "policy",
+      "id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16",
+      "value": {
+       "keep_updated": true,
+       "new_episodes_action": "global"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16",
+      "value": {
+       "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+       "state": "subscribed"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "credentials",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "secret_id": "3f56a89a-5cfc-4ab7-b07a-a1007a8f037e"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds0.example.com/show0/feed.xml",
+         "url": "https://feeds0.example.com/show0/feed.xml"
+        }
+       ],
+       "refresh_url": "https://feeds0.example.com/show0/feed.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "policy",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "keep_updated": true,
+       "new_episodes_action": "global"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+       "state": "subscribed"
+      }
+     }
+    ],
+    "resolutions": {
+     "02a744b8-9580-454f-966f-834ac0fd85aa": {
+      "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+      "mode": "joined",
+      "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+     },
+     "21e2f69c-d497-417b-9697-a62de7fbf0a2": {
+      "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+      "mode": "joined",
+      "podcast_id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f"
+     },
+     "2e36ad66-7ee4-4e61-8e31-7751eb137f50": {
+      "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+      "mode": "created",
+      "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+     },
+     "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755": {
+      "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+      "mode": "created",
+      "podcast_id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f"
+     },
+     "f69a8367-134b-4eb8-ba6f-04a76882b543": {
+      "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+      "mode": "joined",
+      "podcast_id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f"
+     }
+    }
+   },
+   "namespace": "4e988e37-6cbe-41ac-b630-1c288ef3b9c6"
+  },
+  {
+   "about": "late facts of every kind merged under consent, catalog included",
+   "account_id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1",
+   "arrivals": [
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "97c6e15a-2a87-4ccc-a1a4-6bef76974f3d",
+      "author_seq": 1,
+      "client_time": 1760000003002,
+      "dependencies": [],
+      "op_id": "104ffea0-92c0-4aff-aa44-c35555a5af31",
+      "payload": {
+       "new_episodes_action": "inbox"
+      },
+      "targets": [
+       {
+        "entity": "account",
+        "id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000001007,
+     "receive_time": 1760000001007
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "104ffea0-92c0-4aff-aa44-c35555a5af31"
+     ],
+     "fact": {
+      "author_id": "97c6e15a-2a87-4ccc-a1a4-6bef76974f3d",
+      "author_seq": 2,
+      "client_time": 1760000006542,
+      "dependencies": [
+       "104ffea0-92c0-4aff-aa44-c35555a5af31"
+      ],
+      "op_id": "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+      "payload": {
+       "feed_url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+      },
+      "previous_op_id": "104ffea0-92c0-4aff-aa44-c35555a5af31",
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000004547,
+     "receive_time": 1760000004547
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 1,
+      "client_time": 1760000006971,
+      "dependencies": [],
+      "op_id": "b25a841a-c7df-45d6-bf43-888a708ea195",
+      "payload": {},
+      "targets": [],
+      "type": "statistics.reset",
+      "type_version": 1
+     },
+     "normalized_time": 1760000006971,
+     "receive_time": 1760000006971
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "b25a841a-c7df-45d6-bf43-888a708ea195"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 2,
+      "client_time": 1760000008834,
+      "dependencies": [
+       "b25a841a-c7df-45d6-bf43-888a708ea195"
+      ],
+      "op_id": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755",
+      "payload": {
+       "feed_url": "https://feeds0.example.com/show0/feed.xml"
+      },
+      "previous_op_id": "b25a841a-c7df-45d6-bf43-888a708ea195",
+      "targets": [],
+      "type": "podcast.register_preview",
+      "type_version": 1
+     },
+     "normalized_time": 1760000008834,
+     "receive_time": 1760000008834
+    },
+    {
+     "compact": {
+      "floor": [
+       1,
+       4
+      ],
+      "horizon": 1760000008834
+     }
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "2e36ad66-7ee4-4e61-8e31-7751eb137f50"
+     ],
+     "fact": {
+      "author_id": "97c6e15a-2a87-4ccc-a1a4-6bef76974f3d",
+      "author_seq": 3,
+      "client_time": 1760000016230,
+      "dependencies": [
+       "2e36ad66-7ee4-4e61-8e31-7751eb137f50"
+      ],
+      "op_id": "21e2f69c-d497-417b-9697-a62de7fbf0a2",
+      "payload": {
+       "feed_url": "HTTPS://Feeds0.Example.COM/show0/feed.xml",
+       "policy": {
+        "keep_updated": false,
+        "new_episodes_action": "inbox"
+       }
+      },
+      "previous_op_id": "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000014235,
+     "receive_time": 1760000014235
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 1,
+      "client_time": 1760000042432,
+      "dependencies": [
+       "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4",
+      "payload": {},
+      "targets": [],
+      "type": "statistics.reset",
+      "type_version": 1
+     },
+     "normalized_time": 1760000019106,
+     "receive_time": 1760000019106
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 2,
+      "client_time": 1760000048234,
+      "dependencies": [
+       "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4"
+      ],
+      "op_id": "ad828ac1-a2b6-45c7-b658-080e7a89658b",
+      "payload": {
+       "episode": {
+        "episode_id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+        "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+        "occurrence": {
+         "enclosure_url": "https://cdn1.example.org/audio/s1-e1.mp3?t=75",
+         "guid": "guid-1-1",
+         "k": "rss-guid",
+         "publication_time": 1755416146003,
+         "title": "Ep. 1 — \"quoted\"",
+         "v": "guid-1-1"
+        },
+        "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+       },
+       "reset_position": true
+      },
+      "previous_op_id": "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4",
+      "targets": [
+       {
+        "entity": "episode",
+        "generation": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+        "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71"
+       }
+      ],
+      "type": "episode.mark_played",
+      "type_version": 1
+     },
+     "normalized_time": 1760000024908,
+     "receive_time": 1760000024908
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 3,
+      "client_time": 1760000032244,
+      "dependencies": [
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "02a744b8-9580-454f-966f-834ac0fd85aa",
+      "payload": {
+       "feed_url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+      },
+      "previous_op_id": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755",
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000032244,
+     "receive_time": 1760000032244
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 1,
+      "client_time": 1760000016409,
+      "dependencies": [
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "c3ad279c-be2b-49fe-8ade-decad5c4bdb7",
+      "payload": {
+       "author": "2e90f816-4680-4456-b230-e3ad23141753",
+       "head": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      },
+      "targets": [],
+      "type": "installation.fork",
+      "type_version": 1
+     },
+     "normalized_time": 1760000016409,
+     "receive_time": 1760000036164
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "c3ad279c-be2b-49fe-8ade-decad5c4bdb7"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 2,
+      "client_time": 1760000027605,
+      "dependencies": [
+       "c3ad279c-be2b-49fe-8ade-decad5c4bdb7"
+      ],
+      "op_id": "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+      "payload": {
+       "new_episodes_action": "inbox"
+      },
+      "previous_op_id": "c3ad279c-be2b-49fe-8ade-decad5c4bdb7",
+      "targets": [
+       {
+        "entity": "account",
+        "id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000027605,
+     "receive_time": 1760000036181
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "02a744b8-9580-454f-966f-834ac0fd85aa",
+      "21e2f69c-d497-417b-9697-a62de7fbf0a2",
+      "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+      "ad828ac1-a2b6-45c7-b658-080e7a89658b"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 3,
+      "client_time": 1760000036164,
+      "dependencies": [
+       "02a744b8-9580-454f-966f-834ac0fd85aa",
+       "21e2f69c-d497-417b-9697-a62de7fbf0a2",
+       "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+       "ad828ac1-a2b6-45c7-b658-080e7a89658b"
+      ],
+      "op_id": "6465f2f0-8ad0-4fff-a888-8da7c1373392",
+      "payload": {},
+      "previous_op_id": "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+      "targets": [],
+      "type": "statistics.reset",
+      "type_version": 1
+     },
+     "normalized_time": 1760000036164,
+     "receive_time": 1760000036188
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "4334b9a9-4443-430d-be79-541b85cc8c15",
+      "author_seq": 1,
+      "client_time": 1760000003679,
+      "dependencies": [],
+      "op_id": "f69a8367-134b-4eb8-ba6f-04a76882b543",
+      "payload": {
+       "credentials_secret": "3f56a89a-5cfc-4ab7-b07a-a1007a8f037e",
+       "feed_url": "https://feeds0.example.com:443/show0/feed.xml#latest",
+       "policy": {
+        "keep_updated": false,
+        "new_episodes_action": "inbox"
+       }
+      },
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000003679,
+     "receive_time": 1760000037982,
+     "stale": "merge"
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 1,
+      "client_time": 1760000016409,
+      "dependencies": [
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "c3ad279c-be2b-49fe-8ade-decad5c4bdb7",
+      "payload": {
+       "author": "2e90f816-4680-4456-b230-e3ad23141753",
+       "head": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      },
+      "targets": [],
+      "type": "installation.fork",
+      "type_version": 1
+     },
+     "normalized_time": 1760000016409,
+     "receive_time": 1760000049861
+    }
+   ],
+   "expected": {
+    "outcomes": {
+     "02a744b8-9580-454f-966f-834ac0fd85aa": {
+      "outcome": "applied"
+     },
+     "104ffea0-92c0-4aff-aa44-c35555a5af31": {
+      "outcome": "applied"
+     },
+     "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4": {
+      "outcome": "applied"
+     },
+     "21e2f69c-d497-417b-9697-a62de7fbf0a2": {
+      "outcome": "applied"
+     },
+     "2e36ad66-7ee4-4e61-8e31-7751eb137f50": {
+      "outcome": "applied"
+     },
+     "6465f2f0-8ad0-4fff-a888-8da7c1373392": {
+      "outcome": "applied"
+     },
+     "a12bb77d-a94f-47f7-b6d9-13f5e486a11b": {
+      "outcome": "applied"
+     },
+     "ad828ac1-a2b6-45c7-b658-080e7a89658b": {
+      "outcome": "applied"
+     },
+     "b25a841a-c7df-45d6-bf43-888a708ea195": {
+      "outcome": "applied"
+     },
+     "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755": {
+      "outcome": "applied"
+     },
+     "c3ad279c-be2b-49fe-8ade-decad5c4bdb7": {
+      "outcome": "applied"
+     },
+     "f69a8367-134b-4eb8-ba6f-04a76882b543": {
+      "outcome": "applied"
+     }
+    },
+    "records": [
+     {
+      "entity": "account",
+      "field_group": "discovery_policy",
+      "id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1",
+      "value": {
+       "new_episodes_action": "inbox"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "identity",
+      "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+      "value": {
+       "occurrence": {
+        "enclosure_url": "https://cdn1.example.org/audio/s1-e1.mp3?t=75",
+        "guid": "guid-1-1",
+        "k": "rss-guid",
+        "publication_time": 1755416146003,
+        "title": "Ep. 1 — \"quoted\"",
+        "v": "guid-1-1"
+       },
+       "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "play_state",
+      "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+      "value": {
+       "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+       "play_state": "played"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "position",
+      "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+      "value": {
+       "claim_id": "ad828ac1-a2b6-45c7-b658-080e7a89658b",
+       "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+       "position": 0
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds1.example.com/show1/feed.xml",
+         "url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+        }
+       ],
+       "refresh_url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "policy",
+      "id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16",
+      "value": {
+       "keep_updated": true,
+       "new_episodes_action": "global"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16",
+      "value": {
+       "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+       "state": "subscribed"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "credentials",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "secret_id": "3f56a89a-5cfc-4ab7-b07a-a1007a8f037e"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds0.example.com/show0/feed.xml",
+         "url": "https://feeds0.example.com/show0/feed.xml"
+        }
+       ],
+       "refresh_url": "https://feeds0.example.com/show0/feed.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "policy",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "keep_updated": true,
+       "new_episodes_action": "global"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+       "state": "subscribed"
+      }
+     }
+    ],
+    "resolutions": {
+     "02a744b8-9580-454f-966f-834ac0fd85aa": {
+      "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+      "mode": "joined",
+      "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+     },
+     "21e2f69c-d497-417b-9697-a62de7fbf0a2": {
+      "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+      "mode": "joined",
+      "podcast_id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f"
+     },
+     "2e36ad66-7ee4-4e61-8e31-7751eb137f50": {
+      "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+      "mode": "created",
+      "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+     },
+     "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755": {
+      "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+      "mode": "created",
+      "podcast_id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f"
+     },
+     "f69a8367-134b-4eb8-ba6f-04a76882b543": {
+      "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+      "mode": "joined",
+      "podcast_id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f"
+     }
+    }
+   },
+   "namespace": "4e988e37-6cbe-41ac-b630-1c288ef3b9c6"
+  },
+  {
+   "about": "late facts of every kind merged under consent, catalog included",
+   "account_id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1",
+   "arrivals": [
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "97c6e15a-2a87-4ccc-a1a4-6bef76974f3d",
+      "author_seq": 1,
+      "client_time": 1760000003002,
+      "dependencies": [],
+      "op_id": "104ffea0-92c0-4aff-aa44-c35555a5af31",
+      "payload": {
+       "new_episodes_action": "inbox"
+      },
+      "targets": [
+       {
+        "entity": "account",
+        "id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000001007,
+     "receive_time": 1760000001007
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "104ffea0-92c0-4aff-aa44-c35555a5af31"
+     ],
+     "fact": {
+      "author_id": "97c6e15a-2a87-4ccc-a1a4-6bef76974f3d",
+      "author_seq": 2,
+      "client_time": 1760000006542,
+      "dependencies": [
+       "104ffea0-92c0-4aff-aa44-c35555a5af31"
+      ],
+      "op_id": "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+      "payload": {
+       "feed_url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+      },
+      "previous_op_id": "104ffea0-92c0-4aff-aa44-c35555a5af31",
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000004547,
+     "receive_time": 1760000004547
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 1,
+      "client_time": 1760000006971,
+      "dependencies": [],
+      "op_id": "b25a841a-c7df-45d6-bf43-888a708ea195",
+      "payload": {},
+      "targets": [],
+      "type": "statistics.reset",
+      "type_version": 1
+     },
+     "normalized_time": 1760000006971,
+     "receive_time": 1760000006971
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "b25a841a-c7df-45d6-bf43-888a708ea195"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 2,
+      "client_time": 1760000008834,
+      "dependencies": [
+       "b25a841a-c7df-45d6-bf43-888a708ea195"
+      ],
+      "op_id": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755",
+      "payload": {
+       "feed_url": "https://feeds0.example.com/show0/feed.xml"
+      },
+      "previous_op_id": "b25a841a-c7df-45d6-bf43-888a708ea195",
+      "targets": [],
+      "type": "podcast.register_preview",
+      "type_version": 1
+     },
+     "normalized_time": 1760000008834,
+     "receive_time": 1760000008834
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "2e36ad66-7ee4-4e61-8e31-7751eb137f50"
+     ],
+     "fact": {
+      "author_id": "97c6e15a-2a87-4ccc-a1a4-6bef76974f3d",
+      "author_seq": 3,
+      "client_time": 1760000016230,
+      "dependencies": [
+       "2e36ad66-7ee4-4e61-8e31-7751eb137f50"
+      ],
+      "op_id": "21e2f69c-d497-417b-9697-a62de7fbf0a2",
+      "payload": {
+       "feed_url": "HTTPS://Feeds0.Example.COM/show0/feed.xml",
+       "policy": {
+        "keep_updated": false,
+        "new_episodes_action": "inbox"
+       }
+      },
+      "previous_op_id": "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000014235,
+     "receive_time": 1760000014235
+    },
+    {
+     "compact": {
+      "floor": [
+       1,
+       5
+      ],
+      "horizon": 1760000014235
+     }
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 1,
+      "client_time": 1760000042432,
+      "dependencies": [
+       "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4",
+      "payload": {},
+      "targets": [],
+      "type": "statistics.reset",
+      "type_version": 1
+     },
+     "normalized_time": 1760000019106,
+     "receive_time": 1760000019106
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 2,
+      "client_time": 1760000048234,
+      "dependencies": [
+       "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4"
+      ],
+      "op_id": "ad828ac1-a2b6-45c7-b658-080e7a89658b",
+      "payload": {
+       "episode": {
+        "episode_id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+        "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+        "occurrence": {
+         "enclosure_url": "https://cdn1.example.org/audio/s1-e1.mp3?t=75",
+         "guid": "guid-1-1",
+         "k": "rss-guid",
+         "publication_time": 1755416146003,
+         "title": "Ep. 1 — \"quoted\"",
+         "v": "guid-1-1"
+        },
+        "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+       },
+       "reset_position": true
+      },
+      "previous_op_id": "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4",
+      "targets": [
+       {
+        "entity": "episode",
+        "generation": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+        "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71"
+       }
+      ],
+      "type": "episode.mark_played",
+      "type_version": 1
+     },
+     "normalized_time": 1760000024908,
+     "receive_time": 1760000024908
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 3,
+      "client_time": 1760000032244,
+      "dependencies": [
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "02a744b8-9580-454f-966f-834ac0fd85aa",
+      "payload": {
+       "feed_url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+      },
+      "previous_op_id": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755",
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000032244,
+     "receive_time": 1760000032244
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 1,
+      "client_time": 1760000016409,
+      "dependencies": [
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "c3ad279c-be2b-49fe-8ade-decad5c4bdb7",
+      "payload": {
+       "author": "2e90f816-4680-4456-b230-e3ad23141753",
+       "head": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      },
+      "targets": [],
+      "type": "installation.fork",
+      "type_version": 1
+     },
+     "normalized_time": 1760000016409,
+     "receive_time": 1760000036164
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "c3ad279c-be2b-49fe-8ade-decad5c4bdb7"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 2,
+      "client_time": 1760000027605,
+      "dependencies": [
+       "c3ad279c-be2b-49fe-8ade-decad5c4bdb7"
+      ],
+      "op_id": "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+      "payload": {
+       "new_episodes_action": "inbox"
+      },
+      "previous_op_id": "c3ad279c-be2b-49fe-8ade-decad5c4bdb7",
+      "targets": [
+       {
+        "entity": "account",
+        "id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000027605,
+     "receive_time": 1760000036181
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "02a744b8-9580-454f-966f-834ac0fd85aa",
+      "21e2f69c-d497-417b-9697-a62de7fbf0a2",
+      "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+      "ad828ac1-a2b6-45c7-b658-080e7a89658b"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 3,
+      "client_time": 1760000036164,
+      "dependencies": [
+       "02a744b8-9580-454f-966f-834ac0fd85aa",
+       "21e2f69c-d497-417b-9697-a62de7fbf0a2",
+       "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+       "ad828ac1-a2b6-45c7-b658-080e7a89658b"
+      ],
+      "op_id": "6465f2f0-8ad0-4fff-a888-8da7c1373392",
+      "payload": {},
+      "previous_op_id": "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+      "targets": [],
+      "type": "statistics.reset",
+      "type_version": 1
+     },
+     "normalized_time": 1760000036164,
+     "receive_time": 1760000036188
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "4334b9a9-4443-430d-be79-541b85cc8c15",
+      "author_seq": 1,
+      "client_time": 1760000003679,
+      "dependencies": [],
+      "op_id": "f69a8367-134b-4eb8-ba6f-04a76882b543",
+      "payload": {
+       "credentials_secret": "3f56a89a-5cfc-4ab7-b07a-a1007a8f037e",
+       "feed_url": "https://feeds0.example.com:443/show0/feed.xml#latest",
+       "policy": {
+        "keep_updated": false,
+        "new_episodes_action": "inbox"
+       }
+      },
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000003679,
+     "receive_time": 1760000037982,
+     "stale": "merge"
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 1,
+      "client_time": 1760000016409,
+      "dependencies": [
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "c3ad279c-be2b-49fe-8ade-decad5c4bdb7",
+      "payload": {
+       "author": "2e90f816-4680-4456-b230-e3ad23141753",
+       "head": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      },
+      "targets": [],
+      "type": "installation.fork",
+      "type_version": 1
+     },
+     "normalized_time": 1760000016409,
+     "receive_time": 1760000049861
+    }
+   ],
+   "expected": {
+    "outcomes": {
+     "02a744b8-9580-454f-966f-834ac0fd85aa": {
+      "outcome": "applied"
+     },
+     "104ffea0-92c0-4aff-aa44-c35555a5af31": {
+      "outcome": "applied"
+     },
+     "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4": {
+      "outcome": "applied"
+     },
+     "21e2f69c-d497-417b-9697-a62de7fbf0a2": {
+      "outcome": "applied"
+     },
+     "2e36ad66-7ee4-4e61-8e31-7751eb137f50": {
+      "outcome": "applied"
+     },
+     "6465f2f0-8ad0-4fff-a888-8da7c1373392": {
+      "outcome": "applied"
+     },
+     "a12bb77d-a94f-47f7-b6d9-13f5e486a11b": {
+      "outcome": "applied"
+     },
+     "ad828ac1-a2b6-45c7-b658-080e7a89658b": {
+      "outcome": "applied"
+     },
+     "b25a841a-c7df-45d6-bf43-888a708ea195": {
+      "outcome": "applied"
+     },
+     "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755": {
+      "outcome": "applied"
+     },
+     "c3ad279c-be2b-49fe-8ade-decad5c4bdb7": {
+      "outcome": "applied"
+     },
+     "f69a8367-134b-4eb8-ba6f-04a76882b543": {
+      "outcome": "applied"
+     }
+    },
+    "records": [
+     {
+      "entity": "account",
+      "field_group": "discovery_policy",
+      "id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1",
+      "value": {
+       "new_episodes_action": "inbox"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "identity",
+      "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+      "value": {
+       "occurrence": {
+        "enclosure_url": "https://cdn1.example.org/audio/s1-e1.mp3?t=75",
+        "guid": "guid-1-1",
+        "k": "rss-guid",
+        "publication_time": 1755416146003,
+        "title": "Ep. 1 — \"quoted\"",
+        "v": "guid-1-1"
+       },
+       "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "play_state",
+      "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+      "value": {
+       "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+       "play_state": "played"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "position",
+      "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+      "value": {
+       "claim_id": "ad828ac1-a2b6-45c7-b658-080e7a89658b",
+       "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+       "position": 0
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds1.example.com/show1/feed.xml",
+         "url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+        }
+       ],
+       "refresh_url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "policy",
+      "id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16",
+      "value": {
+       "keep_updated": true,
+       "new_episodes_action": "global"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16",
+      "value": {
+       "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+       "state": "subscribed"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "credentials",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "secret_id": "3f56a89a-5cfc-4ab7-b07a-a1007a8f037e"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds0.example.com/show0/feed.xml",
+         "url": "https://feeds0.example.com/show0/feed.xml"
+        }
+       ],
+       "refresh_url": "https://feeds0.example.com/show0/feed.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "policy",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "keep_updated": true,
+       "new_episodes_action": "global"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+       "state": "subscribed"
+      }
+     }
+    ],
+    "resolutions": {
+     "02a744b8-9580-454f-966f-834ac0fd85aa": {
+      "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+      "mode": "joined",
+      "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+     },
+     "21e2f69c-d497-417b-9697-a62de7fbf0a2": {
+      "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+      "mode": "joined",
+      "podcast_id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f"
+     },
+     "2e36ad66-7ee4-4e61-8e31-7751eb137f50": {
+      "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+      "mode": "created",
+      "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+     },
+     "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755": {
+      "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+      "mode": "created",
+      "podcast_id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f"
+     },
+     "f69a8367-134b-4eb8-ba6f-04a76882b543": {
+      "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+      "mode": "joined",
+      "podcast_id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f"
+     }
+    }
+   },
+   "namespace": "4e988e37-6cbe-41ac-b630-1c288ef3b9c6"
+  },
+  {
+   "about": "late facts of every kind merged under consent, catalog included",
+   "account_id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1",
+   "arrivals": [
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "97c6e15a-2a87-4ccc-a1a4-6bef76974f3d",
+      "author_seq": 1,
+      "client_time": 1760000003002,
+      "dependencies": [],
+      "op_id": "104ffea0-92c0-4aff-aa44-c35555a5af31",
+      "payload": {
+       "new_episodes_action": "inbox"
+      },
+      "targets": [
+       {
+        "entity": "account",
+        "id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000001007,
+     "receive_time": 1760000001007
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "104ffea0-92c0-4aff-aa44-c35555a5af31"
+     ],
+     "fact": {
+      "author_id": "97c6e15a-2a87-4ccc-a1a4-6bef76974f3d",
+      "author_seq": 2,
+      "client_time": 1760000006542,
+      "dependencies": [
+       "104ffea0-92c0-4aff-aa44-c35555a5af31"
+      ],
+      "op_id": "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+      "payload": {
+       "feed_url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+      },
+      "previous_op_id": "104ffea0-92c0-4aff-aa44-c35555a5af31",
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000004547,
+     "receive_time": 1760000004547
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 1,
+      "client_time": 1760000006971,
+      "dependencies": [],
+      "op_id": "b25a841a-c7df-45d6-bf43-888a708ea195",
+      "payload": {},
+      "targets": [],
+      "type": "statistics.reset",
+      "type_version": 1
+     },
+     "normalized_time": 1760000006971,
+     "receive_time": 1760000006971
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "b25a841a-c7df-45d6-bf43-888a708ea195"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 2,
+      "client_time": 1760000008834,
+      "dependencies": [
+       "b25a841a-c7df-45d6-bf43-888a708ea195"
+      ],
+      "op_id": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755",
+      "payload": {
+       "feed_url": "https://feeds0.example.com/show0/feed.xml"
+      },
+      "previous_op_id": "b25a841a-c7df-45d6-bf43-888a708ea195",
+      "targets": [],
+      "type": "podcast.register_preview",
+      "type_version": 1
+     },
+     "normalized_time": 1760000008834,
+     "receive_time": 1760000008834
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "2e36ad66-7ee4-4e61-8e31-7751eb137f50"
+     ],
+     "fact": {
+      "author_id": "97c6e15a-2a87-4ccc-a1a4-6bef76974f3d",
+      "author_seq": 3,
+      "client_time": 1760000016230,
+      "dependencies": [
+       "2e36ad66-7ee4-4e61-8e31-7751eb137f50"
+      ],
+      "op_id": "21e2f69c-d497-417b-9697-a62de7fbf0a2",
+      "payload": {
+       "feed_url": "HTTPS://Feeds0.Example.COM/show0/feed.xml",
+       "policy": {
+        "keep_updated": false,
+        "new_episodes_action": "inbox"
+       }
+      },
+      "previous_op_id": "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000014235,
+     "receive_time": 1760000014235
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 1,
+      "client_time": 1760000042432,
+      "dependencies": [
+       "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4",
+      "payload": {},
+      "targets": [],
+      "type": "statistics.reset",
+      "type_version": 1
+     },
+     "normalized_time": 1760000019106,
+     "receive_time": 1760000019106
+    },
+    {
+     "compact": {
+      "floor": [
+       1,
+       6
+      ],
+      "horizon": 1760000019106
+     }
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 2,
+      "client_time": 1760000048234,
+      "dependencies": [
+       "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4"
+      ],
+      "op_id": "ad828ac1-a2b6-45c7-b658-080e7a89658b",
+      "payload": {
+       "episode": {
+        "episode_id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+        "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+        "occurrence": {
+         "enclosure_url": "https://cdn1.example.org/audio/s1-e1.mp3?t=75",
+         "guid": "guid-1-1",
+         "k": "rss-guid",
+         "publication_time": 1755416146003,
+         "title": "Ep. 1 — \"quoted\"",
+         "v": "guid-1-1"
+        },
+        "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+       },
+       "reset_position": true
+      },
+      "previous_op_id": "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4",
+      "targets": [
+       {
+        "entity": "episode",
+        "generation": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+        "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71"
+       }
+      ],
+      "type": "episode.mark_played",
+      "type_version": 1
+     },
+     "normalized_time": 1760000024908,
+     "receive_time": 1760000024908
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 3,
+      "client_time": 1760000032244,
+      "dependencies": [
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "02a744b8-9580-454f-966f-834ac0fd85aa",
+      "payload": {
+       "feed_url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+      },
+      "previous_op_id": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755",
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000032244,
+     "receive_time": 1760000032244
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 1,
+      "client_time": 1760000016409,
+      "dependencies": [
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "c3ad279c-be2b-49fe-8ade-decad5c4bdb7",
+      "payload": {
+       "author": "2e90f816-4680-4456-b230-e3ad23141753",
+       "head": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      },
+      "targets": [],
+      "type": "installation.fork",
+      "type_version": 1
+     },
+     "normalized_time": 1760000016409,
+     "receive_time": 1760000036164,
+     "stale": "merge"
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "c3ad279c-be2b-49fe-8ade-decad5c4bdb7"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 2,
+      "client_time": 1760000027605,
+      "dependencies": [
+       "c3ad279c-be2b-49fe-8ade-decad5c4bdb7"
+      ],
+      "op_id": "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+      "payload": {
+       "new_episodes_action": "inbox"
+      },
+      "previous_op_id": "c3ad279c-be2b-49fe-8ade-decad5c4bdb7",
+      "targets": [
+       {
+        "entity": "account",
+        "id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000027605,
+     "receive_time": 1760000036181
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "02a744b8-9580-454f-966f-834ac0fd85aa",
+      "21e2f69c-d497-417b-9697-a62de7fbf0a2",
+      "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+      "ad828ac1-a2b6-45c7-b658-080e7a89658b"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 3,
+      "client_time": 1760000036164,
+      "dependencies": [
+       "02a744b8-9580-454f-966f-834ac0fd85aa",
+       "21e2f69c-d497-417b-9697-a62de7fbf0a2",
+       "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+       "ad828ac1-a2b6-45c7-b658-080e7a89658b"
+      ],
+      "op_id": "6465f2f0-8ad0-4fff-a888-8da7c1373392",
+      "payload": {},
+      "previous_op_id": "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+      "targets": [],
+      "type": "statistics.reset",
+      "type_version": 1
+     },
+     "normalized_time": 1760000036164,
+     "receive_time": 1760000036188
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "4334b9a9-4443-430d-be79-541b85cc8c15",
+      "author_seq": 1,
+      "client_time": 1760000003679,
+      "dependencies": [],
+      "op_id": "f69a8367-134b-4eb8-ba6f-04a76882b543",
+      "payload": {
+       "credentials_secret": "3f56a89a-5cfc-4ab7-b07a-a1007a8f037e",
+       "feed_url": "https://feeds0.example.com:443/show0/feed.xml#latest",
+       "policy": {
+        "keep_updated": false,
+        "new_episodes_action": "inbox"
+       }
+      },
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000003679,
+     "receive_time": 1760000037982,
+     "stale": "merge"
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 1,
+      "client_time": 1760000016409,
+      "dependencies": [
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "c3ad279c-be2b-49fe-8ade-decad5c4bdb7",
+      "payload": {
+       "author": "2e90f816-4680-4456-b230-e3ad23141753",
+       "head": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      },
+      "targets": [],
+      "type": "installation.fork",
+      "type_version": 1
+     },
+     "normalized_time": 1760000016409,
+     "receive_time": 1760000049861,
+     "stale": "merge"
+    }
+   ],
+   "expected": {
+    "outcomes": {
+     "02a744b8-9580-454f-966f-834ac0fd85aa": {
+      "outcome": "applied"
+     },
+     "104ffea0-92c0-4aff-aa44-c35555a5af31": {
+      "outcome": "applied"
+     },
+     "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4": {
+      "outcome": "applied"
+     },
+     "21e2f69c-d497-417b-9697-a62de7fbf0a2": {
+      "outcome": "applied"
+     },
+     "2e36ad66-7ee4-4e61-8e31-7751eb137f50": {
+      "outcome": "applied"
+     },
+     "6465f2f0-8ad0-4fff-a888-8da7c1373392": {
+      "outcome": "applied"
+     },
+     "a12bb77d-a94f-47f7-b6d9-13f5e486a11b": {
+      "outcome": "applied"
+     },
+     "ad828ac1-a2b6-45c7-b658-080e7a89658b": {
+      "outcome": "applied"
+     },
+     "b25a841a-c7df-45d6-bf43-888a708ea195": {
+      "outcome": "applied"
+     },
+     "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755": {
+      "outcome": "applied"
+     },
+     "c3ad279c-be2b-49fe-8ade-decad5c4bdb7": {
+      "outcome": "applied"
+     },
+     "f69a8367-134b-4eb8-ba6f-04a76882b543": {
+      "outcome": "applied"
+     }
+    },
+    "records": [
+     {
+      "entity": "account",
+      "field_group": "discovery_policy",
+      "id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1",
+      "value": {
+       "new_episodes_action": "inbox"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "identity",
+      "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+      "value": {
+       "occurrence": {
+        "enclosure_url": "https://cdn1.example.org/audio/s1-e1.mp3?t=75",
+        "guid": "guid-1-1",
+        "k": "rss-guid",
+        "publication_time": 1755416146003,
+        "title": "Ep. 1 — \"quoted\"",
+        "v": "guid-1-1"
+       },
+       "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "play_state",
+      "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+      "value": {
+       "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+       "play_state": "played"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "position",
+      "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+      "value": {
+       "claim_id": "ad828ac1-a2b6-45c7-b658-080e7a89658b",
+       "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+       "position": 0
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds1.example.com/show1/feed.xml",
+         "url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+        }
+       ],
+       "refresh_url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "policy",
+      "id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16",
+      "value": {
+       "keep_updated": true,
+       "new_episodes_action": "global"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16",
+      "value": {
+       "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+       "state": "subscribed"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "credentials",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "secret_id": "3f56a89a-5cfc-4ab7-b07a-a1007a8f037e"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds0.example.com/show0/feed.xml",
+         "url": "https://feeds0.example.com/show0/feed.xml"
+        }
+       ],
+       "refresh_url": "https://feeds0.example.com/show0/feed.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "policy",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "keep_updated": true,
+       "new_episodes_action": "global"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+       "state": "subscribed"
+      }
+     }
+    ],
+    "resolutions": {
+     "02a744b8-9580-454f-966f-834ac0fd85aa": {
+      "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+      "mode": "joined",
+      "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+     },
+     "21e2f69c-d497-417b-9697-a62de7fbf0a2": {
+      "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+      "mode": "joined",
+      "podcast_id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f"
+     },
+     "2e36ad66-7ee4-4e61-8e31-7751eb137f50": {
+      "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+      "mode": "created",
+      "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+     },
+     "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755": {
+      "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+      "mode": "created",
+      "podcast_id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f"
+     },
+     "f69a8367-134b-4eb8-ba6f-04a76882b543": {
+      "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+      "mode": "joined",
+      "podcast_id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f"
+     }
+    }
+   },
+   "namespace": "4e988e37-6cbe-41ac-b630-1c288ef3b9c6"
+  },
+  {
+   "about": "late facts of every kind merged under consent, catalog included",
+   "account_id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1",
+   "arrivals": [
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "97c6e15a-2a87-4ccc-a1a4-6bef76974f3d",
+      "author_seq": 1,
+      "client_time": 1760000003002,
+      "dependencies": [],
+      "op_id": "104ffea0-92c0-4aff-aa44-c35555a5af31",
+      "payload": {
+       "new_episodes_action": "inbox"
+      },
+      "targets": [
+       {
+        "entity": "account",
+        "id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000001007,
+     "receive_time": 1760000001007
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "104ffea0-92c0-4aff-aa44-c35555a5af31"
+     ],
+     "fact": {
+      "author_id": "97c6e15a-2a87-4ccc-a1a4-6bef76974f3d",
+      "author_seq": 2,
+      "client_time": 1760000006542,
+      "dependencies": [
+       "104ffea0-92c0-4aff-aa44-c35555a5af31"
+      ],
+      "op_id": "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+      "payload": {
+       "feed_url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+      },
+      "previous_op_id": "104ffea0-92c0-4aff-aa44-c35555a5af31",
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000004547,
+     "receive_time": 1760000004547
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 1,
+      "client_time": 1760000006971,
+      "dependencies": [],
+      "op_id": "b25a841a-c7df-45d6-bf43-888a708ea195",
+      "payload": {},
+      "targets": [],
+      "type": "statistics.reset",
+      "type_version": 1
+     },
+     "normalized_time": 1760000006971,
+     "receive_time": 1760000006971
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "b25a841a-c7df-45d6-bf43-888a708ea195"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 2,
+      "client_time": 1760000008834,
+      "dependencies": [
+       "b25a841a-c7df-45d6-bf43-888a708ea195"
+      ],
+      "op_id": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755",
+      "payload": {
+       "feed_url": "https://feeds0.example.com/show0/feed.xml"
+      },
+      "previous_op_id": "b25a841a-c7df-45d6-bf43-888a708ea195",
+      "targets": [],
+      "type": "podcast.register_preview",
+      "type_version": 1
+     },
+     "normalized_time": 1760000008834,
+     "receive_time": 1760000008834
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "2e36ad66-7ee4-4e61-8e31-7751eb137f50"
+     ],
+     "fact": {
+      "author_id": "97c6e15a-2a87-4ccc-a1a4-6bef76974f3d",
+      "author_seq": 3,
+      "client_time": 1760000016230,
+      "dependencies": [
+       "2e36ad66-7ee4-4e61-8e31-7751eb137f50"
+      ],
+      "op_id": "21e2f69c-d497-417b-9697-a62de7fbf0a2",
+      "payload": {
+       "feed_url": "HTTPS://Feeds0.Example.COM/show0/feed.xml",
+       "policy": {
+        "keep_updated": false,
+        "new_episodes_action": "inbox"
+       }
+      },
+      "previous_op_id": "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000014235,
+     "receive_time": 1760000014235
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 1,
+      "client_time": 1760000042432,
+      "dependencies": [
+       "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4",
+      "payload": {},
+      "targets": [],
+      "type": "statistics.reset",
+      "type_version": 1
+     },
+     "normalized_time": 1760000019106,
+     "receive_time": 1760000019106
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 2,
+      "client_time": 1760000048234,
+      "dependencies": [
+       "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4"
+      ],
+      "op_id": "ad828ac1-a2b6-45c7-b658-080e7a89658b",
+      "payload": {
+       "episode": {
+        "episode_id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+        "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+        "occurrence": {
+         "enclosure_url": "https://cdn1.example.org/audio/s1-e1.mp3?t=75",
+         "guid": "guid-1-1",
+         "k": "rss-guid",
+         "publication_time": 1755416146003,
+         "title": "Ep. 1 — \"quoted\"",
+         "v": "guid-1-1"
+        },
+        "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+       },
+       "reset_position": true
+      },
+      "previous_op_id": "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4",
+      "targets": [
+       {
+        "entity": "episode",
+        "generation": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+        "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71"
+       }
+      ],
+      "type": "episode.mark_played",
+      "type_version": 1
+     },
+     "normalized_time": 1760000024908,
+     "receive_time": 1760000024908
+    },
+    {
+     "compact": {
+      "floor": [
+       1,
+       7
+      ],
+      "horizon": 1760000024908
+     }
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 3,
+      "client_time": 1760000032244,
+      "dependencies": [
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "02a744b8-9580-454f-966f-834ac0fd85aa",
+      "payload": {
+       "feed_url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+      },
+      "previous_op_id": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755",
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000032244,
+     "receive_time": 1760000032244
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 1,
+      "client_time": 1760000016409,
+      "dependencies": [
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "c3ad279c-be2b-49fe-8ade-decad5c4bdb7",
+      "payload": {
+       "author": "2e90f816-4680-4456-b230-e3ad23141753",
+       "head": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      },
+      "targets": [],
+      "type": "installation.fork",
+      "type_version": 1
+     },
+     "normalized_time": 1760000016409,
+     "receive_time": 1760000036164,
+     "stale": "merge"
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "c3ad279c-be2b-49fe-8ade-decad5c4bdb7"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 2,
+      "client_time": 1760000027605,
+      "dependencies": [
+       "c3ad279c-be2b-49fe-8ade-decad5c4bdb7"
+      ],
+      "op_id": "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+      "payload": {
+       "new_episodes_action": "inbox"
+      },
+      "previous_op_id": "c3ad279c-be2b-49fe-8ade-decad5c4bdb7",
+      "targets": [
+       {
+        "entity": "account",
+        "id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000027605,
+     "receive_time": 1760000036181
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "02a744b8-9580-454f-966f-834ac0fd85aa",
+      "21e2f69c-d497-417b-9697-a62de7fbf0a2",
+      "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+      "ad828ac1-a2b6-45c7-b658-080e7a89658b"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 3,
+      "client_time": 1760000036164,
+      "dependencies": [
+       "02a744b8-9580-454f-966f-834ac0fd85aa",
+       "21e2f69c-d497-417b-9697-a62de7fbf0a2",
+       "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+       "ad828ac1-a2b6-45c7-b658-080e7a89658b"
+      ],
+      "op_id": "6465f2f0-8ad0-4fff-a888-8da7c1373392",
+      "payload": {},
+      "previous_op_id": "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+      "targets": [],
+      "type": "statistics.reset",
+      "type_version": 1
+     },
+     "normalized_time": 1760000036164,
+     "receive_time": 1760000036188
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "4334b9a9-4443-430d-be79-541b85cc8c15",
+      "author_seq": 1,
+      "client_time": 1760000003679,
+      "dependencies": [],
+      "op_id": "f69a8367-134b-4eb8-ba6f-04a76882b543",
+      "payload": {
+       "credentials_secret": "3f56a89a-5cfc-4ab7-b07a-a1007a8f037e",
+       "feed_url": "https://feeds0.example.com:443/show0/feed.xml#latest",
+       "policy": {
+        "keep_updated": false,
+        "new_episodes_action": "inbox"
+       }
+      },
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000003679,
+     "receive_time": 1760000037982,
+     "stale": "merge"
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 1,
+      "client_time": 1760000016409,
+      "dependencies": [
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "c3ad279c-be2b-49fe-8ade-decad5c4bdb7",
+      "payload": {
+       "author": "2e90f816-4680-4456-b230-e3ad23141753",
+       "head": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      },
+      "targets": [],
+      "type": "installation.fork",
+      "type_version": 1
+     },
+     "normalized_time": 1760000016409,
+     "receive_time": 1760000049861,
+     "stale": "merge"
+    }
+   ],
+   "expected": {
+    "outcomes": {
+     "02a744b8-9580-454f-966f-834ac0fd85aa": {
+      "outcome": "applied"
+     },
+     "104ffea0-92c0-4aff-aa44-c35555a5af31": {
+      "outcome": "applied"
+     },
+     "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4": {
+      "outcome": "applied"
+     },
+     "21e2f69c-d497-417b-9697-a62de7fbf0a2": {
+      "outcome": "applied"
+     },
+     "2e36ad66-7ee4-4e61-8e31-7751eb137f50": {
+      "outcome": "applied"
+     },
+     "6465f2f0-8ad0-4fff-a888-8da7c1373392": {
+      "outcome": "applied"
+     },
+     "a12bb77d-a94f-47f7-b6d9-13f5e486a11b": {
+      "outcome": "applied"
+     },
+     "ad828ac1-a2b6-45c7-b658-080e7a89658b": {
+      "outcome": "applied"
+     },
+     "b25a841a-c7df-45d6-bf43-888a708ea195": {
+      "outcome": "applied"
+     },
+     "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755": {
+      "outcome": "applied"
+     },
+     "c3ad279c-be2b-49fe-8ade-decad5c4bdb7": {
+      "outcome": "applied"
+     },
+     "f69a8367-134b-4eb8-ba6f-04a76882b543": {
+      "outcome": "applied"
+     }
+    },
+    "records": [
+     {
+      "entity": "account",
+      "field_group": "discovery_policy",
+      "id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1",
+      "value": {
+       "new_episodes_action": "inbox"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "identity",
+      "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+      "value": {
+       "occurrence": {
+        "enclosure_url": "https://cdn1.example.org/audio/s1-e1.mp3?t=75",
+        "guid": "guid-1-1",
+        "k": "rss-guid",
+        "publication_time": 1755416146003,
+        "title": "Ep. 1 — \"quoted\"",
+        "v": "guid-1-1"
+       },
+       "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "play_state",
+      "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+      "value": {
+       "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+       "play_state": "played"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "position",
+      "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+      "value": {
+       "claim_id": "ad828ac1-a2b6-45c7-b658-080e7a89658b",
+       "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+       "position": 0
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds1.example.com/show1/feed.xml",
+         "url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+        }
+       ],
+       "refresh_url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "policy",
+      "id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16",
+      "value": {
+       "keep_updated": true,
+       "new_episodes_action": "global"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16",
+      "value": {
+       "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+       "state": "subscribed"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "credentials",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "secret_id": "3f56a89a-5cfc-4ab7-b07a-a1007a8f037e"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds0.example.com/show0/feed.xml",
+         "url": "https://feeds0.example.com/show0/feed.xml"
+        }
+       ],
+       "refresh_url": "https://feeds0.example.com/show0/feed.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "policy",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "keep_updated": true,
+       "new_episodes_action": "global"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+       "state": "subscribed"
+      }
+     }
+    ],
+    "resolutions": {
+     "02a744b8-9580-454f-966f-834ac0fd85aa": {
+      "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+      "mode": "joined",
+      "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+     },
+     "21e2f69c-d497-417b-9697-a62de7fbf0a2": {
+      "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+      "mode": "joined",
+      "podcast_id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f"
+     },
+     "2e36ad66-7ee4-4e61-8e31-7751eb137f50": {
+      "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+      "mode": "created",
+      "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+     },
+     "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755": {
+      "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+      "mode": "created",
+      "podcast_id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f"
+     },
+     "f69a8367-134b-4eb8-ba6f-04a76882b543": {
+      "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+      "mode": "joined",
+      "podcast_id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f"
+     }
+    }
+   },
+   "namespace": "4e988e37-6cbe-41ac-b630-1c288ef3b9c6"
+  },
+  {
+   "about": "late facts of every kind merged under consent, catalog included",
+   "account_id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1",
+   "arrivals": [
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "97c6e15a-2a87-4ccc-a1a4-6bef76974f3d",
+      "author_seq": 1,
+      "client_time": 1760000003002,
+      "dependencies": [],
+      "op_id": "104ffea0-92c0-4aff-aa44-c35555a5af31",
+      "payload": {
+       "new_episodes_action": "inbox"
+      },
+      "targets": [
+       {
+        "entity": "account",
+        "id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000001007,
+     "receive_time": 1760000001007
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "104ffea0-92c0-4aff-aa44-c35555a5af31"
+     ],
+     "fact": {
+      "author_id": "97c6e15a-2a87-4ccc-a1a4-6bef76974f3d",
+      "author_seq": 2,
+      "client_time": 1760000006542,
+      "dependencies": [
+       "104ffea0-92c0-4aff-aa44-c35555a5af31"
+      ],
+      "op_id": "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+      "payload": {
+       "feed_url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+      },
+      "previous_op_id": "104ffea0-92c0-4aff-aa44-c35555a5af31",
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000004547,
+     "receive_time": 1760000004547
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 1,
+      "client_time": 1760000006971,
+      "dependencies": [],
+      "op_id": "b25a841a-c7df-45d6-bf43-888a708ea195",
+      "payload": {},
+      "targets": [],
+      "type": "statistics.reset",
+      "type_version": 1
+     },
+     "normalized_time": 1760000006971,
+     "receive_time": 1760000006971
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "b25a841a-c7df-45d6-bf43-888a708ea195"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 2,
+      "client_time": 1760000008834,
+      "dependencies": [
+       "b25a841a-c7df-45d6-bf43-888a708ea195"
+      ],
+      "op_id": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755",
+      "payload": {
+       "feed_url": "https://feeds0.example.com/show0/feed.xml"
+      },
+      "previous_op_id": "b25a841a-c7df-45d6-bf43-888a708ea195",
+      "targets": [],
+      "type": "podcast.register_preview",
+      "type_version": 1
+     },
+     "normalized_time": 1760000008834,
+     "receive_time": 1760000008834
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "2e36ad66-7ee4-4e61-8e31-7751eb137f50"
+     ],
+     "fact": {
+      "author_id": "97c6e15a-2a87-4ccc-a1a4-6bef76974f3d",
+      "author_seq": 3,
+      "client_time": 1760000016230,
+      "dependencies": [
+       "2e36ad66-7ee4-4e61-8e31-7751eb137f50"
+      ],
+      "op_id": "21e2f69c-d497-417b-9697-a62de7fbf0a2",
+      "payload": {
+       "feed_url": "HTTPS://Feeds0.Example.COM/show0/feed.xml",
+       "policy": {
+        "keep_updated": false,
+        "new_episodes_action": "inbox"
+       }
+      },
+      "previous_op_id": "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000014235,
+     "receive_time": 1760000014235
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 1,
+      "client_time": 1760000042432,
+      "dependencies": [
+       "2e36ad66-7ee4-4e61-8e31-7751eb137f50",
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4",
+      "payload": {},
+      "targets": [],
+      "type": "statistics.reset",
+      "type_version": 1
+     },
+     "normalized_time": 1760000019106,
+     "receive_time": 1760000019106
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 2,
+      "client_time": 1760000048234,
+      "dependencies": [
+       "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4"
+      ],
+      "op_id": "ad828ac1-a2b6-45c7-b658-080e7a89658b",
+      "payload": {
+       "episode": {
+        "episode_id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+        "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+        "occurrence": {
+         "enclosure_url": "https://cdn1.example.org/audio/s1-e1.mp3?t=75",
+         "guid": "guid-1-1",
+         "k": "rss-guid",
+         "publication_time": 1755416146003,
+         "title": "Ep. 1 — \"quoted\"",
+         "v": "guid-1-1"
+        },
+        "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+       },
+       "reset_position": true
+      },
+      "previous_op_id": "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4",
+      "targets": [
+       {
+        "entity": "episode",
+        "generation": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+        "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71"
+       }
+      ],
+      "type": "episode.mark_played",
+      "type_version": 1
+     },
+     "normalized_time": 1760000024908,
+     "receive_time": 1760000024908
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "2e90f816-4680-4456-b230-e3ad23141753",
+      "author_seq": 3,
+      "client_time": 1760000032244,
+      "dependencies": [
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "02a744b8-9580-454f-966f-834ac0fd85aa",
+      "payload": {
+       "feed_url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+      },
+      "previous_op_id": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755",
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000032244,
+     "receive_time": 1760000032244
+    },
+    {
+     "compact": {
+      "floor": [
+       1,
+       8
+      ],
+      "horizon": 1760000032244
+     }
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 1,
+      "client_time": 1760000016409,
+      "dependencies": [
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "c3ad279c-be2b-49fe-8ade-decad5c4bdb7",
+      "payload": {
+       "author": "2e90f816-4680-4456-b230-e3ad23141753",
+       "head": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      },
+      "targets": [],
+      "type": "installation.fork",
+      "type_version": 1
+     },
+     "normalized_time": 1760000016409,
+     "receive_time": 1760000036164,
+     "stale": "merge"
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "c3ad279c-be2b-49fe-8ade-decad5c4bdb7"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 2,
+      "client_time": 1760000027605,
+      "dependencies": [
+       "c3ad279c-be2b-49fe-8ade-decad5c4bdb7"
+      ],
+      "op_id": "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+      "payload": {
+       "new_episodes_action": "inbox"
+      },
+      "previous_op_id": "c3ad279c-be2b-49fe-8ade-decad5c4bdb7",
+      "targets": [
+       {
+        "entity": "account",
+        "id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000027605,
+     "receive_time": 1760000036181,
+     "stale": "merge"
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "02a744b8-9580-454f-966f-834ac0fd85aa",
+      "21e2f69c-d497-417b-9697-a62de7fbf0a2",
+      "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+      "ad828ac1-a2b6-45c7-b658-080e7a89658b"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 3,
+      "client_time": 1760000036164,
+      "dependencies": [
+       "02a744b8-9580-454f-966f-834ac0fd85aa",
+       "21e2f69c-d497-417b-9697-a62de7fbf0a2",
+       "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+       "ad828ac1-a2b6-45c7-b658-080e7a89658b"
+      ],
+      "op_id": "6465f2f0-8ad0-4fff-a888-8da7c1373392",
+      "payload": {},
+      "previous_op_id": "a12bb77d-a94f-47f7-b6d9-13f5e486a11b",
+      "targets": [],
+      "type": "statistics.reset",
+      "type_version": 1
+     },
+     "normalized_time": 1760000036164,
+     "receive_time": 1760000036188
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "4334b9a9-4443-430d-be79-541b85cc8c15",
+      "author_seq": 1,
+      "client_time": 1760000003679,
+      "dependencies": [],
+      "op_id": "f69a8367-134b-4eb8-ba6f-04a76882b543",
+      "payload": {
+       "credentials_secret": "3f56a89a-5cfc-4ab7-b07a-a1007a8f037e",
+       "feed_url": "https://feeds0.example.com:443/show0/feed.xml#latest",
+       "policy": {
+        "keep_updated": false,
+        "new_episodes_action": "inbox"
+       }
+      },
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000003679,
+     "receive_time": 1760000037982,
+     "stale": "merge"
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "statistics"
+     ],
+     "edges": [
+      "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+     ],
+     "fact": {
+      "author_id": "1c7e99d1-4cad-4532-b104-9bb9b4468d68",
+      "author_seq": 1,
+      "client_time": 1760000016409,
+      "dependencies": [
+       "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      ],
+      "op_id": "c3ad279c-be2b-49fe-8ade-decad5c4bdb7",
+      "payload": {
+       "author": "2e90f816-4680-4456-b230-e3ad23141753",
+       "head": "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755"
+      },
+      "targets": [],
+      "type": "installation.fork",
+      "type_version": 1
+     },
+     "normalized_time": 1760000016409,
+     "receive_time": 1760000049861,
+     "stale": "merge"
+    }
+   ],
+   "expected": {
+    "outcomes": {
+     "02a744b8-9580-454f-966f-834ac0fd85aa": {
+      "outcome": "applied"
+     },
+     "104ffea0-92c0-4aff-aa44-c35555a5af31": {
+      "outcome": "applied"
+     },
+     "204cb0f8-3a91-4b3c-9f2d-2cc285f5d1d4": {
+      "outcome": "applied"
+     },
+     "21e2f69c-d497-417b-9697-a62de7fbf0a2": {
+      "outcome": "applied"
+     },
+     "2e36ad66-7ee4-4e61-8e31-7751eb137f50": {
+      "outcome": "applied"
+     },
+     "6465f2f0-8ad0-4fff-a888-8da7c1373392": {
+      "outcome": "applied"
+     },
+     "a12bb77d-a94f-47f7-b6d9-13f5e486a11b": {
+      "outcome": "applied"
+     },
+     "ad828ac1-a2b6-45c7-b658-080e7a89658b": {
+      "outcome": "applied"
+     },
+     "b25a841a-c7df-45d6-bf43-888a708ea195": {
+      "outcome": "applied"
+     },
+     "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755": {
+      "outcome": "applied"
+     },
+     "c3ad279c-be2b-49fe-8ade-decad5c4bdb7": {
+      "outcome": "applied"
+     },
+     "f69a8367-134b-4eb8-ba6f-04a76882b543": {
+      "outcome": "applied"
+     }
+    },
+    "records": [
+     {
+      "entity": "account",
+      "field_group": "discovery_policy",
+      "id": "d2c5d025-4d4c-44d3-b6e8-967381aff2d1",
+      "value": {
+       "new_episodes_action": "inbox"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "identity",
+      "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+      "value": {
+       "occurrence": {
+        "enclosure_url": "https://cdn1.example.org/audio/s1-e1.mp3?t=75",
+        "guid": "guid-1-1",
+        "k": "rss-guid",
+        "publication_time": 1755416146003,
+        "title": "Ep. 1 — \"quoted\"",
+        "v": "guid-1-1"
+       },
+       "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "play_state",
+      "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+      "value": {
+       "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+       "play_state": "played"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "position",
+      "id": "e1:3297d5410acde7f72cec560e9a5016469f17f94dc5ad965cae8f73c15d2cac71",
+      "value": {
+       "claim_id": "ad828ac1-a2b6-45c7-b658-080e7a89658b",
+       "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+       "position": 0
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds1.example.com/show1/feed.xml",
+         "url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+        }
+       ],
+       "refresh_url": "HTTPS://Feeds1.Example.COM/show1/feed.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "policy",
+      "id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16",
+      "value": {
+       "keep_updated": true,
+       "new_episodes_action": "global"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16",
+      "value": {
+       "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+       "state": "subscribed"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "credentials",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "secret_id": "3f56a89a-5cfc-4ab7-b07a-a1007a8f037e"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds0.example.com/show0/feed.xml",
+         "url": "https://feeds0.example.com/show0/feed.xml"
+        }
+       ],
+       "refresh_url": "https://feeds0.example.com/show0/feed.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "policy",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "keep_updated": true,
+       "new_episodes_action": "global"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f",
+      "value": {
+       "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+       "state": "subscribed"
+      }
+     }
+    ],
+    "resolutions": {
+     "02a744b8-9580-454f-966f-834ac0fd85aa": {
+      "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+      "mode": "joined",
+      "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+     },
+     "21e2f69c-d497-417b-9697-a62de7fbf0a2": {
+      "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+      "mode": "joined",
+      "podcast_id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f"
+     },
+     "2e36ad66-7ee4-4e61-8e31-7751eb137f50": {
+      "generation_id": "g1:0097d7218c8007850532914719d1a4cee84a8e3d3e34ae9f18b82714fb5ad0f8",
+      "mode": "created",
+      "podcast_id": "p1:7b9375f730bc76cdf9bc5bbfae7e987251883c09ccce2d480dcdbfee990c0d16"
+     },
+     "bcb7bdb2-4cb5-4e7b-8231-eef9e0354755": {
+      "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+      "mode": "created",
+      "podcast_id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f"
+     },
+     "f69a8367-134b-4eb8-ba6f-04a76882b543": {
+      "generation_id": "g1:6d5f2106cff9007cc886567b389b89b25b7f9e5a8f104c74eb4ee1653a20a89e",
+      "mode": "joined",
+      "podcast_id": "p1:eb563d5a6e31cd7627c02c0cdae73be8d313b17d301b9e933d59697e883db78f"
+     }
+    }
+   },
+   "namespace": "4e988e37-6cbe-41ac-b630-1c288ef3b9c6"
+  }
+ ],
+ "suite": "rules",
+ "vector": "CompactionLateFactsEveryKind"
+}

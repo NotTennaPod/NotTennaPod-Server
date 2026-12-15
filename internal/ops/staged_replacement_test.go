@@ -3,8 +3,8 @@ package ops
 import (
 	"context"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/protocol"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/storage"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -14,35 +14,30 @@ import (
 // TestRealRepeatedReplacementPastFrontier and
 // TestReplacementWithDescendantPastFrontier.
 
+// A staged derivation's publication keeps the stored feed responses and
+// refresh schedules the refresher wrote while it ran (they change without a
+// commit, and the derivation writes only the rows it changed).
 func TestStagedPreservesConcurrentFeedState(t *testing.T) {
 	e := newListenEnv(t)
 	ctx := context.Background()
-	dir := filepath.Join(t.TempDir(), "stage")
-	st, err := e.svc.Store.StageCopy(ctx, dir)
-	if err != nil {
+	a := e.device("A")
+	e.pushOK(t, a, e.lfact(a, "favorite.set", e.ref, map[string]any{"on": true}), "applied")
+	e.advanceBase(t, e.headRevision())
+	e.clock += minute
+	e.pushOK(t, a, e.lfact(a, "favorite.set", e.ref, map[string]any{"on": false}), "applied")
+	withDerivationHooks(t, &protocol.DerivationHooks{BeforePublish: func(int) error {
+		return e.svc.Store.Write(ctx, func(tx *storage.WriteTx) error {
+			a := tx.Account(e.account)
+			if err := a.PutFeedResponse(e.p, []byte("concurrent cached response")); err != nil {
+				return err
+			}
+			return a.PutRefreshSchedule(storage.RefreshRow{PodcastID: e.p, NextAt: e.clock + day, NotBefore: e.clock + 2*day, Failures: 7, QuietSince: e.clock - 40*day})
+		})
+	}})
+	if _, err := e.svc.RebuildFromBase(ctx, e.account); err != nil {
 		t.Fatal(err)
 	}
-	base, err := st.Head(ctx, e.account)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = st.Close(); err != nil {
-		t.Fatal(err)
-	}
-	err = e.svc.Store.Write(ctx, func(tx *storage.WriteTx) error {
-		a := tx.Account(e.account)
-		if err := a.PutFeedResponse(e.p, []byte("concurrent cached response")); err != nil {
-			return err
-		}
-		return a.PutRefreshSchedule(storage.RefreshRow{PodcastID: e.p, NextAt: e.clock + day, NotBefore: e.clock + 2*day, Failures: 7, QuietSince: e.clock - 40*day})
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = e.svc.Store.PublishStaged(ctx, filepath.Join(dir, "nottennapod.db"), e.account, base, nil); err != nil {
-		t.Fatal(err)
-	}
-	err = e.svc.Store.Write(ctx, func(tx *storage.WriteTx) error {
+	err := e.svc.Store.Write(ctx, func(tx *storage.WriteTx) error {
 		a := tx.Account(e.account)
 		body, err := a.FeedResponse(e.p)
 		if err != nil {

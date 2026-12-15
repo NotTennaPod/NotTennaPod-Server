@@ -82,13 +82,20 @@ type authJournal struct {
 // authEntry is one access removal: every credential of the server (All),
 // one credential (Hash), the credentials bound to an installation (Install,
 // of Kind when set), or every credential of an account (Account alone).
+// Cause names the change (PROTOCOL §17.15), Revoke marks an installation's
+// revocation, and Ended lists the credentials it ended, so a transition that
+// applies the entry records them as ended even where the restored database
+// never held them (PROTOCOL §17.15).
 type authEntry struct {
-	Revision int64  `json:"revision"`
-	All      bool   `json:"all,omitempty"`
-	Account  string `json:"account,omitempty"`
-	Install  string `json:"install,omitempty"`
-	Kind     string `json:"kind,omitempty"`
-	Hash     string `json:"hash,omitempty"` // lowercase hex
+	Revision int64      `json:"revision"`
+	All      bool       `json:"all,omitempty"`
+	Account  string     `json:"account,omitempty"`
+	Install  string     `json:"install,omitempty"`
+	Kind     string     `json:"kind,omitempty"`
+	Hash     string     `json:"hash,omitempty"` // lowercase hex
+	Cause    string     `json:"cause,omitempty"`
+	Revoke   bool       `json:"revoke,omitempty"`
+	Ended    []endedRef `json:"ended,omitempty"`
 }
 
 // authJournalEntries bounds the journal: the oldest revisions go first, and
@@ -111,6 +118,19 @@ type restoreProgress struct {
 	// NewMetadata: the restore made restore-state.json, so it knows no
 	// access removal since the backup and every device signs in again.
 	NewMetadata bool `json:"new_metadata,omitempty"`
+	// Credentials is the transition's credential rule (credentialMode's
+	// name, PROTOCOL §17.15) and Floor the credential floor it sets, fixed
+	// with AuthRevision when the transition step is recorded.
+	Credentials string `json:"credentials,omitempty"`
+	Floor       int64  `json:"floor,omitempty"`
+	// UndoReplace names, by account, the Replace library whose pre-replace
+	// backup this restore undoes (its import ID; PROTOCOL §17.15).
+	UndoReplace map[string]string `json:"undo_replace,omitempty"`
+	// Folder: the backup is a folder (PROTOCOL §17.15), whose verified
+	// manifest lists Libraries: each account's head, base and settled
+	// state. A single-file backup from before protocol 2 has none.
+	Folder    bool            `json:"folder,omitempty"`
+	Libraries []BackupLibrary `json:"libraries,omitempty"`
 }
 
 // fileIdentity is the database file's identity (PROTOCOL §11.3): its inode
@@ -177,12 +197,30 @@ type metaFile struct {
 	// (Store.writeGen): an earlier one's, finishing later, never replaces
 	// them.
 	headsGen uint64
+	// posted are the latest committed transaction's heads (post), which the
+	// next heads write records: commits that land together share one
+	// rewrite, the latest one's (PROTOCOL §17.15).
+	postMu     sync.Mutex
+	postedGen  uint64
+	postedHead map[string]logHead
+}
+
+// post makes write transaction gen's heads, read just before its commit,
+// the latest committed ones. Store.Write posts them before it releases the
+// writer, so a write transaction always finds every earlier commit's heads
+// posted.
+func (m *metaFile) post(gen uint64, heads map[string]logHead) {
+	m.postMu.Lock()
+	defer m.postMu.Unlock()
+	if gen > m.postedGen {
+		m.postedGen, m.postedHead = gen, heads
+	}
 }
 
 // loadMeta reads restore-state.json (nil state when missing) and removes
 // temporaries of interrupted writes.
 func loadMeta(dir string, h *hooks) (*metaFile, error) {
-	private.RemoveStaleTemps(dir, stateName, receiptKeysName, keysSecretName)
+	private.RemoveStaleTemps(dir, stateName, receiptKeysName, keysSecretName, credentialKeyName)
 	m := &metaFile{dir: dir, hooks: h}
 	data, err := private.ReadFile(filepath.Join(dir, stateName))
 	if errors.Is(err, os.ErrNotExist) {
@@ -221,33 +259,25 @@ func (m *metaFile) update(phase string, fn func(st *restoreState)) error {
 	return m.updateIf(phase, func(st *restoreState) bool { fn(st); return true })
 }
 
-// updateFencing is update that also takes the heads record for write
-// transaction gen, in the same step: a heads write of an earlier
-// transaction, finishing later, can no longer replace what fn changed in it.
-func (m *metaFile) updateFencing(phase string, gen uint64, fn func(st *restoreState)) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if err := m.updateHeadsLocked(phase, 0, nil, func(st *restoreState) bool { fn(st); return true }); err != nil {
-		return err
-	}
-	if gen > m.headsGen {
-		m.headsGen = gen
-	}
-	return nil
-}
-
 // updateIf is update for a change that may turn out unnecessary: nothing is
 // written when fn returns false.
 func (m *metaFile) updateIf(phase string, fn func(st *restoreState) bool) error {
-	return m.updateHeads(phase, 0, nil, fn)
-}
-
-// updateHeads is updateIf that also records heads, read by write
-// transaction gen, unless a later transaction's are recorded already. fn
-// may be nil.
-func (m *metaFile) updateHeads(phase string, gen uint64, heads map[string]logHead, fn func(st *restoreState) bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.updateHeadsLocked(phase, 0, nil, fn)
+}
+
+// updateHeads is updateIf that also records the latest posted heads, unless
+// they are recorded already; fn (which may be nil) changes them after, so an
+// account it forgets stays forgotten. A write whose transaction's heads a
+// later write already recorded writes nothing more, unless fn changes
+// something.
+func (m *metaFile) updateHeads(phase string, fn func(st *restoreState) bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.postMu.Lock()
+	gen, heads := m.postedGen, m.postedHead
+	m.postMu.Unlock()
 	return m.updateHeadsLocked(phase, gen, heads, fn)
 }
 
@@ -257,10 +287,13 @@ func (m *metaFile) updateHeadsLocked(phase string, gen uint64, heads map[string]
 	if m.st != nil {
 		next = m.st.clone()
 	}
-	changed := fn != nil && fn(next)
 	newer := heads != nil && gen > m.headsGen
+	changed := false
 	if newer && !maps.Equal(next.Heads, heads) {
 		next.Heads, changed = maps.Clone(heads), true
+	}
+	if fn != nil && fn(next) {
+		changed = true
 	}
 	if !changed {
 		if newer && m.st != nil {

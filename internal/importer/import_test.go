@@ -17,6 +17,7 @@ import (
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/sealed"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/storage"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/views/reference"
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/views/viewstest"
 )
 
 type env struct {
@@ -29,7 +30,7 @@ type env struct {
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "data"))
+	store, err := storage.Open(ctx, viewstest.NewDataDir(t))
 	if err != nil {
 		t.Fatal(err)
 	}

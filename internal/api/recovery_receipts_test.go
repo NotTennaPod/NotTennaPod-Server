@@ -130,8 +130,11 @@ func TestReceiptPermutations(t *testing.T) {
 	}
 }
 
-// The epoch transition necessarily removes the old credential. A later reset
-// must still fence publication of that old authenticated request.
+// The epoch transition necessarily removes the old credential. The upload
+// that proves the lost timeline joins in the transaction that runs the
+// transition, authorized then; a change while its staged derivation runs
+// comes after that commit (its answer stands), and fences every later
+// request.
 func TestStagedTransitionSecurityRace(t *testing.T) {
 	for _, change := range []string{"reset", "password", "disable", "revoke", "delete", "none"} {
 		t.Run(change, func(t *testing.T) {
@@ -174,8 +177,17 @@ func TestStagedTransitionSecurityRace(t *testing.T) {
 				}
 				return
 			}
-			if got.status < 400 || n != 0 {
-				t.Errorf("%s after epoch transition: status=%d published=%d body=%s", change, got.status, n, got.raw)
+			if change == "delete" {
+				if n != 0 {
+					t.Errorf("the deleted account keeps %d decision rows", n)
+				}
+				return
+			}
+			if got.status != 200 || n != 1 {
+				t.Errorf("%s during the derivation: status=%d published=%d body=%s", change, got.status, n, got.raw)
+			}
+			if next := r.upload(map[string]any{"decision": r.decision(2)}); next.status < 400 {
+				t.Errorf("%s: the next upload was answered %d: %s", change, next.status, next.raw)
 			}
 		})
 	}

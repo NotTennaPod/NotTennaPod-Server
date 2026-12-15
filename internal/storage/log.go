@@ -16,6 +16,11 @@ type Revision struct {
 	Seq   int64
 }
 
+// After reports whether a position sorts after base.
+func (r Revision) After(base Revision) bool {
+	return r.Epoch > base.Epoch || (r.Epoch == base.Epoch && r.Seq > base.Seq)
+}
+
 // Head is the current end of an account's change log.
 type Head struct {
 	LogID  string
@@ -55,6 +60,16 @@ type AccountTx struct {
 	id       string
 	next     *Revision
 	appended bool
+
+	// factRead, when set, sees every archived fact Fact returns (a replay
+	// base's recording accessor); an error it returns is Fact's.
+	factRead func(FactRow) error
+	// decisionArchive is the table that holds the archive's decisions while
+	// a rebuild's copy holds them (ClearDerived): "" for the store's own.
+	decisionArchive string
+	// held reads the archive with the held entries of the account's pending
+	// derivation, and archives what it joins as held entries (HoldJoins).
+	held bool
 	// What this transaction created (CreatedPodcasts, CreatedGenerations).
 	createdPodcasts, createdGenerations []string
 }
@@ -77,8 +92,14 @@ func readHead(ctx context.Context, q interface {
 	return h, err
 }
 
-// Head returns the account's log head as seen inside this transaction.
-func (a *AccountTx) Head() (Head, error) { return readHead(a.w.ctx, a.w.tx, a.id) }
+// Head returns the account's log head as seen inside this transaction (a
+// replay base's: its archive's).
+func (a *AccountTx) Head() (Head, error) {
+	if a.IsBase() {
+		return a.ArchiveHead()
+	}
+	return readHead(a.w.ctx, a.w.tx, a.id)
+}
 
 // NextRevision returns the revision this transaction's commit will take, so the
 // caller can put it into receipts and decisions before signing them.
@@ -103,6 +124,9 @@ func (a *AccountTx) AppendCommit(body CommitBody) (Revision, []byte, error) {
 	if a.appended {
 		return Revision{}, nil, ErrSecondCommit
 	}
+	if err := a.fence(); err != nil {
+		return Revision{}, nil, err
+	}
 	ctx, tx := a.w.ctx, a.w.tx
 	h, err := a.Head()
 	if err != nil {
@@ -125,11 +149,19 @@ func (a *AccountTx) AppendCommit(body CommitBody) (Revision, []byte, error) {
 	if err != nil {
 		return Revision{}, nil, err
 	}
+	now := a.w.nowMillis()
 	if _, err := tx.ExecContext(ctx, "INSERT INTO log_commits (account_id, seq, epoch, digest, commit_json, committed_at) VALUES (?, ?, ?, ?, ?, ?)",
-		a.id, rev.Seq, rev.Epoch, digest, canonical, a.w.nowMillis()); err != nil {
+		a.id, rev.Seq, rev.Epoch, digest, canonical, now); err != nil {
+		return Revision{}, nil, err
+	}
+	// The commit's seal, in its transaction (PROTOCOL §17.12).
+	if err := a.writeSeal(h.LogID, rev, h.Digest, digest, now, body); err != nil {
 		return Revision{}, nil, err
 	}
 	if err := call(a.w.store.hooks.afterLogInsert); err != nil {
+		return Revision{}, nil, err
+	}
+	if err := a.notePositions(rev.Seq, body.Records); err != nil {
 		return Revision{}, nil, err
 	}
 	res, err := tx.ExecContext(ctx, "UPDATE account_logs SET head_seq = ?, head_digest = ? WHERE account_id = ? AND head_seq = ?",
@@ -192,6 +224,11 @@ func (s *Store) VerifyChain(ctx context.Context, accountID string) error {
 		}
 		prev := contract.GenesisDigest
 		var seq int64
+		if cs, _, err := acct.CompactionState(); err != nil {
+			return err
+		} else if cs.FloorSeq > 0 {
+			prev, seq = cs.FloorDigest, cs.FloorSeq-1 // the log starts at its floor (PROTOCOL §17.5)
+		}
 		for {
 			page, err := acct.Commits(seq, h.Seq, 500)
 			if err != nil {
@@ -248,6 +285,10 @@ func (s *Store) checkHeads(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		compacting, err := hasTable(ctx, r.tx, "compaction_state") // a database at an earlier schema has none
+		if err != nil {
+			return err
+		}
 		for _, id := range ids {
 			h, err := r.Account(id).Head()
 			if err != nil {
@@ -258,10 +299,21 @@ func (s *Store) checkHeads(ctx context.Context) error {
 				Scan(&count, &minSeq, &maxSeq); err != nil {
 				return err
 			}
-			if count != h.Seq || maxSeq != h.Seq || (count > 0 && minSeq != 1) {
+			// A compacted account's log starts at its floor (PROTOCOL §17.5).
+			var cs CompactionState
+			if compacting {
+				if cs, _, err = compactionState(ctx, r.tx, id); err != nil {
+					return err
+				}
+			}
+			first := max(cs.FloorSeq, 1)
+			if count != h.Seq-first+1 || (count > 0 && (maxSeq != h.Seq || minSeq != first)) {
 				return fmt.Errorf("%w: account %s head %d, commits %d (%d..%d)", ErrIntegrity, id, h.Seq, count, minSeq, maxSeq)
 			}
 			want := contract.GenesisDigest
+			if count == 0 && cs.FloorSeq > 0 {
+				want = cs.FloorDigest
+			}
 			if count > 0 {
 				if err := r.tx.QueryRowContext(ctx, "SELECT digest FROM log_commits WHERE account_id = ? AND seq = ?", id, maxSeq).Scan(&want); err != nil {
 					return err

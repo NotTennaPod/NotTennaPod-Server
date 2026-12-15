@@ -5,7 +5,7 @@
 ARG ALPINE_VERSION=3.24
 # The NotTennaPod-Web commit embedded in the image: bumped deliberately, in a
 # Server commit, after the pairing is tested.
-ARG WEB_COMMIT=0c538d520c2b0fb509cae17c24b4590129f76fec
+ARG WEB_COMMIT=3a243ba9960612a35650c77dc090e8a1007e5403
 
 # Web source: the pinned commit. While the repository is private, BuildKit
 # fetches it with the pre-defined GIT_AUTH_TOKEN build secret (`make docker`

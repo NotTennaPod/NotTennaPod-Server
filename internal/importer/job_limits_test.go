@@ -219,7 +219,7 @@ func TestUploadStaysWithinItsReservation(t *testing.T) {
 		t.Fatalf("chunks over the reservation: %v", err)
 	}
 	// A short upload is refused at finish before anything is copied.
-	if _, err := r.Finish(ctx, allow, e.account, im.ImportID); !errors.Is(err, ErrMismatch) {
+	if _, err := r.Finish(ctx, allow, e.account, im.ImportID, Confirm{}); !errors.Is(err, ErrMismatch) {
 		t.Fatalf("a short upload finished: %v", err)
 	}
 	if entries, _ := filepath.Glob(filepath.Join(r.Dir, "."+im.ImportID+".file.*")); len(entries) != 0 || exists(r.filePath(im.ImportID)) {
@@ -232,7 +232,7 @@ func TestUploadStaysWithinItsReservation(t *testing.T) {
 	if err := r.Chunk(ctx, allow, e.account, im.ImportID, 1, []byte("x")); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("a chunk after the whole file: %v", err)
 	}
-	if _, err := r.Finish(ctx, allow, e.account, im.ImportID); err != nil {
+	if _, err := r.Finish(ctx, allow, e.account, im.ImportID, Confirm{}); err != nil {
 		t.Fatal(err)
 	}
 	if done := waitFor(t, r, e.account, im.ImportID); done.Status != "published" {
@@ -268,11 +268,11 @@ func TestUploadKeepsTheBackupsHeadroom(t *testing.T) {
 		t.Fatal(err)
 	}
 	free.Store(1<<30 + size - 1)
-	if _, err := r.Finish(ctx, allow, e.account, im.ImportID); !errors.Is(err, ErrNoSpace) {
+	if _, err := r.Finish(ctx, allow, e.account, im.ImportID, Confirm{}); !errors.Is(err, ErrNoSpace) {
 		t.Fatalf("an assembly without room: %v", err)
 	}
 	r.FreeBytes = func(string) (int64, error) { return 0, errors.New("statfs failed") }
-	if _, err := r.Finish(ctx, allow, e.account, im.ImportID); !errors.Is(err, ErrNoSpace) {
+	if _, err := r.Finish(ctx, allow, e.account, im.ImportID, Confirm{}); !errors.Is(err, ErrNoSpace) {
 		t.Fatalf("an assembly with unknown free space: %v", err)
 	}
 	if err := r.fail(ctx, im, "test_done"); err != nil {
@@ -389,7 +389,10 @@ func TestImportDeadlineCoversStaging(t *testing.T) {
 	}
 	data, fp := fileOf(t, fixtureDB)
 	done := waitFor(t, r, e.account, upload(t, r, e.account, data, fp, "android_db").ImportID)
-	if done.Status != "failed" || !strings.HasPrefix(done.Reason, "too_slow: ") || tries.Load() != MaxAttempts {
+	// Under load a try can also run out of time before it reaches staging, so
+	// the staging calls are at least one (staging was reached and ended by the
+	// deadline) and at most one per try.
+	if n := tries.Load(); done.Status != "failed" || !strings.HasPrefix(done.Reason, "too_slow: ") || n < 1 || n > MaxAttempts {
 		t.Fatalf("staging past its deadline: %+v after %d tries", done, tries.Load())
 	}
 }

@@ -76,6 +76,10 @@ type Config struct {
 	// free-space guard).
 	Verify func(ctx context.Context, path string) error
 	Logger *slog.Logger
+	// AfterDaily, when set, runs after each daily backup is published: the
+	// daily history step (PROTOCOL §17.13: the replay bases move after the
+	// backup that bounds F).
+	AfterDaily func(ctx context.Context)
 }
 
 // State is the persisted schedule.
@@ -90,6 +94,12 @@ type State struct {
 	RetryAt      int64  `json:"retry_at"`      // ms: not before this after a failure
 	WriteCheck   string `json:"write_check"`   // "ok" or why the folder cannot be written
 	WriteChecked int64  `json:"write_checked"` // ms
+	// An anchor backup asked for after an import (PROTOCOL §17.15): AnchorDue
+	// is when (0: none due); a failed one is retried with the next daily
+	// backup, and AnchorError says why it failed.
+	AnchorDue   int64  `json:"anchor_due,omitempty"`
+	AnchorError string `json:"anchor_error,omitempty"`
+	LastAnchor  string `json:"last_anchor,omitempty"` // the last anchor backup's folder
 }
 
 // Status is what the service page shows.
@@ -360,8 +370,57 @@ func (s *Scheduler) checkWritable() {
 	}
 }
 
-// check takes the day's backup when it is due (once, however many days were missed).
+// RequestAnchor asks for an anchor backup (PROTOCOL §17.15): after every
+// import and Replace publication, an on-demand backup of kind anchor, taken
+// at the next check and, if it fails, retried with the daily schedule.
+func (s *Scheduler) RequestAnchor() {
+	s.mu.Lock()
+	s.state.AnchorDue, s.state.AnchorError = s.cfg.Clock.Now().UnixMilli(), ""
+	_ = s.save()
+	s.mu.Unlock()
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+// check takes the day's backup when it is due (once, however many days were
+// missed), and an anchor backup asked for since.
 func (s *Scheduler) check(ctx context.Context) {
+	daily, published := s.checkDaily(ctx)
+	if published && s.cfg.AfterDaily != nil {
+		s.cfg.AfterDaily(ctx)
+	}
+	s.mu.Lock()
+	anchor := s.state.AnchorDue != 0 && !s.running && (s.state.AnchorError == "" || daily)
+	if anchor {
+		s.running = true
+	}
+	s.mu.Unlock()
+	if !anchor {
+		return
+	}
+	info, err := Run(ctx, s.store, s.cfg.BackupDir, func(taken time.Time) (string, error) { return storage.BackupName(s.cfg.BackupDir, taken) },
+		Guard{Free: s.cfg.FreeBytes, MaxRun: maxRun, Every: s.cfg.Watch, Kind: storage.BackupAnchor})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.running = false
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return // stopping: the anchor stays due
+	case err != nil:
+		s.state.AnchorError = err.Error()
+		s.log.Error("backups: the anchor backup after an import failed; it is retried with the daily backup", "error", err)
+	default:
+		s.state.AnchorDue, s.state.AnchorError, s.state.LastAnchor = 0, "", filepath.Base(info.Path)
+		s.log.Info("backups: anchor backup published", "file", info.Path, "bytes", info.Size)
+	}
+	_ = s.save()
+}
+
+// checkDaily takes the day's backup when it is due; it reports whether it
+// tried one, and whether it published it.
+func (s *Scheduler) checkDaily(ctx context.Context) (tried, published bool) {
 	now := s.cfg.Clock.Now()
 	s.mu.Lock()
 	if s.reconcile(now) {
@@ -374,7 +433,7 @@ func (s *Scheduler) check(ctx context.Context) {
 	}
 	s.mu.Unlock()
 	if !due {
-		return
+		return false, false
 	}
 	info, err := s.backup(ctx)
 	s.mu.Lock()
@@ -383,7 +442,7 @@ func (s *Scheduler) check(ctx context.Context) {
 	end := s.cfg.Clock.Now()
 	if err != nil {
 		if ctx.Err() != nil {
-			return // stopping: the backup is retried at the next start
+			return true, false // stopping: the backup is retried at the next start
 		}
 		s.state.Failures++
 		back := minBack << min(s.state.Failures-1, 10)
@@ -391,7 +450,7 @@ func (s *Scheduler) check(ctx context.Context) {
 		s.state.LastError = err.Error()
 		s.log.Error("backups: the daily backup failed; older backups are kept", "error", err, "retry_in", min(back, maxBack))
 		_ = s.save()
-		return
+		return true, false
 	}
 	s.state.Failures, s.state.RetryAt, s.state.LastError = 0, 0, ""
 	s.state.LastSuccess, s.state.LastFile, s.state.LastSize = info.TakenAt, filepath.Base(info.Path), info.Size
@@ -406,11 +465,19 @@ func (s *Scheduler) check(ctx context.Context) {
 	if err := s.prune(); err != nil {
 		s.log.Warn("backups: pruning old backups failed", "error", err)
 	}
+	return true, true
 }
 
-// dailyName is a daily backup's name: compressed (.db.gz), or .db from
-// earlier versions; retention counts both.
-var dailyName = regexp.MustCompile(`^nottennapod-daily-(\d{6,})-(\d{8}-\d{6})\.db(\.gz)?$`)
+// Manifests are the retained backup folders' verified manifests, daily and
+// on-demand (anchors among them), oldest first (PROTOCOL §17.6: F is
+// computed from their recorded heads).
+func (s *Scheduler) Manifests(ctx context.Context, store *storage.Store) []storage.Manifest {
+	return store.BackupManifests(ctx, s.dailyDir(), s.cfg.BackupDir)
+}
+
+// dailyName is a daily backup's name: a folder (PROTOCOL §17.15), or a
+// .db.gz or .db file from earlier versions; retention counts each as one.
+var dailyName = regexp.MustCompile(`^nottennapod-daily-(\d{6,})-(\d{8}-\d{6})(\.db(\.gz)?)?$`)
 
 type published struct {
 	name    string
@@ -430,14 +497,11 @@ func (s *Scheduler) list() ([]published, error) {
 	var out []published
 	for _, e := range entries {
 		m := dailyName.FindStringSubmatch(e.Name())
-		if m == nil || !e.Type().IsRegular() {
+		size, ok := backupSize(s.dailyDir(), e)
+		if m == nil || !ok {
 			continue
 		}
 		n, _ := strconv.ParseInt(m[1], 10, 64)
-		var size int64
-		if fi, err := e.Info(); err == nil {
-			size = fi.Size()
-		}
 		out = append(out, published{name: e.Name(), counter: n, size: size})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].counter < out[j].counter })
@@ -464,13 +528,13 @@ func (s *Scheduler) backup(ctx context.Context) (storage.BackupInfo, error) {
 	if entries, err := os.ReadDir(dir); err == nil {
 		for _, e := range entries {
 			if strings.HasPrefix(e.Name(), ".nottennapod-backup-") {
-				os.Remove(filepath.Join(dir, e.Name()))
+				os.RemoveAll(filepath.Join(dir, e.Name()))
 			}
 		}
 	}
 	return Run(ctx, s.store, dir, func(taken time.Time) (string, error) {
-		return filepath.Join(dir, fmt.Sprintf("nottennapod-daily-%06d-%s.db.gz", next, taken.UTC().Format("20060102-150405"))), nil
-	}, Guard{Free: s.cfg.FreeBytes, MaxRun: maxRun, Every: s.cfg.Watch})
+		return filepath.Join(dir, fmt.Sprintf("nottennapod-daily-%06d-%s", next, taken.UTC().Format("20060102-150405"))), nil
+	}, Guard{Free: s.cfg.FreeBytes, MaxRun: maxRun, Every: s.cfg.Watch, Kind: storage.BackupDaily})
 }
 
 // Guard is what keeps a backup's disks safe (PROTOCOL §11.2); zero fields take
@@ -482,6 +546,8 @@ type Guard struct {
 	MaxRun time.Duration
 	// Every is how often a running backup checks both disks (default 1 s).
 	Every time.Duration
+	// Kind is the backup's kind in its manifest (default on-demand).
+	Kind string
 }
 
 func (g Guard) withDefaults() Guard {
@@ -540,7 +606,9 @@ func (g Guard) space(dataDir, dir string) func(writing int64) error {
 func Run(ctx context.Context, store Backuper, dir string, name func(taken time.Time) (string, error), g Guard) (storage.BackupInfo, error) {
 	g = g.withDefaults()
 	space := g.space(store.Dir(), dir)
-	dbSize, headroom := DatabaseSize(store.Dir()), Headroom(store.Dir())
+	// The folder holds the main file and every replay base (PROTOCOL
+	// §17.15): a copy of each, at most, beside the headroom.
+	dbSize, headroom := DatabaseSize(store.Dir())+BasesSize(store.Dir()), Headroom(store.Dir())
 	ctx, cancel := context.WithTimeout(ctx, g.MaxRun)
 	defer cancel()
 	// Watch both disks while copying; a copy that would cross the headroom
@@ -575,7 +643,7 @@ func Run(ctx context.Context, store Backuper, dir string, name func(taken time.T
 		}()
 		return nil
 	}
-	info, err := store.BackupAs(ctx, dir, name, storage.BackupOptions{Start: start, Space: space})
+	info, err := store.BackupAs(ctx, dir, name, storage.BackupOptions{Start: start, Space: space, Kind: g.Kind})
 	cancel()
 	if watch != nil {
 		<-watch
@@ -589,6 +657,32 @@ func Run(ctx context.Context, store Backuper, dir string, name func(taken time.T
 	return info, err
 }
 
+// PreMigration is the server start's pre-migration backup (PROTOCOL
+// §17.1), into backupDir's pre-migration folder (backupDir "" is the
+// default), kept safe as every backup is: the backup's disk must have room
+// for a copy of the database and the headroom before it starts, and both
+// disks their headroom at every write.
+func PreMigration(dataDir, backupDir string, g Guard) storage.OpenOption {
+	if backupDir == "" {
+		backupDir = DefaultDir(dataDir)
+	}
+	g = g.withDefaults()
+	dir := filepath.Join(backupDir, storage.PreMigrationDir)
+	space := g.space(dataDir, dir)
+	start := func() error {
+		// The database and, once it has them, its replay bases (a backup
+		// folder holds both).
+		dbSize, headroom := DatabaseSize(dataDir)+BasesSize(dataDir), Headroom(dataDir)
+		if free, err := g.Free(dir); err != nil {
+			return storage.NoSpace("insufficient_space: cannot tell the free space for backups: %v", err)
+		} else if free < dbSize+headroom {
+			return storage.NoSpace("insufficient_space: %d MB free for the pre-migration backup, %d MB needed", free>>20, (dbSize+headroom)>>20)
+		}
+		return space(0)
+	}
+	return storage.WithPreMigrationBackup(dir, storage.PreMigrationGuard{Start: start, Space: space})
+}
+
 // causedBy is an error with its own words and an underlying cause (errors.Is).
 type causedBy struct {
 	msg   string
@@ -599,8 +693,9 @@ func (e causedBy) Error() string { return e.msg }
 func (e causedBy) Unwrap() error { return e.cause }
 
 // Manual takes an on-demand backup into dir (the admin page's and the
-// backup command's), named nottennapod-<UTC time>-<n>.db.gz and never pruned,
-// through Run with g (zero: statfs and 30 minutes).
+// backup command's), the folder nottennapod-<UTC time>-<n>, never pruned,
+// through Run with g (zero: statfs and 30 minutes; its kind on-demand
+// unless g names another, such as an anchor).
 func Manual(ctx context.Context, store Backuper, dir string, g Guard) (storage.BackupInfo, error) {
 	return Run(ctx, store, dir, func(taken time.Time) (string, error) { return storage.BackupName(dir, taken) }, g)
 }
@@ -624,6 +719,20 @@ func DatabaseSize(dataDir string) int64 {
 	return size
 }
 
+// BasesSize is the replay bases' files in dataDir (PROTOCOL §17.13).
+func BasesSize(dataDir string) int64 {
+	var size int64
+	_ = filepath.WalkDir(filepath.Join(dataDir, "bases"), func(_ string, d os.DirEntry, err error) error {
+		if err == nil {
+			if fi, err := d.Info(); err == nil && fi.Mode().IsRegular() {
+				size += fi.Size()
+			}
+		}
+		return nil
+	})
+	return size
+}
+
 // prune deletes the oldest daily backups beyond Keep, by publication counter.
 func (s *Scheduler) prune() error {
 	list, err := s.list()
@@ -631,7 +740,7 @@ func (s *Scheduler) prune() error {
 		return err
 	}
 	for len(list) > Keep {
-		if err := os.Remove(filepath.Join(s.dailyDir(), list[0].name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := os.RemoveAll(filepath.Join(s.dailyDir(), list[0].name)); err != nil {
 			return err
 		}
 		list = list[1:]
@@ -668,8 +777,9 @@ type Usage struct {
 }
 
 var (
-	manualName     = regexp.MustCompile(`^nottennapod-\d{8}-\d{6}-\d+\.db(\.gz)?$`)
+	manualName     = regexp.MustCompile(`^nottennapod-\d{8}-\d{6}-\d+(\.db(\.gz)?)?$`)
 	preRestoreName = regexp.MustCompile(`^nottennapod\.db\.pre-restore-\d{8}-\d{6}(-\d+)?$`)
+	basesAsideName = regexp.MustCompile(`^bases\.pre-restore-\d{8}-\d{6}(-\d+)?$`)
 )
 
 // GetUsage lists backupDir and dataDir; it reads nothing else, and works
@@ -682,12 +792,11 @@ func GetUsage(backupDir, dataDir string) Usage {
 			return
 		}
 		for _, e := range entries {
-			if !e.Type().IsRegular() || !holds(e.Name()) {
+			size, ok := backupSize(dir, e)
+			if !ok || !holds(e.Name()) {
 				continue
 			}
-			if fi, err := e.Info(); err == nil {
-				to.Bytes += fi.Size()
-			}
+			to.Bytes += size
 			if counts(e.Name()) {
 				to.Count++
 			}
@@ -699,5 +808,38 @@ func GetUsage(backupDir, dataDir string) Usage {
 	add(dataDir, preRestoreName.MatchString, func(name string) bool {
 		return preRestoreName.MatchString(strings.TrimSuffix(strings.TrimSuffix(name, "-wal"), "-shm"))
 	}, &u.PreRestore)
+	// The replay bases a restore or a start set aside (PROTOCOL §17.15): a
+	// copy of their own when no kept database has their name.
+	add(dataDir, func(name string) bool {
+		_, err := os.Lstat(filepath.Join(dataDir, "nottennapod.db.pre-restore-"+strings.TrimPrefix(name, "bases.pre-restore-")))
+		return err != nil
+	}, basesAsideName.MatchString, &u.PreRestore)
 	return u
+}
+
+// backupSize is a kept copy's bytes: a folder's files (PROTOCOL §17.15:
+// disk safety counts every file of a backup folder), or a single file's;
+// false for anything else.
+func backupSize(dir string, e os.DirEntry) (int64, bool) {
+	switch {
+	case e.Type().IsRegular():
+		fi, err := e.Info()
+		if err != nil {
+			return 0, false
+		}
+		return fi.Size(), true
+	case e.IsDir():
+		var n int64
+		err := filepath.WalkDir(filepath.Join(dir, e.Name()), func(_ string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if fi, err := d.Info(); err == nil && fi.Mode().IsRegular() {
+				n += fi.Size()
+			}
+			return nil
+		})
+		return n, err == nil
+	}
+	return 0, false
 }

@@ -1,0 +1,346 @@
+{
+ "cases": [
+  {
+   "key": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+   "members": [],
+   "members_digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+   "output": "1529d5aa79917095aecbfa29c00e3a7c052e07c14f46ef71b952391906fbfc2d",
+   "seal": {
+    "account_id": "11111111-2222-4333-8444-555555555555",
+    "digest": "cac1c01e6770bbc34a555d2fc3e37b4f257b1d80e5fbc8f5f4286513c6f75e1f",
+    "epoch": 1,
+    "key_id": "k1",
+    "log_id": "6c000000-0000-4000-8000-000000000001",
+    "member_count": 0,
+    "prev_digest": "48c5e7b374d06f1c49cd7be1f4ba7a5ec3075bf1b29ee4c2e4fc3eaa601a1019",
+    "seq": 7,
+    "time": 1760000520000
+   }
+  },
+  {
+   "key": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+   "members": [
+    {
+     "id": "aa000000-0000-4000-8000-000000000001",
+     "kind": "fact",
+     "version": "c024d32328f14391311ad16c215111a9"
+    }
+   ],
+   "members_digest": "f17082b5bd9f8bafc301d82543f7f00cb14153a19f43d4c289b0dbb434cd7bd8",
+   "output": "39ee1aba911d2d16557ee8d0bac8769b37b5cbd76bc164c18ce87e516421516f",
+   "seal": {
+    "account_id": "11111111-2222-4333-8444-555555555555",
+    "digest": "c7fe8a448a582498c89d1772161053d13159e40fd737dce8d18bc0722d2f0f17",
+    "epoch": 1,
+    "key_id": "k1",
+    "log_id": "6c000000-0000-4000-8000-000000000001",
+    "member_count": 1,
+    "prev_digest": "54f958c2511f15f82dc4f8c9e43df1830e76f114597891cd9fa643d446e1d2b6",
+    "seq": 41,
+    "time": 1760002560000
+   }
+  },
+  {
+   "key": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+   "members": [
+    {
+     "id": "de000000-0000-4000-8000-000000000005",
+     "kind": "decision",
+     "version": "b23729b69a26785e719999f8bbaad6de"
+    },
+    {
+     "id": "de000000-0000-4000-8000-000000000006",
+     "kind": "decision",
+     "version": "cb4f6ec5f792db04ab50f5a20d6005f0"
+    },
+    {
+     "id": "aa000000-0000-4000-8000-000000000001",
+     "kind": "fact",
+     "version": "c024d32328f14391311ad16c215111a9"
+    },
+    {
+     "id": "aa000000-0000-4000-8000-000000000002",
+     "kind": "fact",
+     "version": "f6dc50ebc2419edf499571e4c79c41b1"
+    },
+    {
+     "id": "aa000000-0000-4000-8000-000000000003",
+     "kind": "fact",
+     "version": "1aba7d63d79182297aaed12f591cb814"
+    },
+    {
+     "id": "aa000000-0000-4000-8000-000000000004",
+     "kind": "fact",
+     "version": "0072dad0c2ee70a8798e3481384c3938"
+    }
+   ],
+   "members_digest": "3ce287d91b94af88bd1288752ffc1e104510d1b7b1472c27bffd88053a939b50",
+   "output": "77c4c0304f4576986e42d483f74a998e71f88f66693fef212dc7135438d18541",
+   "seal": {
+    "account_id": "11111111-2222-4333-8444-555555555555",
+    "digest": "9907298fb944960c549d28edae1f38aab62983a0e8b418127d00786a6c9211f8",
+    "epoch": 1,
+    "key_id": "k1",
+    "log_id": "6c000000-0000-4000-8000-000000000001",
+    "member_count": 6,
+    "prev_digest": "9c9a4bbec1a2c890a4b0c1f3479f18ae78a501e2aaf47693ee838bd8cbaf9003",
+    "seq": 44,
+    "time": 1760002740000
+   }
+  },
+  {
+   "key": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5aa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+   "members": [
+    {
+     "id": "de000000-0000-4000-8000-000000000005",
+     "kind": "decision",
+     "version": "b23729b69a26785e719999f8bbaad6de"
+    },
+    {
+     "id": "aa000000-0000-4000-8000-000000000002",
+     "kind": "fact",
+     "version": "f6dc50ebc2419edf499571e4c79c41b1"
+    },
+    {
+     "id": "aa000000-0000-4000-8000-000000000003",
+     "kind": "fact",
+     "version": "1aba7d63d79182297aaed12f591cb814"
+    }
+   ],
+   "members_digest": "c989c8c029d7da71b325dc69504040038815b1d7f06f72c28318b25f0d2b545e",
+   "output": "f8d2dd02defa3616e023095eb5e71b5d0f0bc7c767b8fcad3da2490590de9424",
+   "seal": {
+    "account_id": "0a0b0c0d-0e0f-4011-8213-141516171819",
+    "digest": "cdf304490e79c4ec0e8b8005d17d06aa23cc248d54f9226504165766b67a6090",
+    "epoch": 2,
+    "key_id": "k2",
+    "log_id": "6c000000-0000-4000-8000-000000000002",
+    "member_count": 3,
+    "prev_digest": "b11c7100a7b2abe92621244f5413598405f00a19aa770b26cb473252ea9a3902",
+    "seq": 301,
+    "time": 1760018160000
+   }
+  },
+  {
+   "description": "members out of order",
+   "error": true,
+   "key": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+   "members": [
+    {
+     "id": "de000000-0000-4000-8000-000000000006",
+     "kind": "decision",
+     "version": "cb4f6ec5f792db04ab50f5a20d6005f0"
+    },
+    {
+     "id": "de000000-0000-4000-8000-000000000005",
+     "kind": "decision",
+     "version": "b23729b69a26785e719999f8bbaad6de"
+    },
+    {
+     "id": "aa000000-0000-4000-8000-000000000001",
+     "kind": "fact",
+     "version": "c024d32328f14391311ad16c215111a9"
+    },
+    {
+     "id": "aa000000-0000-4000-8000-000000000002",
+     "kind": "fact",
+     "version": "f6dc50ebc2419edf499571e4c79c41b1"
+    },
+    {
+     "id": "aa000000-0000-4000-8000-000000000003",
+     "kind": "fact",
+     "version": "1aba7d63d79182297aaed12f591cb814"
+    },
+    {
+     "id": "aa000000-0000-4000-8000-000000000004",
+     "kind": "fact",
+     "version": "0072dad0c2ee70a8798e3481384c3938"
+    }
+   ],
+   "seal": {
+    "account_id": "11111111-2222-4333-8444-555555555555",
+    "digest": "9907298fb944960c549d28edae1f38aab62983a0e8b418127d00786a6c9211f8",
+    "epoch": 1,
+    "key_id": "k1",
+    "log_id": "6c000000-0000-4000-8000-000000000001",
+    "member_count": 6,
+    "prev_digest": "9c9a4bbec1a2c890a4b0c1f3479f18ae78a501e2aaf47693ee838bd8cbaf9003",
+    "seq": 44,
+    "time": 1760002740000
+   }
+  },
+  {
+   "description": "a fact listed before a decision",
+   "error": true,
+   "key": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+   "members": [
+    {
+     "id": "aa000000-0000-4000-8000-000000000001",
+     "kind": "fact",
+     "version": "c024d32328f14391311ad16c215111a9"
+    },
+    {
+     "id": "aa000000-0000-4000-8000-000000000002",
+     "kind": "fact",
+     "version": "f6dc50ebc2419edf499571e4c79c41b1"
+    },
+    {
+     "id": "aa000000-0000-4000-8000-000000000003",
+     "kind": "fact",
+     "version": "1aba7d63d79182297aaed12f591cb814"
+    },
+    {
+     "id": "aa000000-0000-4000-8000-000000000004",
+     "kind": "fact",
+     "version": "0072dad0c2ee70a8798e3481384c3938"
+    },
+    {
+     "id": "de000000-0000-4000-8000-000000000005",
+     "kind": "decision",
+     "version": "b23729b69a26785e719999f8bbaad6de"
+    },
+    {
+     "id": "de000000-0000-4000-8000-000000000006",
+     "kind": "decision",
+     "version": "cb4f6ec5f792db04ab50f5a20d6005f0"
+    }
+   ],
+   "seal": {
+    "account_id": "11111111-2222-4333-8444-555555555555",
+    "digest": "9907298fb944960c549d28edae1f38aab62983a0e8b418127d00786a6c9211f8",
+    "epoch": 1,
+    "key_id": "k1",
+    "log_id": "6c000000-0000-4000-8000-000000000001",
+    "member_count": 6,
+    "prev_digest": "9c9a4bbec1a2c890a4b0c1f3479f18ae78a501e2aaf47693ee838bd8cbaf9003",
+    "seq": 44,
+    "time": 1760002740000
+   }
+  },
+  {
+   "description": "a repeated member",
+   "error": true,
+   "key": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+   "members": [
+    {
+     "id": "de000000-0000-4000-8000-000000000005",
+     "kind": "decision",
+     "version": "b23729b69a26785e719999f8bbaad6de"
+    },
+    {
+     "id": "de000000-0000-4000-8000-000000000005",
+     "kind": "decision",
+     "version": "b23729b69a26785e719999f8bbaad6de"
+    },
+    {
+     "id": "de000000-0000-4000-8000-000000000006",
+     "kind": "decision",
+     "version": "cb4f6ec5f792db04ab50f5a20d6005f0"
+    },
+    {
+     "id": "aa000000-0000-4000-8000-000000000001",
+     "kind": "fact",
+     "version": "c024d32328f14391311ad16c215111a9"
+    },
+    {
+     "id": "aa000000-0000-4000-8000-000000000002",
+     "kind": "fact",
+     "version": "f6dc50ebc2419edf499571e4c79c41b1"
+    },
+    {
+     "id": "aa000000-0000-4000-8000-000000000003",
+     "kind": "fact",
+     "version": "1aba7d63d79182297aaed12f591cb814"
+    },
+    {
+     "id": "aa000000-0000-4000-8000-000000000004",
+     "kind": "fact",
+     "version": "0072dad0c2ee70a8798e3481384c3938"
+    }
+   ],
+   "seal": {
+    "account_id": "11111111-2222-4333-8444-555555555555",
+    "digest": "9907298fb944960c549d28edae1f38aab62983a0e8b418127d00786a6c9211f8",
+    "epoch": 1,
+    "key_id": "k1",
+    "log_id": "6c000000-0000-4000-8000-000000000001",
+    "member_count": 7,
+    "prev_digest": "9c9a4bbec1a2c890a4b0c1f3479f18ae78a501e2aaf47693ee838bd8cbaf9003",
+    "seq": 44,
+    "time": 1760002740000
+   }
+  },
+  {
+   "description": "an unknown kind",
+   "error": true,
+   "key": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+   "members": [
+    {
+     "id": "de000000-0000-4000-8000-000000000005",
+     "kind": "record",
+     "version": "b23729b69a26785e719999f8bbaad6de"
+    }
+   ],
+   "seal": {
+    "account_id": "11111111-2222-4333-8444-555555555555",
+    "digest": "9907298fb944960c549d28edae1f38aab62983a0e8b418127d00786a6c9211f8",
+    "epoch": 1,
+    "key_id": "k1",
+    "log_id": "6c000000-0000-4000-8000-000000000001",
+    "member_count": 1,
+    "prev_digest": "9c9a4bbec1a2c890a4b0c1f3479f18ae78a501e2aaf47693ee838bd8cbaf9003",
+    "seq": 44,
+    "time": 1760002740000
+   }
+  },
+  {
+   "description": "member_count is not the members' number",
+   "error": true,
+   "key": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+   "members": [
+    {
+     "id": "de000000-0000-4000-8000-000000000005",
+     "kind": "decision",
+     "version": "b23729b69a26785e719999f8bbaad6de"
+    },
+    {
+     "id": "de000000-0000-4000-8000-000000000006",
+     "kind": "decision",
+     "version": "cb4f6ec5f792db04ab50f5a20d6005f0"
+    },
+    {
+     "id": "aa000000-0000-4000-8000-000000000001",
+     "kind": "fact",
+     "version": "c024d32328f14391311ad16c215111a9"
+    },
+    {
+     "id": "aa000000-0000-4000-8000-000000000002",
+     "kind": "fact",
+     "version": "f6dc50ebc2419edf499571e4c79c41b1"
+    },
+    {
+     "id": "aa000000-0000-4000-8000-000000000003",
+     "kind": "fact",
+     "version": "1aba7d63d79182297aaed12f591cb814"
+    },
+    {
+     "id": "aa000000-0000-4000-8000-000000000004",
+     "kind": "fact",
+     "version": "0072dad0c2ee70a8798e3481384c3938"
+    }
+   ],
+   "seal": {
+    "account_id": "11111111-2222-4333-8444-555555555555",
+    "digest": "9907298fb944960c549d28edae1f38aab62983a0e8b418127d00786a6c9211f8",
+    "epoch": 1,
+    "key_id": "k1",
+    "log_id": "6c000000-0000-4000-8000-000000000001",
+    "member_count": 5,
+    "prev_digest": "9c9a4bbec1a2c890a4b0c1f3479f18ae78a501e2aaf47693ee838bd8cbaf9003",
+    "seq": 44,
+    "time": 1760002740000
+   }
+  }
+ ],
+ "suite": "seal"
+}

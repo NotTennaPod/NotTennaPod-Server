@@ -1,0 +1,12 @@
+{
+ "commit": "4e1340b9df68e6b7922c9144d9d4ff42358ff56c",
+ "description": "Unchanged copies of NotTennaPod-iOS TestSupport/BackupChecker (compare_libraries.py and what it needs), the checker that compares two Android database exports as one library. selftest_export.py checks these hashes; a new copy replaces every file and this record together.",
+ "path": "TestSupport/BackupChecker",
+ "repository": "NotTennaPod-iOS",
+ "sha256": {
+  "android_tie_order.json": "331ada6f0df01b30a6e07224242004ddec9414d6af380653577aae13f09c8b8c",
+  "compare_libraries.py": "f6f3461caa7887763400aa2b813c890b0a92ddd26cac174d2490ba93092102eb",
+  "compare_roundtrip.py": "6413d40b36a280c5e99dc280447159023910c53edb7ed4fd6dfc95d1bc23f0f6",
+  "normalize.py": "e3a1cd8ef585719cba3b127f6a8a2297993f416108292b86a89dab81898d4c22"
+ }
+}

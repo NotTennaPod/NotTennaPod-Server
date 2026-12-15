@@ -156,6 +156,26 @@ func pushed(t testing.TB, r *response) pushReply {
 	return out
 }
 
+// An empty push, the check a client sends before a large body (PROTOCOL
+// §17.20), answers its results as an empty list, never null: a client reading
+// the list as a list would fail on null and retry for good.
+func TestEmptyPushAnswersAnEmptyList(t *testing.T) {
+	e := newEnv(t, withReads(t))
+	e.setupAdmin("owner", "correct horse battery")
+	p := e.phoneOf("owner", "correct horse battery")
+	r := p.push()
+	if r.status != http.StatusOK {
+		t.Fatalf("push: %d %s", r.status, r.raw)
+	}
+	var out map[string]json.RawMessage
+	if err := json.Unmarshal(r.raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	if string(out["results"]) != "[]" {
+		t.Fatalf("results = %s, want []", out["results"])
+	}
+}
+
 func (p *phone) statuses(r *response) []string {
 	p.e.t.Helper()
 	var out []string
@@ -563,7 +583,7 @@ func TestSyncBounds(t *testing.T) {
 	_, rootID := e.setupAdmin("root", "root-password-1")
 	info := e.do(http.MethodGet, "/v1/info", nil).must(200)
 	var advertised struct {
-		Bounds map[string]json.Number `json:"bounds"`
+		Bounds map[string]any `json:"bounds"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(info.raw))
 	dec.UseNumber()

@@ -43,7 +43,7 @@ func newKeyEnv(t *testing.T) (*env, *keyHooks) {
 	t.Helper()
 	h := &keyHooks{}
 	var e *env
-	e = newEnv(t, func(c *Config) {
+	e = newFreshEnv(t, func(c *Config) {
 		c.afterPasswordVerify = func() { h.verified.Add(1); e.afterVerify.run() }
 		c.beforeKeyPassword = h.before.run
 		c.duringKeySeal = func() { h.sealed.Add(1); h.during.run() }
@@ -151,7 +151,10 @@ func TestKeyExportRevalidatesAfterPasswordAndSealing(t *testing.T) {
 		{"password reset", http.StatusUnauthorized, "unauthorized", func(e *env, admin, adminID, other string) {
 			e.resetPassword(other, adminID, "a reset password").must(http.StatusOK)
 		}},
-		{"password changed in this session", http.StatusBadRequest, "password_incorrect", func(e *env, admin, adminID, other string) {
+		// The change replaces the session the export is made with (its
+		// claims carry the credentials version, PROTOCOL §17.15): the export
+		// is refused as that session's.
+		{"password changed in this session", http.StatusUnauthorized, "unauthorized", func(e *env, admin, adminID, other string) {
 			e.do(http.MethodPost, "/v1/account/password", map[string]any{"current": keyPassword, "new": "a changed password"},
 				browser(admin)).must(http.StatusOK)
 		}},

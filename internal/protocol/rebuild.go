@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
@@ -62,6 +62,12 @@ type RebuildReport struct {
 	// the publication when staged).
 	Staged bool
 	Locked time.Duration
+	// Written counts the rows a staged derivation's publication wrote into
+	// the main file (in place: not counted).
+	Written int
+	// JoinedAnyway are the facts the end of the replay joined although their
+	// causal past never completed (PROTOCOL §17.14).
+	JoinedAnyway []string
 }
 
 // Errors from Rebuild; the account is unchanged and the report says why.
@@ -80,15 +86,10 @@ var (
 func (s *Service) Rebuild(ctx context.Context, accountID string) (RebuildReport, error) {
 	started := time.Now()
 	var report RebuildReport
-	if staged, locked, err := s.staged(ctx, accountID, nil, func(ss *Service) error {
-		var err error
-		report, err = ss.Rebuild(ctx, accountID)
-		return err
-	}); staged {
-		report.Duration, report.Locked, report.Staged = time.Since(started), locked, true
+	if staged, err := s.rebuildsStaged(ctx, accountID); err != nil {
 		return report, err
-	} else if err != nil {
-		return report, err
+	} else if staged {
+		return s.rebuildStaged(ctx, accountID)
 	}
 	keys, err := s.Store.ReceiptKeys(ctx)
 	if err != nil || len(keys) == 0 {
@@ -100,11 +101,6 @@ func (s *Service) Rebuild(ctx context.Context, accountID string) (RebuildReport,
 		report = RebuildReport{}
 		finished = nil
 		acct := tx.Account(accountID)
-		if reserved, err := acct.ImportReserved(); err != nil {
-			return err
-		} else if reserved {
-			return &Error{Status: 503, Code: "server_busy", Message: "This account's library is being imported.", RetryAfter: 30 * time.Second}
-		}
 		done := s.beginRebuild(accountID)
 		defer done()
 		// An archive recovery joined entries to is rebuilt as recovery does:
@@ -131,49 +127,8 @@ func (s *Service) Rebuild(ctx context.Context, accountID string) (RebuildReport,
 		case !complete || len(report.Mismatches) > 0 || report.LostRows > 0:
 			return ErrRebuildMismatch
 		}
-		// The publication rule: a layout if the rebuilt replay's order is not
-		// what the published keys give (PROTOCOL §7.6: "after a rebuild,
-		// the publication rule runs").
-		namespace, err := acct.Namespace()
-		if err != nil {
+		if err := s.publishRebuild(acct, accountID, &report, b); err != nil {
 			return err
-		}
-		rev, err := acct.NextRevision()
-		if err != nil {
-			return err
-		}
-		if err := s.publishQueue(&ApplyContext{Account: acct, AccountID: accountID, Namespace: namespace, Revision: rev, commit: b}, false, true); err != nil {
-			return err
-		}
-		if len(b.records) > 0 {
-			merged := map[[3]string]Record{}
-			for _, rec := range report.Changed {
-				merged[rec.Key()] = rec
-			}
-			for k, rec := range b.records {
-				merged[k] = rec
-			}
-			report.Changed = report.Changed[:0]
-			for _, rec := range merged {
-				report.Changed = append(report.Changed, rec)
-			}
-			sort.Slice(report.Changed, func(i, j int) bool {
-				a, b := report.Changed[i].Key(), report.Changed[j].Key()
-				return slices.Compare(a[:], b[:]) < 0
-			})
-		}
-		if len(report.Changed) > 0 || len(b.decisions) > 0 {
-			var body storage.CommitBody
-			for _, d := range b.body().Decisions {
-				body.Decisions = append(body.Decisions, d)
-			}
-			for _, rec := range report.Changed {
-				body.Records = append(body.Records, rec.Object())
-			}
-			if _, _, err := acct.AppendCommit(body); err != nil {
-				return err
-			}
-			report.Committed = true
 		}
 		if head, err = acct.Head(); err != nil {
 			return err
@@ -192,6 +147,76 @@ func (s *Service) Rebuild(ctx context.Context, accountID string) (RebuildReport,
 		s.Store.CheckpointWAL(ctx, "rebuild")
 	}
 	return report, err
+}
+
+// rebuildsStaged reports whether Rebuild derives the account staged: a
+// compacted history cannot be replayed in place (its bodies before F are
+// gone), so it derives from its replay base (PROTOCOL §17.14). Any other
+// account is replayed in place, whole: the oracle every derivation is
+// checked against.
+func (s *Service) rebuildsStaged(ctx context.Context, accountID string) (bool, error) {
+	staged := false
+	err := s.Store.Write(ctx, func(tx *storage.WriteTx) error {
+		var err error
+		staged, err = tx.Account(accountID).HasCompactedBodies()
+		return err
+	})
+	return staged, err
+}
+
+// rebuildStaged is Rebuild by a staged derivation from the replay base.
+func (s *Service) rebuildStaged(ctx context.Context, accountID string) (RebuildReport, error) {
+	return s.rebuildFromBase(ctx, accountID, derivationOptions{})
+}
+
+// publishRebuild runs the publication rule after a rebuild (a layout if the
+// rebuilt replay's order is not what the published keys give: PROTOCOL
+// §7.6, "after a rebuild, the publication rule runs") and publishes the
+// records that differ and the decisions made in one commit (none when
+// nothing differs).
+func (s *Service) publishRebuild(acct *storage.AccountTx, accountID string, report *RebuildReport, b *commitBuilder) error {
+	namespace, err := acct.Namespace()
+	if err != nil {
+		return err
+	}
+	rev, err := acct.NextRevision()
+	if err != nil {
+		return err
+	}
+	if err := s.publishQueue(&ApplyContext{Account: acct, AccountID: accountID, Namespace: namespace, Revision: rev, commit: b}, false, true); err != nil {
+		return err
+	}
+	if len(b.records) > 0 {
+		merged := map[[3]string]Record{}
+		for _, rec := range report.Changed {
+			merged[rec.Key()] = rec
+		}
+		for k, rec := range b.records {
+			merged[k] = rec
+		}
+		report.Changed = report.Changed[:0]
+		for _, rec := range merged {
+			report.Changed = append(report.Changed, rec)
+		}
+		sort.Slice(report.Changed, func(i, j int) bool {
+			a, b := report.Changed[i].Key(), report.Changed[j].Key()
+			return slices.Compare(a[:], b[:]) < 0
+		})
+	}
+	if len(report.Changed) > 0 || len(b.decisions) > 0 {
+		var body storage.CommitBody
+		for _, d := range b.body().Decisions {
+			body.Decisions = append(body.Decisions, d)
+		}
+		for _, rec := range report.Changed {
+			body.Records = append(body.Records, rec.Object())
+		}
+		if _, _, err := acct.AppendCommit(body); err != nil {
+			return err
+		}
+		report.Committed = true
+	}
+	return nil
 }
 
 // rebuildAccount clears the account's derived state and replays its archive
@@ -250,77 +275,7 @@ func (s *Service) rebuildAccount(acct *storage.AccountTx, accountID string, reco
 	}
 	// What the replay held back for good (storage/heldback.go): a push that
 	// creates it derives the account again.
-	return complete, acct.NoteHeldBack()
-}
-
-// rebuildSince derives a recovered account again from its rewind window's
-// base (storage.RewindToBase, PROTOCOL §6.11): the derived state is rewound
-// to what the restored database held, which is the replay of the archive up
-// to the base, and only the archive after the base (every entry lost or made
-// since the restore) is replayed, in recovery mode, as rebuildAccount
-// replays it; then the scopes whose contributions changed since the base are
-// refolded, the queue is published in full, and report.Changed is set to
-// the records that differ from the published ones. The caller has checked
-// that nothing it joined is at or before the base.
-func (s *Service) rebuildSince(acct *storage.AccountTx, accountID string, base storage.Revision, report *RebuildReport, b *commitBuilder) error {
-	acct.Uninterruptible()
-	namespace, err := acct.Namespace()
-	if err != nil {
-		return err
-	}
-	r := &rebuilder{s: s, acct: acct, accountID: accountID, namespace: namespace, report: report, recovery: true}
-	// A rewind that cannot set every row back (a constraint the restored
-	// rows and today's no longer satisfy together) changes nothing: the
-	// account is derived from its whole archive instead.
-	if err := acct.Savepoint("rewind"); err != nil {
-		return err
-	}
-	if err := acct.RewindToBase(base); err != nil {
-		if rerr := acct.RollbackTo("rewind"); rerr != nil {
-			return rerr
-		}
-		slog.Warn("recovery: the restored state cannot be rewound to; deriving the whole archive", "account", accountID, "error", err)
-		return errNotRewound
-	}
-	if err := acct.Release("rewind"); err != nil {
-		return err
-	}
-	positions, err := acct.FactPositionsAfter(base)
-	if err != nil {
-		return err
-	}
-	decisions, prior, err := acct.DecisionsAfter(base)
-	if err != nil {
-		return err
-	}
-	if err := r.index(positions, decisions, prior); err != nil {
-		return err
-	}
-	if _, err := r.replay(); err != nil {
-		return err
-	}
-	scopes, err := acct.RewindScopes()
-	if err != nil {
-		return err
-	}
-	if err := r.refold(scopes); err != nil {
-		return err
-	}
-	if err := r.publishAll(b); err != nil {
-		return err
-	}
-	if report.LostRows, err = acct.RewindRestoreSaved(); err != nil {
-		return err
-	}
-	changed, removed, err := acct.RewindRecordChanges()
-	if err != nil {
-		return err
-	}
-	report.Changed = recordChanges(changed, removed)
-	if err := acct.DropRebuildCopies(); err != nil {
-		return err
-	}
-	return acct.NoteHeldBack()
+	return complete, acct.EndDerivation()
 }
 
 // beginRebuild marks a rebuild of the account as running until the returned
@@ -335,44 +290,20 @@ func (s *Service) beginRebuild(accountID string) func() {
 	return func() { rebuilding.Delete(key) }
 }
 
-// claimRebuild marks a staged rebuild of the account as running, unless one
-// already is or a live recovery transaction of the account is in flight
-// (holdLive).
+// claimRebuild marks work that joins into the account's archive or changes
+// its derived state (a derivation, the replay base's advance or check, an
+// upload's joining transaction) as running, unless such work already is:
+// one at a time per account (PROTOCOL §17.14). A request that joins nothing
+// (opening a recovery, an inventory, a finish, an upload answered from the
+// archive as it is) neither takes it nor waits for it: a derivation
+// publishes only derived state and what it joined, never the recovery
+// sessions, parts or counts such a request writes.
 func (s *Service) claimRebuild(accountID string) (func(), bool) {
 	key := rebuildKey{s.Store, accountID}
-	liveMu.Lock()
-	defer liveMu.Unlock()
-	if liveHolds[key] > 0 {
-		return nil, false
-	}
 	if _, loaded := rebuilding.LoadOrStore(key, true); loaded {
 		return nil, false
 	}
 	return func() { rebuilding.Delete(key) }, true
-}
-
-// holdLive marks a live write of the account's recovery state that moves no
-// head (opening a recovery, an inventory, a finish) as in flight until the
-// returned function is called. It is busy while a rebuild claim is held, and
-// no claim is taken meanwhile: a staged copy, whose publication replaces the
-// account's recovery sessions wholesale and is fenced only by the head,
-// never misses what such a write commits (PROTOCOL §6.11). Live holds
-// exclude neither one another nor pushes.
-func (s *Service) holdLive(accountID string) (func(), error) {
-	key := rebuildKey{s.Store, accountID}
-	liveMu.Lock()
-	defer liveMu.Unlock()
-	if _, ok := rebuilding.Load(key); ok {
-		return nil, errBusy
-	}
-	liveHolds[key]++
-	return func() {
-		liveMu.Lock()
-		defer liveMu.Unlock()
-		if liveHolds[key]--; liveHolds[key] == 0 {
-			delete(liveHolds, key)
-		}
-	}, nil
 }
 
 // Rebuilding reports whether a rebuild of the account is running.
@@ -384,13 +315,6 @@ func (s *Service) Rebuilding(accountID string) bool {
 // rebuilding holds the accounts whose rebuild is running (PROTOCOL §6.11), by store,
 // so every Service of one store (they are copied) sees the same marks.
 var rebuilding sync.Map
-
-// liveMu orders rebuild claims against live holds; liveHolds counts each
-// account's live holds in flight (holdLive).
-var (
-	liveMu    sync.Mutex
-	liveHolds = map[rebuildKey]int{}
-)
 
 type rebuildKey struct {
 	store   *storage.Store
@@ -450,6 +374,81 @@ type rebuilder struct {
 	p        *pusher          // the commit being replayed (entries may run out of order)
 	current  *archiveEntry    // the fact being replayed
 	provNode map[string]int64 // facts whose original rejected receipt replaced a provisional admission: nodes without effects, at their provisional time
+
+	// The walk's position (PROTOCOL §17.13 readiness): the last entry the
+	// replay has reached in receipt order; walked once it has reached the
+	// archive's end. from is where the walk began (a replay continued from a
+	// checkpoint has reached every receipt at or before it).
+	walk   *archiveEntry
+	walked bool
+	from   *storage.FactPosition
+
+	// A replay continued from, or building, a replay base (PROTOCOL §17.13;
+	// base.go): the archive is looked up by key (lazy), never read whole.
+	// prefix is the base's F, before which every entry ran or waits;
+	// consumedAt the decisions after it that entries before it made
+	// effective; waitingIDs the entries the base holds. rec records the
+	// reads of the archive beyond the base being built; reader is the entry
+	// whose reads it records, inReady while its readiness is checked.
+	lazy       bool
+	decs       map[string]*archivedDecision
+	loaded     map[[2]string]bool
+	instCache  map[string]*storage.Installation
+	provCache  map[string]provTime
+	prefix     *storage.Revision
+	consumedAt map[string]bool
+	waitingIDs map[string]bool
+	rec        *baseRecording
+	reader     string
+	inReady    bool
+	err        error // a recording accessor's failure, which stops the replay
+	// A server choice drawn in recovery mode is used only by the decision
+	// the handler asks for next, which the replay answers from the archive
+	// (or not at all): drawn marks a draw no decision followed yet, drew one
+	// that no decision ever followed.
+	drawn, drew bool
+
+	joinedAnyway []string // the facts the end of the walk joined although their causal past never completed
+
+	// sink, when set (a staged derivation), is told every scope the replay
+	// refolds or marks for its refold (commitBuilder.sink); joining is the
+	// entry the end of the walk joins anyway while it runs ("" otherwise).
+	sink      func(scope string)
+	published func(entity, id, group string)
+	joining   string
+}
+
+// provTime is a fact's provisional admission time (rebuilder.prov).
+type provTime struct {
+	t  int64
+	ok bool
+}
+
+// reached reports whether the replay's walk has reached an archived fact's
+// receipt position (epoch, seq, index, op_id).
+func (r *rebuilder) reached(f storage.FactRow) bool {
+	if r.walked {
+		return true
+	}
+	at := archiveEntry{epoch: f.Epoch, seq: f.Seq, index: f.ReceiptIndex, id: f.OpID}
+	if r.from != nil && !entryLess(archiveEntry{epoch: r.from.Epoch, seq: r.from.Seq, index: r.from.Index, id: r.from.OpID}, at) {
+		return true
+	}
+	return r.walk != nil && !entryLess(*r.walk, at)
+}
+
+// entryLess is receipt order: (epoch, seq, index, id).
+func entryLess(a, b archiveEntry) bool {
+	if a.epoch != b.epoch {
+		return a.epoch < b.epoch
+	}
+	if a.seq != b.seq {
+		return a.seq < b.seq
+	}
+	if a.index != b.index {
+		return a.index < b.index
+	}
+	return a.id < b.id
 }
 
 // archiveEntry is one archived fact or decision at its receipt position.
@@ -478,8 +477,36 @@ func (d *archivedDecision) String() string {
 	return d.row.DecisionID + " (" + d.row.DecisionType + " " + d.row.Subject + ")"
 }
 
+// refuseCompacted fails a replay from the archive on a compacted account
+// before it changes anything: a replay needs every body, and a compacted
+// account's bodies at or before F are gone (PROTOCOL §17.3).
+func refuseCompacted(acct *storage.AccountTx) error {
+	if compacted, err := acct.HasCompactedBodies(); err != nil {
+		return err
+	} else if compacted {
+		return fmt.Errorf("protocol: rebuild: %w", storage.ErrCompacted)
+	}
+	return nil
+}
+
+// decodeDecision decodes an archived decision's body; a compacted one is
+// storage.ErrCompacted.
+func decodeDecision(row storage.DecisionRow) (any, error) {
+	if row.Decision == nil {
+		return nil, fmt.Errorf("protocol: rebuild: decision %s: %w", row.DecisionID, storage.ErrCompacted)
+	}
+	v, err := contract.DecodeJSON(row.Decision)
+	if err != nil {
+		return nil, fmt.Errorf("protocol: rebuild: decision %s: %w", row.DecisionID, err)
+	}
+	return v, nil
+}
+
 // load reads the archive's positions and decisions before clearing.
 func (r *rebuilder) load() error {
+	if err := refuseCompacted(r.acct); err != nil {
+		return err
+	}
 	positions, err := r.acct.FactPositions()
 	if err != nil {
 		return err
@@ -488,14 +515,12 @@ func (r *rebuilder) load() error {
 	if err != nil {
 		return err
 	}
-	return r.index(positions, decisions, nil)
+	return r.index(positions, decisions)
 }
 
 // index lays out the entries to replay: the facts at positions and the
-// decisions, in receipt order. prior are decisions made before the replay
-// starts (up to a rewind's base) that compete with the replayed ones: they
-// are made already, and rank before them.
-func (r *rebuilder) index(positions []storage.FactPosition, decisions, prior []storage.DecisionRow) error {
+// decisions, in receipt order.
+func (r *rebuilder) index(positions []storage.FactPosition, decisions []storage.DecisionRow) error {
 	var err error
 	if r.installs, err = r.acct.AcceptingInstallations(); err != nil {
 		return err
@@ -512,20 +537,10 @@ func (r *rebuilder) index(positions []storage.FactPosition, decisions, prior []s
 		r.entries = append(r.entries, &archiveEntry{epoch: p.Epoch, seq: p.Seq, index: p.Index, id: p.OpID})
 	}
 	r.bySubject = map[[2]string][]*archivedDecision{}
-	for _, row := range prior {
-		v, err := contract.DecodeJSON(row.Decision)
-		if err != nil {
-			return fmt.Errorf("protocol: rebuild: decision %s: %w", row.DecisionID, err)
-		}
-		obj, _ := v.(map[string]any)
-		d := &archivedDecision{row: row, obj: obj, consumed: true}
-		key := [2]string{row.DecisionType, row.Subject}
-		r.bySubject[key] = append(r.bySubject[key], d)
-	}
 	for _, row := range decisions {
-		v, err := contract.DecodeJSON(row.Decision)
+		v, err := decodeDecision(row)
 		if err != nil {
-			return fmt.Errorf("protocol: rebuild: decision %s: %w", row.DecisionID, err)
+			return err
 		}
 		obj, _ := v.(map[string]any)
 		index, ok := integer(obj["index"])
@@ -543,19 +558,7 @@ func (r *rebuilder) index(positions []storage.FactPosition, decisions, prior []s
 		key := [2]string{row.DecisionType, row.Subject}
 		r.bySubject[key] = append(r.bySubject[key], d)
 	}
-	sort.Slice(r.entries, func(i, j int) bool {
-		a, b := r.entries[i], r.entries[j]
-		if a.epoch != b.epoch {
-			return a.epoch < b.epoch
-		}
-		if a.seq != b.seq {
-			return a.seq < b.seq
-		}
-		if a.index != b.index {
-			return a.index < b.index
-		}
-		return a.id < b.id
-	})
+	sort.Slice(r.entries, func(i, j int) bool { return entryLess(*r.entries[i], *r.entries[j]) })
 	for key, list := range r.bySubject {
 		sort.Slice(list, func(i, j int) bool {
 			a, b := list[i].row, list[j].row
@@ -586,23 +589,7 @@ func (r *rebuilder) index(positions []storage.FactPosition, decisions, prior []s
 	}
 	// A fact precedes the decisions its acceptance makes in its commit (PROTOCOL §6.10: receipt and
 	// decision indexes are admission order).
-	var owner *archiveEntry
-	for _, e := range r.entries {
-		if owner != nil && owner.commit() != e.commit() {
-			owner = nil
-		}
-		switch {
-		case e.decision == nil:
-			owner = e
-			r.report.Facts++
-		case owner != nil:
-			e.decision.owner = owner.id
-			owner.caused = append(owner.caused, e.decision)
-			r.report.Decisions++
-		default:
-			r.report.Decisions++
-		}
-	}
+	assignOwners(r.entries, r.report)
 	return nil
 }
 
@@ -619,12 +606,26 @@ func (r *rebuilder) mismatch(format string, args ...any) {
 // dependency that is not a node, which a provisional receipt or a replaced
 // one can cause) waits, and runs as soon as it is ready (the reference's waiting list).
 func (r *rebuilder) replay() (bool, error) {
-	var waiting []*archiveEntry
+	waiting, complete, err := r.walkEntries(nil)
+	if err != nil || !complete {
+		return false, err
+	}
+	return r.endWalk(waiting)
+}
+
+// walkEntries replays r.entries in receipt order, from a waiting list (a
+// replay base's), and returns the entries still waiting; false when a
+// strict replay stopped early.
+func (r *rebuilder) walkEntries(waiting []*archiveEntry) ([]*archiveEntry, bool, error) {
+	if trace := rebuildTrace.Load(); trace != nil {
+		(*trace)(r.accountID, "")
+	}
 	for _, e := range r.entries {
+		r.walk = e
 		if r.recovery {
 			ready, err := r.ready(e)
 			if err != nil {
-				return false, err
+				return nil, false, err
 			}
 			if !ready {
 				waiting = append(waiting, e)
@@ -632,30 +633,47 @@ func (r *rebuilder) replay() (bool, error) {
 			}
 		}
 		if complete, err := r.run(e); err != nil || !complete {
-			return false, err
+			return nil, false, err
 		}
-		for progress := true; progress && len(waiting) > 0; {
-			progress = false
-			for i, w := range waiting {
-				ready, err := r.ready(w)
-				if err != nil {
-					return false, err
-				}
-				if !ready {
-					continue
-				}
-				waiting = append(waiting[:i:i], waiting[i+1:]...)
-				if _, err := r.run(w); err != nil {
-					return false, err
-				}
-				progress = true
-				break
-			}
+		var err error
+		if waiting, err = r.settle(waiting); err != nil {
+			return nil, false, err
 		}
 	}
+	return waiting, true, nil
+}
+
+// settle runs every waiting entry that has become ready, the first ready
+// one each time, until none is.
+func (r *rebuilder) settle(waiting []*archiveEntry) ([]*archiveEntry, error) {
+	for progress := true; progress && len(waiting) > 0; {
+		progress = false
+		for i, w := range waiting {
+			ready, err := r.ready(w)
+			if err != nil {
+				return nil, err
+			}
+			if !ready {
+				continue
+			}
+			waiting = append(waiting[:i:i], waiting[i+1:]...)
+			if _, err := r.run(w); err != nil {
+				return nil, err
+			}
+			progress = true
+			break
+		}
+	}
+	return waiting, nil
+}
+
+// endWalk ends the replay once the walk has reached the archive's end.
+func (r *rebuilder) endWalk(waiting []*archiveEntry) (bool, error) {
 	// Facts whose causal past never completes are joined anyway (a
 	// registration naming a podcast the archive does not create contributes
-	// nothing); a decision waits until what it depends on is derived.
+	// nothing); a decision waits until what it depends on is derived. The
+	// walk has reached every receipt.
+	r.walk, r.walked = nil, true
 	for len(waiting) > 0 {
 		next := -1
 		for i, w := range waiting {
@@ -670,27 +688,16 @@ func (r *rebuilder) replay() (bool, error) {
 		w := waiting[next]
 		waiting = append(waiting[:next:next], waiting[next+1:]...)
 		r.mismatch("fact %s: its causal past never became complete", w.id)
+		r.joinedAnyway = append(r.joinedAnyway, w.id)
+		r.joining = w.id
 		if _, err := r.run(w); err != nil {
 			return false, err
 		}
-		for progress := true; progress && len(waiting) > 0; {
-			progress = false
-			for i, x := range waiting {
-				ready, err := r.ready(x)
-				if err != nil {
-					return false, err
-				}
-				if !ready {
-					continue
-				}
-				waiting = append(waiting[:i:i], waiting[i+1:]...)
-				if _, err := r.run(x); err != nil {
-					return false, err
-				}
-				progress = true
-				break
-			}
+		var err error
+		if waiting, err = r.settle(waiting); err != nil {
+			return false, err
 		}
+		r.joining = ""
 	}
 	for _, w := range waiting {
 		if !w.decision.consumed {
@@ -722,15 +729,52 @@ func (r *rebuilder) run(e *archiveEntry) (bool, error) {
 			}
 		}
 		r.p = &pusher{s: r.s, acct: r.acct, accountID: r.accountID, namespace: r.namespace, rev: rev,
-			b: &commitBuilder{ids: map[string]bool{}, random: r}, oracle: r, recovery: r.recovery}
+			b: &commitBuilder{ids: map[string]bool{}, random: r, sink: r.sink}, oracle: r, recovery: r.recovery}
 	}
 	if rev.Epoch > r.last.Epoch || (rev.Epoch == r.last.Epoch && rev.Seq > r.last.Seq) {
 		r.last = rev
 	}
+	r.rec.ran(e.id)
+	r.reader = e.id
+	defer func() { r.reader = "" }()
 	if e.decision != nil {
-		return true, r.unmade(r.p, e.decision)
+		if err := r.unmade(r.p, e.decision); err != nil {
+			return false, err
+		}
+		return true, r.err
 	}
-	return r.fact(r.p, e)
+	if trace := rebuildTrace.Load(); trace != nil {
+		(*trace)(r.accountID, e.id)
+	}
+	complete, err := r.fact(r.p, e)
+	if r.drawn {
+		r.drew, r.drawn = true, false // no decision followed the draw
+	}
+	if err == nil {
+		err = r.err
+	}
+	return complete, err
+}
+
+// fail records a recording accessor's failure; the replay stops at the
+// entry that met it.
+func (r *rebuilder) fail(err error) {
+	if r.err == nil {
+		r.err = err
+	}
+}
+
+// rebuildTrace, when set (tests), is called with "" at each replay's start
+// and with each fact's ID as the replay runs it.
+var rebuildTrace atomic.Pointer[func(accountID, id string)]
+
+// TraceRebuildsForTest sets (nil: clears) the replay trace.
+func TraceRebuildsForTest(fn func(accountID, id string)) {
+	if fn == nil {
+		rebuildTrace.Store(nil)
+		return
+	}
+	rebuildTrace.Store(&fn)
 }
 
 // ready reports whether an entry's causal past is derived (recovery mode): a
@@ -749,16 +793,28 @@ func (r *rebuilder) ready(e *archiveEntry) (bool, error) {
 		return false, err
 	}
 	if row.Outcome == "rejected" {
-		if _, prov := r.provNode[e.id]; !prov {
+		if _, prov, err := r.prov(e.id); err != nil {
+			return false, err
+		} else if !prov {
 			return true, nil
 		}
+	}
+	r.reader, r.inReady = e.id, true
+	defer func() { r.reader, r.inReady = "", false }()
+	if len(row.Fact) == 0 {
+		return false, fmt.Errorf("%w: fact %s", storage.ErrCompacted, e.id)
 	}
 	v, err := contract.DecodeJSON(row.Fact)
 	if err != nil {
 		return true, nil
 	}
 	obj, _ := v.(map[string]any)
+	// PROTOCOL §17.13 readiness: the dependencies are the fact's dependencies
+	// together with its previous fact, also when the first omits the second.
 	deps, _ := obj["dependencies"].([]any)
+	if prev, ok := obj["previous_op_id"].(string); ok {
+		deps = append(slices.Clone(deps), prev)
+	}
 	for _, x := range deps {
 		d, _ := x.(string)
 		if _, err := r.acct.NodeTime(d); err == nil {
@@ -768,12 +824,28 @@ func (r *rebuilder) ready(e *archiveEntry) (bool, error) {
 		}
 		dep, err := r.acct.Fact(d)
 		if errors.Is(err, storage.ErrNotFound) {
+			r.rec.dep(e.id, d, "absent")
 			return false, nil
 		} else if err != nil {
 			return false, err
 		}
 		if dep.Outcome != "rejected" {
+			r.rec.dep(e.id, d, "not_reached")
 			return false, nil // an admitted fact not derived yet
+		}
+		// A rejected fact a superseded receipt admitted is a node without
+		// effects (PROTOCOL §6.11): ready once it is one, never before.
+		if _, prov, err := r.prov(d); err != nil {
+			return false, err
+		} else if prov {
+			r.rec.dep(e.id, d, "not_reached")
+			return false, nil
+		}
+		// A rejected dependency is ready only once the walk has reached its
+		// receipt (it holds its chain position there), never earlier.
+		if !r.reached(dep) {
+			r.rec.dep(e.id, d, "not_reached")
+			return false, nil
 		}
 		ids, err := decodeIDList(dep.Frontier)
 		if err != nil {
@@ -784,7 +856,10 @@ func (r *rebuilder) ready(e *archiveEntry) (bool, error) {
 		}
 	}
 	if typ, _ := obj["type"].(string); typ == "podcast.subscribe" || typ == "podcast.register_preview" {
-		res, ok := r.recordedResult("podcast.resolution", e.id)
+		res, ok, err := r.recordedResult("podcast.resolution", e.id)
+		if err != nil {
+			return false, err
+		}
 		if ok {
 			mode, _ := res["mode"].(string)
 			podcast, _ := res["podcast_id"].(string)
@@ -817,12 +892,16 @@ func (r *rebuilder) nodes(ids []string) (bool, error) {
 	return true, nil
 }
 
-// factRow reads (once) an entry's archived fact row.
+// factRow reads (once) an entry's archived fact row; a compacted body is
+// storage.ErrCompacted.
 func (r *rebuilder) factRow(e *archiveEntry) (*storage.FactRow, error) {
 	if e.row == nil {
 		row, err := r.acct.Fact(e.id)
 		if err != nil {
 			return nil, err
+		}
+		if row.Fact == nil {
+			return nil, fmt.Errorf("protocol: rebuild: fact %s: %w", e.id, storage.ErrCompacted)
 		}
 		e.row = &row
 	}
@@ -831,13 +910,51 @@ func (r *rebuilder) factRow(e *archiveEntry) (*storage.FactRow, error) {
 
 // recordedResult is the result of the archive's effective decision of a
 // type and subject.
-func (r *rebuilder) recordedResult(typ, subject string) (map[string]any, bool) {
-	list := r.bySubject[[2]string{typ, subject}]
+func (r *rebuilder) recordedResult(typ, subject string) (map[string]any, bool, error) {
+	list, err := r.subjectRead(typ, subject)
+	if err != nil || len(list) == 0 {
+		return nil, false, err
+	}
+	res, _ := list[0].obj["result"].(map[string]any)
+	return res, true, nil
+}
+
+// subscriptionDecision reports a registration's resolution or alias: in a
+// recovery replay it applies whenever it was made (PROTOCOL §6.11), so a
+// replayed entry reads it wherever it lies (PROTOCOL §17.13 case 2).
+func subscriptionDecision(typ string) bool {
+	return typ == "podcast.resolution" || typ == "podcast.alias"
+}
+
+// recordedDecision is the archive's effective decision of a type and
+// subject for a replayed handler (ApplyContext.RecordedDecision). In a
+// recovery replay a registration's resolution and alias are read wherever
+// they lie (a recorded subject read); any other decision is made again only
+// in its fact's own commit (decide), so the handler sees it only when it is
+// of that commit: what lies after the entry never changes what the entry
+// does. A compacted decision is never read as one (storage.ErrCompacted).
+func (r *rebuilder) recordedDecision(c *ApplyContext, typ, subject string) (map[string]any, bool) {
+	read := r.subjectRead
+	if r.recovery && !subscriptionDecision(typ) {
+		read = r.subjectList
+	}
+	list, err := read(typ, subject)
+	if err != nil {
+		r.fail(err)
+		return nil, false
+	}
 	if len(list) == 0 {
 		return nil, false
 	}
-	res, _ := list[0].obj["result"].(map[string]any)
-	return res, true
+	d := list[0]
+	if r.recovery && !subscriptionDecision(typ) && (d.row.Epoch != c.Revision.Epoch || d.row.Seq != c.Revision.Seq) {
+		return nil, false
+	}
+	if d.row.Decision == nil {
+		r.fail(fmt.Errorf("protocol: rebuild: decision %s: %w", d.row.DecisionID, storage.ErrCompacted))
+		return nil, false
+	}
+	return d.obj, true
 }
 
 // fact replays one archived fact through acceptance and compares the result
@@ -863,7 +980,11 @@ func (r *rebuilder) fact(p *pusher, e *archiveEntry) (bool, error) {
 	p.original, p.receive = &original, original.NormalizedTime
 	p.b.index = original.Index
 	if r.recovery && original.Outcome == "rejected" {
-		if t, prov := r.provNode[e.id]; prov {
+		t, prov, err := r.prov(e.id)
+		if err != nil {
+			return false, err
+		}
+		if prov {
 			// PROTOCOL §6.11: an original rejected receipt over a provisional
 			// admission with descendants: a node without effects.
 			return true, p.nodeOnly(a, t)
@@ -938,10 +1059,24 @@ func parseReceipt(b []byte) (Receipt, error) {
 	return r, nil
 }
 
-// installation is the installation whose push accepted a fact: its declared
-// capabilities are the ones a live acceptance checked (a rebuild checks them as live, against the
-// installation's current declaration).
+// installation is the installation whose push accepted a fact. A replay
+// honours each receipt's capability outcome (pusher.declares), so a later
+// change to its declaration changes nothing.
 func (r *rebuilder) installation(op string) *storage.Installation {
+	if r.lazy {
+		if inst, ok := r.instCache[op]; ok {
+			return inst
+		}
+		inst, found, err := r.acct.AcceptingInstallation(op)
+		if err != nil {
+			r.fail(err)
+		}
+		if !found {
+			inst = storage.Installation{Capabilities: "[]"}
+		}
+		r.instCache[op] = &inst
+		return &inst
+	}
 	if id, ok := r.installs[op]; ok {
 		if inst, ok := r.insts[id]; ok {
 			return &inst
@@ -959,6 +1094,11 @@ func (r *rebuilder) installation(op string) *storage.Installation {
 func (r *rebuilder) unmade(p *pusher, d *archivedDecision) error {
 	if d.consumed {
 		return nil
+	}
+	// Whether it is its subject's effective decision: its competitors rank
+	// at or before it, so this reads nothing beyond it.
+	if _, err := r.subjectList(d.row.DecisionType, d.row.Subject); err != nil {
+		return err
 	}
 	admit := r.s.Registry.admit(d.row.DecisionType)
 	switch {
@@ -1047,7 +1187,7 @@ func (r *rebuilder) refoldAll() error {
 // refold refolds the scopes once the archive is replayed.
 func (r *rebuilder) refold(scopes []string) error {
 	c := ApplyContext{Account: r.acct, AccountID: r.accountID, Namespace: r.namespace, Revision: r.last,
-		commit: &commitBuilder{ids: map[string]bool{}, random: r}}
+		commit: &commitBuilder{ids: map[string]bool{}, random: r, sink: r.sink, published: r.published}}
 	for _, scope := range scopes {
 		if _, err := c.recompute(scope); err != nil {
 			return err
@@ -1065,7 +1205,7 @@ func (r *rebuilder) publishAll(b *commitBuilder) error {
 	if err != nil {
 		return err
 	}
-	scratch := &commitBuilder{ids: map[string]bool{}, random: r, queueAll: true}
+	scratch := &commitBuilder{ids: map[string]bool{}, random: r, queueAll: true, sink: r.sink}
 	pc := &ApplyContext{Account: r.acct, AccountID: r.accountID, Namespace: r.namespace, Revision: rev, commit: scratch}
 	if err := r.s.publishQueue(pc, true, false); err != nil {
 		return err
@@ -1097,19 +1237,27 @@ func (r *rebuilder) decide(c *ApplyContext, in DecisionInput) (map[string]any, e
 		return nil, &oracleMiss{op: r.admitting.row.DecisionID, typ: in.Type, subject: in.Subject, why: "an admit step makes no decision"}
 	}
 	if r.recovery {
+		// The decision answers the choices the handler drew for it (the
+		// archive's, or none).
+		r.drawn = false
 		// Only the effective decision, made in the fact's own commit, is made
 		// again here; anything else is admitted at its own position (or not at
-		// all: a later competitor contributes nothing).
-		list := r.bySubject[[2]string{in.Type, in.Subject}]
-		if len(list) == 0 {
-			return nil, nil
+		// all: a later competitor contributes nothing). It depends on the fact
+		// (every decision a fact's acceptance makes does), and it is of the
+		// fact's commit, except a registration's resolution and alias, which
+		// apply whenever they were made (a provisional one at the end of a
+		// recovery request, PROTOCOL §6.11): only those read the archive
+		// beyond the fact's commit (a recorded subject read, PROTOCOL §17.13).
+		subscription := subscriptionDecision(in.Type)
+		read := r.subjectList
+		if subscription {
+			read = r.subjectRead
+		}
+		list, err := read(in.Type, in.Subject)
+		if err != nil || len(list) == 0 {
+			return nil, err
 		}
 		d := list[0]
-		// It depends on the fact (every decision a fact's acceptance makes
-		// does), and it is of the fact's commit, except a registration's
-		// resolution and alias, which apply whenever they were made (a
-		// provisional one at the end of a recovery request, PROTOCOL §6.11).
-		subscription := in.Type == "podcast.resolution" || in.Type == "podcast.alias"
 		if d.consumed || !slices.Contains(d.deps, c.OpID) ||
 			(!subscription && (d.row.Epoch != c.Revision.Epoch || d.row.Seq != c.Revision.Seq)) {
 			return nil, nil
@@ -1120,7 +1268,11 @@ func (r *rebuilder) decide(c *ApplyContext, in DecisionInput) (map[string]any, e
 		return r.make(c, d)
 	}
 	var d *archivedDecision
-	for _, x := range r.bySubject[[2]string{in.Type, in.Subject}] {
+	list, err := r.subjectList(in.Type, in.Subject)
+	if err != nil {
+		return nil, err
+	}
+	for _, x := range list {
 		if !x.consumed {
 			d = x
 			break
@@ -1160,6 +1312,7 @@ func (r *rebuilder) make(c *ApplyContext, d *archivedDecision) (map[string]any, 
 		return nil, err
 	}
 	d.consumed, r.pos = true, 0
+	r.rec.consume(d)
 	r.report.Consumed++
 	c.commit.nextIndex()
 	return d.obj, nil
@@ -1242,6 +1395,7 @@ func (r *rebuilder) DecisionID(kind string) string {
 	if !r.recovery {
 		r.mismatch("a %s ID drawn for %s without a recorded choice", kind, describe(d))
 	}
+	r.drawn = true
 	return contract.NewUUID()
 }
 
@@ -1261,6 +1415,7 @@ func (r *rebuilder) PositionID() [16]byte {
 	if !r.recovery {
 		r.mismatch("a position ID drawn for %s without a recorded choice", describe(d))
 	}
+	r.drawn = true
 	return cryptoRandom{}.PositionID()
 }
 
@@ -1271,6 +1426,7 @@ func (r *rebuilder) Index(n int) int {
 	if !r.recovery {
 		r.mismatch("a random enqueue draw for %s without a recorded choice", describe(r.next()))
 	}
+	r.drawn = true
 	return 0
 }
 

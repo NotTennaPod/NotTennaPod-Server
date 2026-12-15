@@ -14,6 +14,7 @@ for h in "${hosts[@]}"; do
     [[ -n ${h} ]] && args+=(--allow-host "${h}")
 done
 [[ ${ALLOW_INSECURE_LISTEN,,} == true ]] && args+=(--allow-insecure-listen)
+[[ ${COMPACTION,,} == off ]] && args+=(--compaction off)
 [[ -n ${TLS_CERT} ]] && args+=(--tls-cert "${TLS_CERT}" --tls-key "${TLS_KEY}")
 cmd=(/app/nottennapod-server/nottennapod-server "${args[@]}")
 [[ -z ${LSIO_NON_ROOT_USER} ]] && cmd=(s6-setuidgid abc "${cmd[@]}")

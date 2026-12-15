@@ -129,7 +129,7 @@ func TestInventoryConflictDiagnostics(t *testing.T) {
 	e.pushOK(t, a, e.lfact(a, "favorite.set", e.ref, map[string]any{"on": true}), "applied")
 	f := entries(e.logCommits(t, at))[0]
 	r, _ := e.startRecovery(t, a, nil)
-	result, err := e.svc.RecoveryInventory(context.Background(), e.account, a.inst.InstallID, r.id, []protocol.InventoryEntry{{Kind: "fact", ID: f.Fact.OpID, ContentHash: strings.Repeat("f", 64), Position: [3]int64{1, at + 1, 0}}}, nil)
+	result, err := e.svc.RecoveryInventory(context.Background(), e.account, a.inst.InstallID, r.id, []protocol.InventoryEntry{{Kind: "fact", ID: f.Fact.OpID, ContentHash: strings.Repeat("f", 64), Position: [3]int64{1, at + 1, 0}}}, nil, protocol.Version1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,8 +239,10 @@ func TestStagedRetiresCompletedParts(t *testing.T) {
 	}
 }
 
-// A history concentrated in one episode is staged by its cost estimate, not
-// only by the archive's size (9,018 facts in one episode once held the writer for 66 s in place).
+// A history concentrated in one episode derives staged by its cost
+// estimate, not only by the archive's size (9,018 facts in one episode once
+// held the writer for 66 s in place): a recovery of it derives in a staging
+// file, holding the writer only for its publication.
 func TestConcentratedHistoryIsStaged(t *testing.T) {
 	if testing.Short() || raceEnabled {
 		t.Skip("load test")
@@ -260,18 +262,28 @@ func TestConcentratedHistoryIsStaged(t *testing.T) {
 			batch = nil
 		}
 	}
+	backup := l.backup(t)
+	at := l.headSeq(t)
+	l.clock += minute
+	l.pushOK(t, a, l.lfact(a, "favorite.set", l.ref, map[string]any{"on": true}), "applied")
+	lost := l.logCommits(t, at)
+	l.restore(t, backup)
+	l.dropRestoreCheckpoint(t)
 	size, concentration, err := l.svc.Store.RebuildCost(context.Background(), l.account)
 	if err != nil {
 		t.Fatal(err)
 	}
-	report, err := l.svc.Rebuild(context.Background(), l.account)
-	if err != nil {
-		t.Fatal(err)
+	_, _, empty := protocol.StagedDerivations()
+	r, _ := l.startRecovery(t, l.successor(t, a), nil)
+	if st := statuses(r.upload(t, own(lost, a))); st["joined"] != 1 {
+		t.Fatalf("the upload: %v", st)
 	}
-	t.Logf("%d entries, concentration %d: staged %v, write lock %v of %v", size, concentration, report.Staged, report.Locked, report.Duration)
-	if size >= protocol.DefaultStagingThreshold || !report.Staged {
-		t.Errorf("a concentrated history of %d entries was not staged", size)
+	rep := protocol.LastDerivationForTest()
+	t.Logf("%d entries, concentration %d: derived from %q, write lock %v of %v", size, concentration, rep.From, rep.Locked, rep.Duration)
+	if _, _, after := protocol.StagedDerivations(); size >= protocol.DefaultStagingThreshold || after != empty+1 {
+		t.Errorf("a concentrated history of %d entries was not derived staged", size)
 	}
+	l.fullDerivationAgrees(t, "after the recovery")
 }
 
 // A staged recovery upload checkpoints the write-ahead log only once the
@@ -311,11 +323,6 @@ func TestStagedRecoveryCheckpointsOnceTheAccountIsFree(t *testing.T) {
 		return err
 	})}
 	e.restore(t, backup)
-	// A rebuild ends the restored state (storage.RewindBase): the upload's
-	// derivation is the whole archive's, staged.
-	if _, err := e.svc.Rebuild(context.Background(), e.account); err != nil {
-		t.Fatal(err)
-	}
 	calls = nil
 	a2 := e.successor(t, a)
 	b2 = e.successor(t, b)
@@ -325,7 +332,7 @@ func TestStagedRecoveryCheckpointsOnceTheAccountIsFree(t *testing.T) {
 	if statuses(resp)["joined"] != len(lost) {
 		t.Fatalf("upload: %+v", resp.Results)
 	}
-	if !slices.Equal(calls, []string{"staged rebuild"}) || !slices.Equal(during, []string{"accepted"}) {
+	if !slices.Equal(calls, []string{"staged derivation"}) || !slices.Equal(during, []string{"accepted"}) {
 		t.Fatalf("checkpoints %q, the pushes made while they ran %q", calls, during)
 	}
 	b2 = nil

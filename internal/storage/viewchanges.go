@@ -161,10 +161,6 @@ type captureState struct {
 //
 // Only the declared accounts' inputs may change while capture is suspended.
 func (w *WriteTx) SuspendViewCapture(accounts ...string) error {
-	// A bulk rewrite also ends the accounts' rewind windows (rewind.go).
-	if err := w.closeRewind(accounts...); err != nil {
-		return err
-	}
 	if !w.store.capture {
 		return nil
 	}

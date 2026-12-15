@@ -119,7 +119,7 @@ func (req *request) events() (int, any, error) {
 				return 0, streamed{}, nil
 			}
 		case <-heartbeat.C:
-			if write(": heartbeat\n\n") != nil {
+			if write("event: heartbeat\ndata: {}\n\n") != nil {
 				return 0, streamed{}, nil
 			}
 		case <-check.C:

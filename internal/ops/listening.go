@@ -898,6 +898,24 @@ func (o accountCutOp) Apply(ctx *protocol.ApplyContext, f *protocol.Fact) (proto
 	if err != nil {
 		return protocol.Outcome{}, err
 	}
+	// The candidates the cut does not cover, kept for the life of the cut
+	// (PROTOCOL §17.12): what serving the cut answers once the entries'
+	// bodies are compacted.
+	in := map[string]bool{}
+	for _, list := range covered {
+		for _, n := range list {
+			in[n] = true
+		}
+	}
+	var uncovered []string
+	for _, c := range candidates {
+		if !in[c.Node] {
+			uncovered = append(uncovered, c.Node)
+		}
+	}
+	if err := acct.PutCutUncovered(f.OpID, uncovered); err != nil {
+		return protocol.Outcome{}, err
+	}
 	scopes := make([]string, 0, len(covered))
 	for scope := range covered {
 		scopes = append(scopes, scope)

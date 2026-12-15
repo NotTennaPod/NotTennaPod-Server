@@ -2,10 +2,8 @@ package ops
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/protocol"
@@ -242,8 +240,7 @@ func TestPushOpeningAHeldBackGenerationRunsItsDependents(t *testing.T) {
 }
 
 // A backup taken after such a push is settled: after its restore, a
-// recovery of what followed it derives from the restored state, and agrees
-// with the whole archive's replay.
+// recovery of what followed it agrees with the whole archive's replay.
 func TestBackupAfterAnUnblockingPushIsSettled(t *testing.T) {
 	h := newHeldBackDay(t, "https://example.com/held", func(e *env, b *device) []map[string]any {
 		return []map[string]any{e.fact(b, "podcast.register_preview", nil, []any{}, map[string]any{"feed_url": "https://example.com/held"})}
@@ -258,13 +255,13 @@ func TestBackupAfterAnUnblockingPushIsSettled(t *testing.T) {
 	lost := h.logCommits(t, atBackup)
 	h.restore(t, backup)
 	d = h.successor(t, d)
-	all0, rewound0 := derivations(t)
+	all0 := derivations(t)
 	rd, _ := h.startRecovery(t, d, nil)
 	if st := statuses(rd.upload(t, own(lost, d))); st["joined"] != 1 || len(st) != 1 {
 		t.Fatalf("D's upload: %v", st)
 	}
-	if all, rewound := derivations(t); all-all0 != 1 || rewound-rewound0 != 1 {
-		t.Fatalf("%d derivations, %d from the restored state; want 1 and 1", all-all0, rewound-rewound0)
+	if all := derivations(t); all-all0 != 1 {
+		t.Fatalf("%d derivations; want 1", all-all0)
 	}
 	h.fullDerivationAgrees(t, "after D's upload")
 	if s := h.subscription(); !strings.Contains(s, `"state":"subscribed"`) {
@@ -303,24 +300,16 @@ func TestRoutinePushesDeriveNothing(t *testing.T) {
 	}
 }
 
-// On an account large enough to derive in a staging copy, the push runs
-// there with its derivation, and both are published together; the request
-// is answered within the push wait (server_busy while the work goes on), and
-// its retry gets its receipts back as duplicates.
+// On an account large enough to derive staged, the push commits as any
+// push does (never server_busy), and the derivation it asks for runs staged
+// right after it, publishing the held-back registration's effect in its own
+// commit; a retry gets its receipts back as duplicates.
 func TestUnblockingPushOnALargeAccountIsStaged(t *testing.T) {
 	const feed = "https://example.com/held"
 	h := newHeldBackDay(t, feed, func(e *env, b *device) []map[string]any {
 		return []map[string]any{e.fact(b, "podcast.register_preview", nil, []any{}, map[string]any{"feed_url": feed})}
 	}, nil, nil)
 	h.svc.StagingThreshold = 1
-	const wait = 300 * time.Millisecond
-	h.svc.SetPushWaitForTest(wait, nil)
-	hold, entered := make(chan struct{}), make(chan struct{}, 4)
-	h.svc.SetPushBeforeCommitForTest(func() error {
-		entered <- struct{}{}
-		<-hold
-		return nil
-	})
 	parsed, err := protocol.ParseFact(h.bFacts[0])
 	if err != nil {
 		t.Fatal(err)
@@ -333,36 +322,27 @@ func TestUnblockingPushOnALargeAccountIsStaged(t *testing.T) {
 		return &i, err
 	}
 	before := protocol.PushDerivations()
+	_, _, empty := protocol.StagedDerivations()
 	head := h.headSeq(t)
-	started := time.Now()
-	_, err = h.svc.PushAnswered(context.Background(), req, authorize)
-	var pe *protocol.Error
-	if !errors.As(err, &pe) || pe.Code != "server_busy" {
-		t.Fatalf("the push: %v; want server_busy while the staged derivation runs", err)
+	resp, err := h.svc.Push(context.Background(), req, authorize)
+	if err != nil || resp.Results[0].Status != "accepted" {
+		t.Fatalf("the push: %+v %v", resp, err)
 	}
-	if took := time.Since(started); took > wait+2*time.Second {
-		t.Fatalf("answered after %v", took)
-	}
-	select {
-	case <-entered: // the staged push holds its copy, not the server's writer
-	case <-time.After(time.Minute):
-		t.Fatal("the staged push did not run")
-	}
-	if h.headSeq(t) != head {
-		t.Fatal("something was published before the staged push")
-	}
-	close(hold)
-	h.svc.WaitPushes()
-	h.svc.SetPushBeforeCommitForTest(nil)
 	if s := h.subscription(); !strings.Contains(s, `"state":"subscribed"`) {
 		t.Errorf("subscription = %s; want subscribed", s)
 	}
-	h.fullDerivationAgrees(t, "after the staged push")
+	h.fullDerivationAgrees(t, "after the staged derivation")
 	if n := protocol.PushDerivations() - before; n != 1 {
 		t.Fatalf("%d push derivations; want 1", n)
 	}
+	if _, _, after := protocol.StagedDerivations(); after != empty+1 {
+		t.Errorf("%d staged derivations; want 1", after-empty)
+	}
+	if got := h.headSeq(t); got != head+2 {
+		t.Errorf("%d commits; want the push's and the derivation's", got-head)
+	}
 	req.Cursor = h.head()
-	resp, err := h.svc.Push(context.Background(), req, authorize)
+	resp, err = h.svc.Push(context.Background(), req, authorize)
 	if err != nil || resp.Results[0].Status != "duplicate" {
 		t.Fatalf("the retry: %+v %v", resp, err)
 	}
@@ -398,9 +378,9 @@ func factEntries(commits []replicaCommit, opID string) []protocol.RecoveryEntry 
 // favorites) depends on another device's fact, rejected too; on a second
 // timeline, lost as well, both were admitted. A recovery of the dependent
 // fact's two receipts without its dependency promotes it to a node without
-// effects that waits for that dependency: the restored state of a backup
-// taken then is not settled, so a recovery after its base derives the
-// whole archive; and the dependency's push, when it comes, derives the
+// effects that waits for that dependency: a backup taken then is not
+// settled, and a recovery after its restore agrees with the whole archive's
+// replay; and the dependency's push, when it comes, derives the
 // account, so the promoted fact gets its edge as in the whole archive's
 // replay.
 func TestPromotedFactWaitingForItsDependency(t *testing.T) {
@@ -440,13 +420,13 @@ func TestPromotedFactWaitingForItsDependency(t *testing.T) {
 	l.fullDerivationAgrees(t, "after Y's upload")
 	l.restore(t, l.backup(t))
 	x, c = l.successor(t, x), l.successor(t, c)
-	all0, rewound0 := derivations(t)
+	all0 := derivations(t)
 	rc, _ := l.startRecovery(t, c, nil)
 	if st := statuses(rc.upload(t, own(first, c))); st["joined"] != 1 || len(st) != 1 {
 		t.Fatalf("C's upload: %v", st)
 	}
-	if all, rewound := derivations(t); all-all0 != 1 || rewound-rewound0 != 0 {
-		t.Fatalf("%d derivations, %d from the restored state; want 1 and 0", all-all0, rewound-rewound0)
+	if all := derivations(t); all-all0 != 1 {
+		t.Fatalf("%d derivations; want 1", all-all0)
 	}
 	l.fullDerivationAgrees(t, "after C's upload")
 	before := protocol.PushDerivations()
@@ -461,10 +441,10 @@ func TestPromotedFactWaitingForItsDependency(t *testing.T) {
 // A registration recovered without its resolution and without the end
 // steps (a direct caller's request) is in a second backup; the resolution
 // the server made for it afterwards, lost with that timeline, is uploaded
-// after the restore: it sorts after the restored state's base, but it
-// changes what the registration, before the base, does. The account is
-// derived from its whole archive and has the podcast.
-func TestRecoveredResolutionOfARegistrationBeforeTheBaseUsesTheArchive(t *testing.T) {
+// after the restore: it sorts after the backup's head, but it changes what
+// the registration, before it, does. The account has the podcast, as in
+// the whole archive's replay.
+func TestRecoveredResolutionOfARegistrationBeforeTheBackupsHead(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t)
 	a, w := e.device("A"), e.device("W")
@@ -497,13 +477,13 @@ func TestRecoveredResolutionOfARegistrationBeforeTheBaseUsesTheArchive(t *testin
 	}
 	e.restore(t, second)
 	w = e.successor(t, w)
-	all0, rewound0 := derivations(t)
+	all0 := derivations(t)
 	rw, _ := e.startRecovery(t, w, nil)
 	if st := statuses(rw.upload(t, entries(resolved))); st["joined"] == 0 || len(st) != 1 {
 		t.Fatalf("W's upload: %v", st)
 	}
-	if all, rewound := derivations(t); all-all0 != 1 || rewound-rewound0 != 0 {
-		t.Fatalf("%d derivations, %d from the restored state; want 1 and 0", all-all0, rewound-rewound0)
+	if all := derivations(t); all-all0 != 1 {
+		t.Fatalf("%d derivations; want 1", all-all0)
 	}
 	e.fullDerivationAgrees(t, "after W's upload")
 	p := contract.PodcastID(e.namespace, sub["op_id"].(string))

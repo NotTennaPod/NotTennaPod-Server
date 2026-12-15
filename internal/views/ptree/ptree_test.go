@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/testseed"
 )
 
 type entry struct {
@@ -98,7 +100,7 @@ func TestPtreeAgainstASortedSlice(t *testing.T) {
 	if os.Getenv("NTP_READMODEL_LONG") != "" {
 		steps *= 10
 	}
-	for _, seed := range []uint64{1, 2, 3} {
+	for _, seed := range testseed.WithExtra(1, 2, 3) {
 		t.Run(fmt.Sprint("seed ", seed), func(t *testing.T) {
 			t.Logf("seed %d, %d operations", seed, steps)
 			r := rand.New(rand.NewPCG(seed, 7))

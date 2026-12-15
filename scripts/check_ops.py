@@ -4,13 +4,14 @@ selections (docs/TESTING.md). Python stdlib only."""
 
 import argparse
 from collections import Counter
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
 import re
 import shlex
-import signal
 import subprocess
 import sys
 import time
@@ -18,8 +19,60 @@ import uuid
 
 
 OPS = "github.com/NotTennaPod/NotTennaPod-Server/internal/ops"
+OPS_SHARDS = 5
+# Approximate seconds under -race for the long cases. The rest average
+# about six seconds. These are scheduling hints only: the compiled inventory
+# determines membership, including any new tests.
+RACE_SECONDS = {
+    "TestDerivationPublishesUnderSteadyPushes": 1090,
+    "TestAcceptanceDataFolderMovedIsNoRestore": 810,
+    "TestFirstCompactionScale": 720,
+    "TestAcceptanceRestoreOfTheOldestDaily": 660,
+    "TestAcceptanceRestoreAfterARestore": 440,
+    "TestExtractionCrashResume": 300,
+    "TestFirstCompactionStepsResumable": 280,
+    "TestLargeNodeKeptCrashResume": 230,
+    "TestCompactionRunCrashEveryTransaction": 220,
+}
+# Short households have different costs from a whole-package detector run.
+# Use relative weights here, with a typical test costing one unit.
+CHANGE_COST = {
+    "TestAcceptanceDataFolderMovedIsNoRestore": 40,
+    "TestAcceptanceRestoreOfTheOldestDaily": 30,
+    "TestAcceptanceRestoreAfterARestore": 20,
+    "TestFirstCompactionScale": 25,
+    "TestIncrementalPublicationEqualsFull": 25,
+    "TestCompactionDayBudget": 15,
+    "TestCompactionEquivalenceRandom": 15,
+    "TestFirstCompactionStepsResumable": 15,
+}
+CONCURRENT_COST = {
+    "TestIncrementalEqualsFullBuild": 40,
+    "TestCrashSafety": 200,
+    "TestIncrementalPublicationEqualsFull": 200,
+    "TestAcceptanceRestoreOfTheOldestDaily": 13,
+    "TestRebuildAfterRecoverySeeds": 10,
+    "TestListedEvidenceAndSeenAreChunked": 5,
+    "TestLargestSingleBody": 5,
+    "TestRecoveryAmidAnotherAccountsWritesLeavesThemAsTheyAre": 5,
+    "TestAcceptanceRestoreAfterARestore": 7,
+    "TestFirstCompactionScale": 8,
+    "TestCompactionRowCheckInjectedFailure": 8,
+    "TestRecoveryAcrossTwoRestoresIsTheFullReplay": 10,
+    "TestRebuildAfterRecoveredSessions": 18,
+    "TestCrashDuringPushAppliesEveryOperationExactlyOnce": 20,
+    "TestAFailedAttemptAtAnyStage": 16,
+    "TestAWriteDuringAFailedAttempt": 14,
+    "TestReplacePublicationAtomicEachPhase": 10,
+}
 RULE_PARENT = "TestRuleVectors"
+REBUILD = "TestRebuildFromBaseEqualsFullRebuild"
+RULE_TESTS = {RULE_PARENT, "TestRefoldDirtyEqualsRefoldAll", REBUILD, "TestCompactionRuleVectorsEquivalent"}
 LOAD_SKIPS = {
+    "TestBackupPairRestore100k": "load test (make check runs it without the race detector)",
+    "TestStateSnapshotAtScale": "load test (make check runs it without the race detector)",
+    "TestRecoveryDrill": "load test (make check runs it without the race detector)",
+    "TestReplaceFence100k": "load test (make check runs it without the race detector)",
     "TestUnsubscribeManyEpisodeScopes": "load test (make check runs it without the race detector)",
     "TestHistoryClearAndResetLoad": "load test (make check runs it without the race detector)",
     "TestLongOfflineSessionUpload": "load test (make check runs it without the race detector)",
@@ -29,14 +82,18 @@ LOAD_SKIPS = {
     "TestConcentratedHistoryIsStaged": "load test",
     "TestQueueEditWorkBudget": "load test (make check runs it without the race detector)",
     "TestPushCostFollowsWhatItCarries": "load test (make check runs it without the race detector)",
-    "TestRecoveryCostFollowsWhatWasLost": "load test (make check runs it without the race detector)",
+    "TestRecoveryHoldsTheWriterWithinItsBudget": "load test (make check runs it without the race detector)",
     "TestObservingAMergedAwayPodcastCostsWhatItCarries": "load test (make check runs it without the race detector)",
+    "TestPullCostFollowsWhatItCarries": "load test (make check runs it without the race detector)",
+    "TestBaseAdvanceCost": "load test (make check runs it without the race detector)",
+    "TestRestoreDerivationBudget100k": "load test (make check runs it without the race detector)",
 }
 MEASURE = "TestQueueReplayMeasure"
 MEASURE_SKIP = "set NTP_QUEUE_MEASURE to the number of queue commands"
 LOAD_OVERRIDES = (
     "NTP_LISTEN_LOAD", "NTP_REBUILD_LOAD", "NTP_REBUILD_EPISODES",
-    "NTP_REBUILD_STAGING", "NTP_IDENTITY_PERF", "NTP_QUEUE_BUDGET_MAX",
+    "NTP_REBUILD_STAGING", "NTP_IDENTITY_PERF", "NTP_QUEUE_BUDGET_MAX", "NTP_DERIVATION_BUDGET_PODS",
+    "NTP_PAIR_BUDGET_PODS", "NTP_STATE_SCALE_PODS", "NTP_RECOVERY_DRILL_PODS", "NTP_REPLACE_PODS",
 )
 # The go test flags that take a value as the next argument, so that a
 # selection's packages can be told apart from flag values; any other flag
@@ -63,6 +120,18 @@ def go_escape(name):
 def selector(names):
     require(bool(names), "refusing an empty test selector")
     return "^(?:" + "|".join(go_escape(n) for n in sorted(names)) + ")$"
+
+
+def test_shards(names, costs, default=1, count=OPS_SHARDS):
+    """Place the longest remaining test on the lightest shard."""
+    shards = [[] for _ in range(count)]
+    seconds = [0] * count
+    weights = {name: costs.get(name, default) for name in names}
+    for name in sorted(names, key=lambda n: (-weights[n], n)):
+        i = seconds.index(min(seconds))
+        shards[i].append(name)
+        seconds[i] += weights[name]
+    return [shard for shard in shards if shard]
 
 
 def json_events(raw):
@@ -147,219 +216,20 @@ def generated_rule_cases(root, env):
     return names
 
 
-def race_skipped(root, specs, full_only=()):
-    """The tests make check leaves out of its race run (DIR:Name), by package
-    directory: specs, which run no goroutine of their own, so no race report
-    can arise; and full_only, whose race run is the long race run's alone
-    because of its cost (FULL runs it under the race detector, MEDIUM
-    without). Each must be declared in its directory and nowhere else: go
-    test's -skip is one pattern for every package of a run."""
-    named = declared_tests(root, list(specs) + list(full_only)) if specs or full_only else {}
-    guarded = declared_tests(root, specs) if specs else {}
-    if named:
-        others = {}
-        for path in sorted(root.rglob("*_test.go")):
-            if ".work" not in path.relative_to(root).parts:
-                directory = str(path.parent.relative_to(root))
-                for name in file_tests(path):
-                    others.setdefault(name, set()).add(directory)
-        for directory, names in named.items():
-            for name in sorted(names):
-                require(others.get(name) == {directory}, f"{name} is declared outside {directory} too: {sorted(others.get(name, ()))}")
-                if name not in guarded.get(directory, ()):
-                    continue
-                concurrent = goroutine_reach(root / directory, name)
-                require(not concurrent, f"{directory}:{name} may run goroutines of its own ({concurrent}): "
-                                        "it runs under the race detector; take it off the list")
-    return named
-
-
-# Names of calls that start goroutines running beside their caller, in other
-# packages than the test's (its own package is read for go statements):
-# recovery jobs, the HTTP server, the warmers, and parallel tests.
-# storage.Restore is not one: its space watch is started and joined before it
-# returns, and TestRestoreMigrationSpace forces its race in storage's race core.
-GOROUTINE_ENTRIES = {"SubmitRecoveryUpload", "StartRecoveryJobs", "Serve", "StartWarmers", "WarmLibraries", "WarmQueues", "Parallel"}
-GO_STATEMENT = re.compile(r"(?<![\w.])go\s+(?:func\b|[\w.]+\s*[(\[])")
-FUNC_DECL = re.compile(r"^func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)?\(", re.M)
-NAME = re.compile(r"[A-Za-z_]\w*")
-CALL = re.compile(r"(?<!\w)([A-Za-z_]\w*)\s*(?:\[[^\]()]*\]\s*)?\(")
-NAME_LIST = re.compile(r"\s*([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)")
-SHORT_DECL = re.compile(r"([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*:=")
-LOCAL_DECL = re.compile(r"(?<![\w.])(?:var|const|type)\b")
-INTERFACE = re.compile(r"(?<![\w.])interface\s*\{")
-# What a name before "(" can be besides a declaration: Go's predeclared
-# functions and types, and keywords.
-PREDECLARED = set(
-    "append cap clear close complex copy delete imag len make max min new panic print println real recover "
-    "any bool byte comparable complex64 complex128 error float32 float64 int int8 int16 int32 int64 rune string "
-    "uint uint8 uint16 uint32 uint64 uintptr "
-    "case chan const defer else for func go if import interface map range return select struct switch type var".split())
-
-
-def closing(code, i):
-    """The index past the bracket that closes the one at code[i]."""
-    depth = 0
-    for j in range(i, len(code)):
-        depth += 1 if code[j] in "([{" else -1 if code[j] in ")]}" else 0
-        if depth == 0:
-            return j + 1
-    return len(code)
-
-
-def spec_names(code, i):
-    """The names a var, const or type declaration starting at code[i] (past
-    its keyword) declares, one spec or a parenthesized block of them."""
-    while i < len(code) and code[i] in " \t":
-        i += 1
-    if code[i:i + 1] != "(":
-        match = NAME_LIST.match(code, i)
-        return re.split(r"\s*,\s*", match.group(1)) if match else []
-    names, end, j, depth = [], closing(code, i) - 1, i + 1, 0
-    while j < end:  # a spec starts on a line of its own at the block's depth
-        if depth == 0 and code[j - 1] == "\n" and (match := NAME_LIST.match(code, j)):
-            names += re.split(r"\s*,\s*", match.group(1))
-        depth += 1 if code[j] in "([{" else -1 if code[j] in ")]}" else 0
-        j += 1
-    return names
-
-
-def local_names(text):
-    """The names a function's text binds itself: receivers, parameters, type
-    parameters and results of its signature and its function literals, and
-    its :=, var, const and type declarations."""
-    names = set()
-    for match in re.finditer(r"(?<![\w.])func\b", text):
-        i = match.end()
-        for _ in range(5):  # receiver, name, type parameters, parameters, results
-            while i < len(text) and text[i] in " \t":
-                i += 1
-            if text[i:i + 1] in ("(", "["):
-                end = closing(text, i)
-                part, depth = "", 0
-                for c in text[i + 1:end - 1] + ",":
-                    depth += 1 if c in "([{" else -1 if c in ")]}" else 0
-                    if c == "," and depth == 0:
-                        names.update(NAME.findall(part)[:1])
-                        part = ""
-                    else:
-                        part += c
-                i = end
-            elif (word := NAME.match(text, i)) and word.group() != "func":
-                i = word.end()  # the function's name, or a result type
-            else:
-                break
-    names.update(n for group in SHORT_DECL.findall(text) for n in re.split(r"\s*,\s*", group))
-    for match in LOCAL_DECL.finditer(text):
-        names.update(spec_names(text, match.end()))
-    return names
-
-
-def unresolved_calls(text, declared):
-    """The names called in a function's text that are neither the package's
-    declarations, the function's own names, a selector's (x.name: a method,
-    reached by its name, or another package's) nor predeclared."""
-    for match in INTERFACE.finditer(text):  # method specs are not calls
-        end = closing(text, match.end() - 1)
-        text = text[:match.end()] + re.sub(r"[^\n]", " ", text[match.end():end - 1]) + text[end - 1:]
-    local, out = local_names(text), set()
-    for match in CALL.finditer(text):
-        name, i = match.group(1), match.start() - 1
-        while i >= 0 and text[i] in " \t\n":
-            i -= 1
-        if (i < 0 or text[i] != ".") and name not in declared and name not in local and name not in PREDECLARED:
-            out.add(name)
-    return out
-
-
-def package_functions(directory):
-    """Every function and method of a package directory's Go files (tests
-    included), by name: their text from "func" to the body's closing brace,
-    with comments and literals blanked. A text that cannot be read is None."""
-    functions = {}
-    for path in sorted(directory.glob("*.go")):
-        code = go_code(path.read_text())
-        for match in FUNC_DECL.finditer(code):
-            i = closing(code, match.end() - 1)  # past the parameters
-            # The body's brace: the first one after the parameters that does
-            # not open an empty type literal (struct{}, interface{}).
-            text, start = None, code.find("{", i)
-            while start >= 0 and code[start + 1:start + 2] == "}" and code[start - 1].isalnum():
-                start = code.find("{", start + 2)
-            if start >= 0:
-                end = closing(code, start)
-                if code[end - 1:end] == "}":
-                    text = code[match.start():end]
-            functions.setdefault(match.group(1), []).append((f"{path.name}:{match.group(1)}", text))
-    return functions
-
-
-def package_declarations(directory):
-    """Every name a package directory declares at its top level (functions,
-    methods, variables, constants and types), and its variables by name with
-    their declarations' text."""
-    names, variables = set(), {}
-    for path in sorted(directory.glob("*.go")):
-        code = go_code(path.read_text())
-        for match in re.finditer(r"^(func|var|const|type)\b", code, re.M):
-            if match.group(1) == "func":
-                names.update(FUNC_DECL.findall(code[match.start():code.find("\n", match.start()) + 1]))
-                continue
-            declared = spec_names(code, match.end())
-            names.update(declared)
-            if match.group(1) == "var":
-                i, depth = match.end(), 0  # to the end of the line that closes the declaration
-                while i < len(code) and (code[i] != "\n" or depth):
-                    depth += 1 if code[i] in "([{" else -1 if code[i] in ")]}" else 0
-                    i += 1
-                for name in declared:
-                    variables.setdefault(name, []).append((f"{path.name}:var {name}", code[match.start():i]))
-    return names, variables
-
-
-def goroutine_reach(directory, test):
-    """What could make a test concurrent: in the code it reaches, a go
-    statement, a GOROUTINE_ENTRIES name, a text the scan cannot read, or a
-    call it cannot resolve (unknown keeps race coverage). The test reaches,
-    with the package's init functions and TestMain, every function or method
-    of its package a reached text names (called, passed as a callback,
-    assigned or stored), and the declaration of every package variable one
-    names; a variable that may hold a function (its declaration says func)
-    also reaches every function that names it, where it can be set."""
-    functions = package_functions(directory)
-    if test not in functions:
-        return [f"{test}: declaration not found"]
-    declared, variables = package_declarations(directory)
-    found, seen, todo = [], set(), []
-
-    def reach(kind, name):
-        if (kind, name) not in seen:
-            seen.add((kind, name))
-            todo.extend((functions if kind == "func" else variables).get(name, ()))
-
-    for name in (test, "init", "TestMain"):
-        reach("func", name)
-    while todo:
-        where, text = todo.pop()
-        if text is None:
-            found.append(f"{where}: not read")
+def race_tests(root):
+    tests, directory = {}, None
+    for line in (root / "scripts/race-tests.txt").read_text().splitlines():
+        if not line or line.startswith("#"):
             continue
-        if GO_STATEMENT.search(text):
-            found.append(f"{where}: go statement")
-        for name in set(NAME.findall(text)):
-            if name in GOROUTINE_ENTRIES:
-                found.append(f"{where}: names {name}")
-            if name in functions:
-                reach("func", name)
-            if name in variables:
-                reach("var", name)
-                if ("setters", name) not in seen and any("func" in NAME.findall(t) for _, t in variables[name]):
-                    seen.add(("setters", name))
-                    for other, texts in functions.items():
-                        if any(t is None or name in NAME.findall(t) for _, t in texts):
-                            reach("func", other)
-        found += [f"{where}: calls {name}, which the scan cannot resolve" for name in unresolved_calls(text, declared)]
-    return sorted(set(found))
+        if line.endswith(":"):
+            directory = line[:-1]
+            require(directory not in tests, f"duplicate race section: {directory}")
+            tests[directory] = []
+        else:
+            require(directory and line.startswith("Test") and line not in tests[directory], f"invalid race entry: {line}")
+            tests[directory].append(line)
+    require(tests and all(tests.values()), "empty race selection")
+    return tests
 
 
 def selection(events):
@@ -477,7 +347,7 @@ def module_path(root):
 
 class Runner:
     def __init__(self, root, mode, go="go", env=None, go_args=(), tests=(), packages=(), timeout=None,
-                 race=False, race_skips=(), race_full_only=(), short=()):
+                 race=False, race_separate=(), short=(), part=None):
         self.root, self.mode = Path(root).resolve(), mode
         self.go = shlex.split(go)
         require(bool(self.go), "empty Go command")
@@ -485,7 +355,9 @@ class Runner:
         self.go_args = list(go_args)
         self.tests = list(tests)
         self.packages, self.timeout = list(packages), timeout
-        self.race, self.race_skips, self.race_full_only = race, list(race_skips), list(race_full_only)
+        self.race, self.race_separate = race, list(race_separate)
+        self.part = part
+        self.overlay = None
         self.short = {d.removeprefix("./").rstrip("/") for d in short}
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         self.output = self.root / ".work/check-ops" / f"{stamp}-{mode}{'-race' if race else ''}-{uuid.uuid4().hex[:8]}"
@@ -493,51 +365,200 @@ class Runner:
         self.manifest = {"mode": mode, "race": race, "status": "running", "invocations": [],
                          "NTP_RULE_CASES": self.env.get("NTP_RULE_CASES"), "GOFLAGS": self.env.get("GOFLAGS", "")}
 
+    def guarded(self):
+        """Link the launch counter only into ordinary test binaries."""
+        self.listed = race_tests(self.root)
+        overlay = self.output / "overlay.json"
+        with overlay.open("w") as out:
+            subprocess.run(self.go + ["run", "./scripts/raceguard", str(self.output / "overlay")],
+                           cwd=self.root, check=True, env=self.env, text=True, stdout=out,
+                           input=json.dumps(self.listed))
+        self.overlay = str(overlay)
+
+    def concurrent(self):
+        """Run exact per-package lists. The API soak and export clock
+        have dedicated runs. Disk-only loads explicitly skip under race."""
+        listed = race_tests(self.root)
+        targets = set(p.removeprefix("./") for p in self.packages) or set(listed)
+        calls, expected = [], []
+        for directory in sorted(targets.intersection(listed)):
+            tests = set(listed[directory])
+            if directory == "internal/api":
+                tests -= {"TestReadModelRandomCommits", "TestExportBuildsDoNotSlowPushes", "TestRecoveryJobScale"}
+            if directory == "internal/views":
+                tests.discard("TestCacheElectionAtScale")
+            if directory == "internal/ops":
+                tests -= LOAD_SKIPS.keys()
+                # Histories that only start a worker through restore keep
+                # their ordinary check, with detector replay at release.
+                if self.part == "change":
+                    tests -= RULE_TESTS | {"TestIncrementalPublicationEqualsFull"}
+            if not tests:
+                continue
+            flags = self.test_args(True)
+            if (directory in self.short or directory == "internal/views"
+                    or self.part == "change" and directory == "internal/storage"):
+                flags.append("-short")
+            # Only the floor vectors restore a database (and run its disk
+            # watcher). Replaying every other rule under race buys no
+            # concurrent work. All vectors still run in the ordinary pass.
+            if directory == "internal/ops":
+                for name in sorted(tests & {RULE_PARENT, REBUILD}):
+                    args = flags + ["-run", selector([name]) + "/^rules_recovery_floor_", "./" + directory]
+                    calls.append((name, args, None))
+                    expected.append((directory, {name}))
+                    tests.remove(name)
+            workers = int(self.env.get("GOMAXPROCS", "5"))
+            # Leave room for parallel subtests in smaller suites, especially
+            # the three views histories. A new process also has startup cost.
+            count = min(workers, max(1, len(tests) // 10))
+            shards = test_shards(tests, CONCURRENT_COST, count=count)
+            for i, shard in enumerate(shards):
+                label = directory.replace("/", "-") + "-" + str(i)
+                calls.append((label, flags + ["-run", selector(shard), "./" + directory], {"NTP_REQUIRE_FFMPEG": "1"}))
+                expected.append((directory, set(shard)))
+        if not calls:
+            print("race: no concurrent tests in the selection")
+            return
+        for (directory, tests), (raw, record) in zip(expected, self.commands(calls)):
+            events = json_events(raw)
+            record["coverage"] = selection(events)
+            passed = Counter(e["Test"] for e in events if e.get("Test") and e["Action"] == "pass" and "/" not in e["Test"])
+            require(passed == Counter(tests), f"{directory}: concurrent tests missing or skipped: {sorted(tests-set(passed))}")
+            if directory == "internal/ops" and tests & {RULE_PARENT, REBUILD}:
+                require(any(e.get("Test", "").count("/") and e["Action"] == "pass" for e in events),
+                        f"no restore cases ran for {sorted(tests)}")
+
+    def change(self):
+        """Union touched packages with core. Run rule cases and the two
+        short sequences separately, never twice in a package and the core."""
+        full = set(self.packages)
+        if "./..." in full:
+            full = {"./..."}
+        tests = declared_tests(self.root, self.tests)
+        for directory in full:
+            tests.pop(directory.removeprefix("./"), None)
+        if "./..." in full:
+            tests.clear()
+        if "./internal/ops" in full:
+            full.remove("./internal/ops")
+            self.ops(set())
+        elif "./..." in full:
+            self.rule_shards(RULE_TESTS)
+        skip = RULE_TESTS | {"TestReadModelRandomCommits", "TestIncrementalEqualsFullBuild",
+                             "TestIncrementalEqualsFullBuildAtScale", "TestExportBuildsDoNotSlowPushes"}
+        if full:
+            self.select_once("changed", ["-timeout", self.timeout, "-skip", selector(skip), *sorted(full)])
+        if tests:
+            self.select_once("core-tests", ["-timeout", self.timeout], tests)
+
     def command(self, label, args, env=None):
         return self.commands([(label, args, env)])[0]
 
     def commands(self, calls):
         """Go invocations side by side (label, arguments, environment), each
         retaining its output; any failure fails the run once all have ended.
-        No run time limit: an invocation runs until it ends."""
-        running = []
-        try:
-            for label, args, env in calls:
-                command = self.go + args
-                extension = "jsonl" if "-json" in args else "stdout"
-                record = {"label": label, "command": command, "stdout": f"{label}.{extension}",
-                          "stderr": f"{label}.stderr", "exit_code": None, "env": env or {}}
-                self.manifest["invocations"].append(record)
-                print(f"check-ops: {label} ({self.output})", flush=True)
-                with (self.output / record["stdout"]).open("w") as out, (self.output / record["stderr"]).open("w") as err:
-                    proc = subprocess.Popen(command, cwd=self.root, env=dict(self.env, **(env or {})), stdout=out,
-                                            stderr=err, start_new_session=True)
-                running.append((record, proc, time.monotonic()))
-            waiting = list(running)
-            while waiting:
-                for item in list(waiting):
-                    record, proc, began = item
-                    if proc.poll() is not None:
-                        record["exit_code"] = proc.returncode
-                        record["elapsed_seconds"] = round(time.monotonic() - began, 3)
-                        waiting.remove(item)
-                if waiting:
-                    time.sleep(0.05)
-        except BaseException:
-            # Go may have a test child; stop each complete invocation, then retain logs.
-            for record, proc, began in running:
-                if proc.poll() is None:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                    proc.wait()
-                record["exit_code"] = proc.returncode
-                record["elapsed_seconds"] = round(time.monotonic() - began, 3)
-            raise
-        for record, _, _ in running:
-            require(record["exit_code"] == 0, f"Go invocation failed: {record['label']} (exit {record['exit_code']}); see raw logs")
-        return [((self.output / record["stdout"]).read_text(), record) for record, _, _ in running]
+        Go enforces the timeout of each test binary."""
+        def invoke(call):
+            label, args, env = call
+            if self.overlay and args[0] == "test" and "-race" not in args:
+                args = ["test", "-overlay", self.overlay, *args[1:]]
+            command = self.go + args
+            extension = "jsonl" if "-json" in args else "stdout"
+            record = {"label": label, "command": command, "stdout": f"{label}.{extension}",
+                      "stderr": f"{label}.stderr", "exit_code": None, "env": env or {}}
+            print(f"check-ops: {label} ({self.output})", flush=True)
+            began = time.monotonic()
+            with (self.output / record["stdout"]).open("w") as out, (self.output / record["stderr"]).open("w") as err:
+                child = dict(self.env, **(env or {}))
+                child["GOMAXPROCS"] = str(max(1, workers // len(calls)))
+                record["exit_code"] = subprocess.run(command, cwd=self.root, env=child,
+                                                     stdout=out, stderr=err).returncode
+            record["elapsed_seconds"] = round(time.monotonic() - began, 3)
+            return (self.output / record["stdout"]).read_text(), record
+
+        workers = int(self.env.get("GOMAXPROCS", "5"))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(invoke, calls))
+        failed = []
+        for raw, record in results:
+            self.manifest["invocations"].append(record)
+            if record["exit_code"]:
+                failed.append(f"{record['label']} (exit {record['exit_code']})")
+                if record["stdout"].endswith(".jsonl"):
+                    self.failures(raw, record)
+        require(not failed, "Go invocation failed: " + ", ".join(failed) + "; see raw logs")
+        return results
+
+    def failures(self, raw, record):
+        events = json_events(raw)
+        failed = {(e["Package"], e["Test"]) for e in events if e.get("Test") and e["Action"] == "fail"}
+        parents = {(p, n.rsplit("/", 1)[0]) for p, n in failed if "/" in n}
+        record["failed"] = []
+        for package, name in sorted(failed - parents):
+            test = package.removeprefix(module_path(self.root) + "/") + ":" + name
+            record["failed"].append(test)
+            print(f"FAILED {test} — make rerun RUN={self.output.relative_to(self.root)} TEST={shlex.quote(test)}",
+                  flush=True)
+
+    def rerun(self, previous, test):
+        saved = json.loads((Path(previous) / "coverage.json").read_text())
+        matching = [r for r in saved["invocations"] if test in r.get("failed", [])]
+        require(len(matching) == 1, f"expected one failed test matching {test} in {previous}")
+        record = matching[0]
+        self.env.update(saved["settings"])
+        self.env.update(record["env"])
+        self.manifest["settings"] = dict(saved["settings"], **record["env"])
+        args = record["command"]
+        timeout = next((a.split("=", 1)[1] for a in args if a.startswith("-timeout=")), None)
+        flags = ["-timeout", timeout or args[args.index("-timeout")+1]]
+        flags.extend(f for f in ("-short", "-race") if f in args)
+        directory, name = test.split(":", 1)
+        pattern = "/".join(selector([part]) for part in name.split("/"))
+        print(f"rerun: {test}, settings: {self.manifest['settings']}", flush=True)
+        reported = self.select_once("rerun", flags + ["-run", pattern, "./" + directory])
+        require(any(e.get("Test") == name and e["Action"] == "pass" for e in reported),
+                f"rerun did not pass {test}")
 
     def test_args(self, race):
-        return ["test"] + (["-race"] if race else []) + ["-count=1", "-timeout", "0", "-json"]
+        return ["test"] + (["-race"] if race else []) + ["-count=1", "-timeout", self.timeout or "90m", "-json"]
+
+    def ops_shards(self, label, shards, allowed):
+        """Run disjoint selections of whole tests or rule cases side by side."""
+        flags = self.test_args(self.race)
+        calls = []
+        for i, (tops, suffix) in enumerate(shards):
+            short = self.short_rules(REBUILD if set(tops) == {REBUILD} else None)
+            args = flags + (["-short"] if short else []) + ["-run", selector(tops) + suffix, "./internal/ops"]
+            calls.append((f"{label}-{i}", args, None))
+        for (tops, _), (raw, record) in zip(shards, self.commands(calls)):
+            record["coverage"] = reconcile(json_events(raw), tops, allowed)
+            yield record["coverage"]
+
+    def short_rules(self, name):
+        if name == REBUILD and "NTP_REBUILD_ALL_BASES" in self.env:
+            return self.env["NTP_REBUILD_ALL_BASES"] == "0"
+        return "internal/ops" in self.short
+
+    def rule_shards(self, parents):
+        """Each case is named stem_index. Five disjoint last-digit pairs
+        cover every index, including the reference's generated cases."""
+        # The two non-vector refold checks have descriptive names. They
+        # join the last shard, which also has the fewest short cases.
+        suffixes = [f"/[{i}{i+OPS_SHARDS}]$" for i in range(OPS_SHARDS)]
+        suffixes[-1] = "/([49]|[^0-9])$"
+        groups = [set(parents)]
+        if REBUILD in parents and self.short_rules(REBUILD) != self.short_rules(None):
+            groups = [{REBUILD}, set(parents) - {REBUILD}]
+        shards = [(group, suffix) for group in groups if group for suffix in suffixes]
+        cases = set()
+        for coverage in self.ops_shards("rules", shards, {}):
+            names = {n for n in coverage["terminal_tests"] if "/" in n}
+            require({n.split("/")[0] for n in names} == set(coverage["tops"]), "a rule shard ran no cases")
+            require(not cases.intersection(names), "rule case reported by multiple shards")
+            require(not any("#" in n for n in names), "rule cases share a name (go test renamed them)")
+            cases.update(names)
+        return cases
 
     def select_once(self, label, args, tests=()):
         """One go test selection of docs/TESTING.md: -count=1, an explicit
@@ -546,8 +567,16 @@ class Runner:
         args, intended = list(args), {}
         if tests:
             require(not any(a == "-run" or a.startswith("-run=") for a in args), "--tests builds the -run selector itself")
-            intended = declared_tests(self.root, tests)
+            intended = tests if isinstance(tests, dict) else declared_tests(self.root, tests)
             self.manifest.setdefault("intended_tests", {}).update({d: sorted(n) for d, n in sorted(intended.items())})
+            rules = RULE_TESTS.intersection(intended.get("internal/ops", set()))
+            if self.mode in ("core", "change-packages") and rules:
+                self.rule_shards(rules)
+                intended["internal/ops"] -= rules
+                if not intended["internal/ops"]:
+                    del intended["internal/ops"]
+                if not intended:
+                    return []
             args += ["-run", selector({n for names in intended.values() for n in names})]
             args += ["./" + d for d in sorted(intended)]
         require(args, "select needs go test flags and packages")
@@ -615,11 +644,21 @@ class Runner:
             if args or tests:
                 self.select_once(label, ["-timeout", self.timeout] + list(args), tests)
 
-    def run(self):
+    def run(self, previous=None, test=None):
+        self.manifest["settings"] = {k: v for k, v in self.env.items() if k.startswith("NTP_")
+                                     and k not in ("NTP_RUNNER", "NTP_LOCKS")}
+        if not self.env.get("TMPDIR"):
+            self.manifest["settings"]["TMPDIR"] = ""
         try:
-            self.execute()
+            if not self.race and self.mode not in ("other-race", "race") and (self.root/"scripts/raceguard").is_dir():
+                self.guarded()
+            if self.mode == "rerun":
+                require(previous and test, "usage: make rerun RUN=.work/check-ops/... TEST=internal/pkg:TestName")
+                self.rerun(previous, test)
+            else:
+                self.execute()
             self.manifest["status"] = "pass"
-        except (CheckFailure, OSError, ValueError, KeyboardInterrupt) as error:
+        except (CheckFailure, OSError, ValueError, KeyboardInterrupt, subprocess.CalledProcessError) as error:
             self.manifest["status"] = "fail"
             self.manifest["error"] = str(error) or type(error).__name__
             raise
@@ -628,20 +667,35 @@ class Runner:
             print(f"check-ops: {self.manifest['status']}; manifest {self.output / 'coverage.json'}", flush=True)
 
     def execute(self):
+        if self.mode == "race":
+            self.concurrent()
+            return
+        if self.mode == "change-packages":
+            self.change()
+            return
         require(not self.go_args or self.mode == "select", "go test arguments are only valid for select mode")
         require(not self.tests or self.mode in ("select", "core"), "tests are only valid for select and core modes")
         require(not self.race or self.mode == "ops", "--race is only valid for ops mode")
-        require(not self.short or self.mode in ("select", "core"), "--short is only valid for select and core modes")
-        require(not (self.race_skips or self.race_full_only) or self.mode == "other-race" or (self.mode == "ops" and self.race),
+        require(not self.short or self.mode in ("select", "core", "medium"), "--short is only valid for select, core and medium")
+        require(not self.race_separate or self.mode == "other-race" or (self.mode == "ops" and self.race),
                 "race skips are only valid for other-race and ops --race")
         if self.mode == "core":
             self.core()
             return
-        require(not self.packages and self.timeout is None, "packages and timeout are only valid for core mode")
+        require(not self.packages, "packages are only valid for core mode")
+        if self.mode == "medium":
+            require(self.timeout, "medium needs --timeout")
+            self.rule_shards(RULE_TESTS)
+            # The two medium sequences have different step counts. The
+            # power-user sequence runs only at release.
+            separate = {"TestReadModelRandomCommits", "TestIncrementalEqualsFullBuild",
+                        "TestIncrementalEqualsFullBuildAtScale", "TestExportBuildsDoNotSlowPushes"}
+            self.select_once("medium", ["-timeout", self.timeout, "-skip", selector(RULE_TESTS | separate), "./..."])
+            return
         if self.mode == "select":
             self.select_once("select", self.go_args, self.tests)
             return
-        skipped = race_skipped(self.root, self.race_skips, self.race_full_only)
+        skipped = declared_tests(self.root, self.race_separate)
         self.manifest["race_skipped"] = {d: sorted(n) for d, n in sorted(skipped.items())}
         if self.mode == "other-race":
             self.other_race({n for d, names in skipped.items() if d != "internal/ops" for n in names})
@@ -679,8 +733,25 @@ class Runner:
         self.manifest["terminal_package_receipts"] = dict(terminals)
         self.manifest["skip_policy"] = "existing non-ops platform and witness semantics; media requires ffmpeg (NTP_REQUIRE_FFMPEG=1)"
 
+    def loads(self):
+        # The recovery clock measures the drive. At release it gets a
+        # quiet window, separate from both processes running other loads.
+        clock = "TestRecoveryHoldsTheWriterWithinItsBudget"
+        if self.part == "recovery-timing":
+            shards = [[clock]]
+        else:
+            names = [clock, "TestQueueEditWorkBudget"]
+            names.extend(sorted(set(LOAD_SKIPS) - set(names)))
+            shards = [names[::2], names[1::2]]
+            if self.part == "loads":
+                shards[0].remove(clock)
+        calls = [(f"loads-{i}", self.test_args(False) + ["-run", selector(tests), "./internal/ops"],
+                  {"TMPDIR": ""}) for i, tests in enumerate(shards)]
+        for tests, (raw, record) in zip(shards, self.commands(calls)):
+            record["coverage"] = reconcile(json_events(raw), tests, {})
+
     def ops(self, skipped):
-        """ops in one go test invocation, with or without the race detector:
+        """ops with or without the race detector:
         every top-level test reports once (apart from those named to run
         without the race detector), every test passes apart from the
         classified skips (the loads under race, the opt-in measurement), and
@@ -696,45 +767,272 @@ class Runner:
         names = ops_inventory(json_events(raw))
         require(set(LOAD_SKIPS) | {MEASURE, RULE_PARENT} <= set(names), "the ops inventory lacks a classified test")
         self.manifest["inventory"] = names
-        skip = ["-skip", selector(skipped)] if skipped else []
-        raw, record = self.command("ops", self.test_args(self.race) + skip + ["./internal/ops"])
-        events = json_events(raw)
+        if self.part in ("loads", "recovery-timing"):
+            self.loads()
+            return
+        rules = RULE_TESTS.intersection(names) if not self.race else set()
+        cases = set()
+        if rules:
+            cases = {name.split("/", 1)[1] for name in self.rule_shards(rules) if name.startswith(RULE_PARENT + "/")}
+        if not self.race:
+            if not self.part and self.mode != "change-packages":
+                self.loads()
+            skipped = skipped | set(LOAD_SKIPS)
+        remaining = set(names) - skipped - rules
         allowed = {MEASURE: MEASURE_SKIP}
-        if self.race:
-            allowed.update(LOAD_SKIPS)
-        record["coverage"] = coverage = reconcile(events, [n for n in names if n not in skipped], allowed)
-        cases = {name.split("/", 1)[1] for name in coverage["terminal_tests"]
-                 if name.startswith(RULE_PARENT + "/") and name.count("/") == 1}
-        renamed = sorted(c for c in cases if "#" in c)
-        require(not renamed, f"rule cases share a name (go test renamed them): {renamed}")
+        if self.race or self.mode == "change-packages":
+            if self.race:
+                allowed.update(LOAD_SKIPS)
+            groups = test_shards(remaining, RACE_SECONDS, 6) if self.race else test_shards(remaining, CHANGE_COST)
+            shards = [(tops, "") for tops in groups]
+            reported = Counter()
+            for coverage in self.ops_shards("ops", shards, allowed):
+                reported.update(coverage["tops"])
+            require(reported == Counter(remaining), "ops shards do not cover the inventory exactly once")
+        else:
+            skip = ["-skip", selector(skipped | rules)]
+            raw, record = self.command("ops", self.test_args(False) + skip + ["./internal/ops"])
+            record["coverage"] = reconcile(json_events(raw), remaining, allowed)
         missing = sorted(set(generated) - cases)
         require(not missing, f"generated rule cases that did not report: {missing}")
         self.manifest["generated_rule_cases"] = len(generated)
 
 
+# A path contributes its package, fast prerequisites and deeper release
+# checks. Unknown paths widen both commands. Go supplies the package tree.
+DEEP = {"contract", "random-contract", "queue-replay", "ops-default", "loads", "budgets",
+        "scale-disk", "scale-ram", "export-timing", "runner-tests"}
+
+
+@dataclass
+class Scope:
+    packages: set = field(default_factory=set)
+    deep: set = field(default_factory=set)
+    core: bool = False
+    sequences: bool = False
+    all_bases: bool = False
+    everything: bool = False
+
+
+def go_dependencies(go):
+    """Go's transitive dependencies, including imports of each test binary.
+    Do not propagate a package's test-only dependencies into its clients."""
+    template = '{{if not .ForTest}}{{.ImportPath}} {{join .Deps " "}}{{end}}'
+    result = subprocess.run([*shlex.split(go), "list", "-test", "-f", template, "./..."],
+                            text=True, capture_output=True)
+    require(result.returncode == 0, result.stderr.strip())
+    prefix = module_path(Path(".")) + "/"
+    graph = {}
+    for line in result.stdout.splitlines():
+        package, *deps = line.split()
+        name = package.removeprefix(prefix).removesuffix(".test")
+        graph.setdefault(name, set()).update(d.removeprefix(prefix) for d in deps if d.startswith(prefix))
+    require(graph, "go list found no server packages")
+    return graph
+
+
+def scope(paths, *, release=False, go="go"):
+    plan = Scope()
+    graph = None
+    for path in paths:
+        if path in {"Dockerfile", ".dockerignore", "docker-compose.yml"} or path.startswith("docker/"):
+            plan.deep.add("docker")
+            continue
+        if path.startswith("docs/") or path in {"README.md", "AGENTS.md", "LICENSE", "NOTICE", ".gitignore"}:
+            continue
+        if path in {"Makefile", "scripts/check_ops.py", "scripts/test_check_ops.py",
+                    "scripts/test-tmp.sh", "scripts/race-tests.txt"} or path.startswith("scripts/raceguard/"):
+            plan.deep.add("runner-tests")
+            continue
+        if path.startswith(("contract/", "spec/", "cmd/contract-vectors/")):
+            area = "contract"
+            plan.packages.update("internal/" + d for d in
+                                 ("contract", "contract/vectorgen", "ops", "queue", "feed", "importer", "export"))
+        elif path.startswith(("internal/", "cmd/")):
+            if graph is None:
+                graph = go_dependencies(go)
+            package = next((str(p) for p in Path(path).parents if str(p) in graph), None)
+            if not package:
+                plan.everything = True
+                continue
+            area = package.split("/")[1]
+            # These helpers have no tests of their own.
+            if not release and area == "rebuildtest":
+                plan.packages.add("internal/ops")
+            elif not release and area in {"version", "testseed"}:
+                plan.packages.update(p for p, deps in graph.items() if package in deps)
+            else:
+                plan.packages.add(package)
+                plan.packages.add("/".join(package.split("/")[:2]))
+        else:
+            plan.everything = True
+            continue
+
+        name = Path(path).name
+        if area in {"storage", "ops", "protocol", "contract", "queue", "importer", "export",
+                    "projection", "compactenc", "rebuildtest"}:
+            plan.core = True
+            plan.deep.add("contract")
+        # Wire compatibility and the read API also have independent
+        # reference checks outside the Go import graph.
+        if area == "protocol":
+            plan.deep.add("random-contract")
+        if area == "api":
+            plan.deep.add("budgets")
+        if area in {"storage", "views", "stats", "api", "ops", "protocol", "contract", "queue", "projection", "importer", "testseed"}:
+            if area != "api" or name.startswith(("read", "preview", "sync", "recovery", "events", "import", "refresh", "helpers")):
+                plan.sequences = True
+        if (area == "export" or area == "storage" and name.startswith(("storage.", "tx.", "export", "flush.", "checkpoint.", "held."))
+                or area == "api" and name.startswith(("export", "sync", "handlers", "service", "api.", "helpers"))
+                or area == "protocol" and name.startswith(("push", "engine.", "staging."))
+                or area == "ops" and name.startswith(("push", "queue", "projection", "publication", "ops.", "admit."))):
+            plan.deep.add("export-timing")
+        if (name.startswith(("base", "replay_base", "compact", "first_compact", "gen_floor", "rules_recovery_floor",
+                             "rules_compaction")) or area in {"compactenc", "rebuildtest"}
+                or area in {"ops", "protocol"} and name.startswith("daily.") or "/migrations/" in path):
+            plan.all_bases = True
+            plan.deep.add("ops-default")
+    if plan.everything:
+        return Scope(deep=DEEP | plan.deep, core=True, sequences=True, all_bases=True, everything=True)
+    if release and plan.packages:
+        graph = graph or go_dependencies(go)
+        affected = {p for p, deps in graph.items() if deps & plan.packages}
+        plan.packages.update(affected)
+        if plan.sequences:
+            plan.packages.update(("internal/api", "internal/views"))
+
+    # Deep checks belong to the package that runs them. The vector generator
+    # is a command with no tests. Its executable check is random-contract.
+    if "cmd/contract-vectors" in plan.packages:
+        plan.deep.add("random-contract")
+        plan.packages.remove("cmd/contract-vectors")
+    if "internal/ops" in plan.packages:
+        plan.deep.update({"ops-default", "loads"})
+    if "internal/queue" in plan.packages:
+        plan.deep.add("queue-replay")
+    if "internal/views" in plan.packages:
+        plan.deep.add("budgets")
+    if plan.packages & {"internal/api", "internal/views"}:
+        plan.deep.update({"scale-disk", "scale-ram"})
+    return plan
+
+
+def changed_paths(since, root="."):
+    def git(*args):
+        run = subprocess.run(["git", *args], cwd=root, capture_output=True)
+        require(run.returncode == 0, run.stderr.decode(errors="replace").strip())
+        return os.fsdecode(run.stdout)
+    commit = git("rev-parse", "--verify", "--end-of-options", since + "^{commit}").strip()
+    return sorted(set(filter(None, (git("diff", "--name-only", "-z", "--no-renames", commit, "--") +
+                                    git("ls-files", "--others", "--exclude-standard", "-z")).split("\0"))))
+
+
+def release(mode, make, runner, since=None, go="go"):
+    """Schedule independent groups once, then measure recovery and export alone."""
+    require(mode != "release" or since, "usage: make release SINCE=<last shipped ref>")
+    change = mode == "change"
+    if change or mode == "release":
+        paths = changed_paths(since or "HEAD")
+        require(paths or since, "no working tree changes; give SINCE=<base> for committed changes")
+        plan = scope(paths, release=not change, go=go)
+    else:
+        plan = Scope(deep=DEEP.copy(), everything=True, all_bases=True)
+    packages = sorted("./" + p for p in plan.packages)
+    if plan.everything:
+        packages = ["./..."]
+    groups = {"build": (300, 1), "format": (120, 1), "vet": (300, 1)}
+    if "docker" in plan.deep:
+        groups["docker"] = (1200, 4)
+    if "runner-tests" in plan.deep:
+        groups["runner-tests"] = (300, 2)
+    if packages:
+        groups["race"] = (3600, 7 if change and "internal/ops" in plan.packages else 5)
+    if change:
+        if plan.core:
+            groups["contract"] = (480, 4)
+        if packages:
+            groups["change-packages"] = (2700, 5)
+        if plan.sequences:
+            groups["sequences"] = (1200, 2)
+    else:
+        limits = {"contract": (480, 4), "random-contract": (600, 1), "queue-replay": (300, 1),
+                  "ops-default": (4200, 5), "loads": (2700, 2), "budgets": (900, 1),
+                  "scale-disk": (2400, 2), "scale-ram": (3000, 2)}
+        groups.update({n: spec for n, spec in limits.items() if n in plan.deep})
+        if packages and packages != ["./internal/ops"]:
+            groups["packages"] = (3600, 5)
+    # A shared runner already arbitrates machine-wide slots. Without it,
+    # reserve slots here before launching a group.
+    slots = max(1, int(os.environ.get("GOMAXPROCS", os.cpu_count() or 5)))
+    print(f"{mode}: {', '.join(groups)}; packages: {' '.join(packages) or 'none'}; "
+          f"seed: {os.environ.get('CONTRACT_SEED')}", flush=True)
+
+    def run(name, limit, cpu, quiet=False):
+        command = [make, name]
+        if runner:
+            resources = ["--quiet"] if quiet else ["--cpu", str(cpu)]
+            command = [sys.executable, runner, "server-" + name, "--limit", str(limit), *resources, "--", *command]
+        print(f"{mode}: {name}{' (alone)' if quiet else ''}", flush=True)
+        env = dict(os.environ, GOMAXPROCS=str(cpu), CHECK_MODE=mode, SCOPE_PACKAGES=" ".join(packages),
+                   WITH_CORE=str(int(plan.core)), ALL_BASES=str(int(plan.all_bases)))
+        code = subprocess.run(command, env=env).returncode
+        if code:
+            print(f"{mode}: {name} failed (exit {code})", flush=True)
+        return code
+
+    failed = []
+    with ThreadPoolExecutor(max_workers=len(groups)) as pool:
+        active = {}
+        while groups or active:
+            for name, (limit, cpu) in list(groups.items()):
+                cpu = min(cpu, slots)
+                if runner or cpu + sum(n for _, n in active.values()) <= slots:
+                    active[pool.submit(run, name, limit, cpu)] = (name, cpu)
+                    del groups[name]
+            for job in wait(active, return_when=FIRST_COMPLETED).done:
+                name, _ = active.pop(job)
+                if job.result():
+                    failed.append(name)
+    if not change:
+        if "loads" in plan.deep and run("recovery-timing", 900, 1, quiet=True):
+            failed.append("recovery-timing")
+        if "export-timing" in plan.deep and run("export-timing", 600, slots, quiet=True):
+            failed.append("export-timing")
+    require(not failed, "groups failed: " + ", ".join(failed))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("other-race", "ops", "select", "core"))
+    parser.add_argument("mode", choices=("other-race", "ops", "select", "core", "medium", "check", "full", "change", "release",
+                                         "change-packages", "race", "rerun"))
+    parser.add_argument("--make", default="make")
+    parser.add_argument("--runner", help="change/release: resource runner for a shared machine")
     parser.add_argument("--go", default="go", help="Go executable/command, as selected by Makefile GO")
     parser.add_argument("--race", action="store_true", help="ops: under the race detector")
-    parser.add_argument("--race-skip", action="append", default=[],
-                        help="other-race and ops --race: DIR:TestName, a test that runs no goroutine of its own, left out of the race run; repeatable")
-    parser.add_argument("--race-full-only", action="append", default=[],
-                        help="other-race and ops --race: DIR:TestName, a test whose race run is the long race run's alone; repeatable")
+    parser.add_argument("--part", choices=("ordinary", "loads", "recovery-timing", "change"))
+    parser.add_argument("--since")
+    parser.add_argument("--previous")
+    parser.add_argument("--test")
+    parser.add_argument("--race-separate", action="append", default=[],
+                        help="other-race and ops --race: DIR:TestName, a test whose race run is scheduled separately; repeatable")
     parser.add_argument("--tests", action="append", default=[],
                         help="select: DIR/FILE_test.go (a glob), DIR:TestName or DIR:TestPrefix*; repeatable")
     parser.add_argument("--packages", action="append", default=[],
                         help="core: a package pattern the core runs in full; repeatable")
-    parser.add_argument("--timeout", help="core: the core's go test -timeout")
+    parser.add_argument("--timeout", help="go test timeout for core, medium, ops or other-race")
     parser.add_argument("--short", action="append", default=[],
-                        help="select and core: a package directory (internal/queue) run with -short; repeatable")
+                        help="select, core and medium: a package directory (internal/queue) run with -short; repeatable")
     parser.add_argument("go_args", nargs="*", help="select: go test flags and packages, after --")
     args = parser.parse_args()
     try:
+        if args.mode in ("check", "full", "release", "change"):
+            release(args.mode, args.make, args.runner, args.since, args.go)
+            return 0
         Runner(Path(__file__).resolve().parents[1], args.mode, args.go,
                go_args=args.go_args, tests=args.tests, packages=args.packages, timeout=args.timeout,
-               race=args.race, race_skips=args.race_skip, race_full_only=args.race_full_only, short=args.short).run()
-    except (CheckFailure, OSError, ValueError, KeyboardInterrupt) as error:
+               race=args.race, race_separate=args.race_separate, short=args.short,
+               part=args.part).run(args.previous, args.test)
+    except (CheckFailure, OSError, ValueError, KeyboardInterrupt, subprocess.CalledProcessError) as error:
         print(f"check-ops: FAILED: {error}", file=sys.stderr)
         return 1
     return 0

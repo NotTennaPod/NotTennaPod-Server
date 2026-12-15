@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -48,7 +47,7 @@ func newCacheEnv(t *testing.T) *cacheEnv {
 func newCacheEnvWith(t *testing.T, spec viewstest.Spec) *cacheEnv {
 	t.Helper()
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "data"))
+	store, err := storage.Open(ctx, viewstest.NewDataDir(t))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"sort"
@@ -43,8 +44,22 @@ var migrationGuards = map[string]func(context.Context, rowQuerier) error{
 	"0031_no_server_resolved_adds.sql": checkServerResolvedAdds,
 }
 
+// bodyReading are the migrations whose steps read fact, receipt or decision
+// bodies (PROTOCOL §17.3): they run before any account is compacted, and a
+// database where compaction removed bodies refuses them
+// (ErrCompactedMigration). 0010 precedes compaction's own migration.
+var bodyReading = map[string]bool{
+	"0010_place_archived_facts.sql": true,
+}
+
+// ErrCompactedMigration refuses a migration that reads bodies on a database
+// where compaction removed some.
+var ErrCompactedMigration = errors.New("storage: a pending migration reads the bodies compaction removed; the previous server version still opens this database")
+
 // guardPendingMigrations runs the guards of the migrations a database has
-// not applied yet (all of them for a database without schema_migrations).
+// not applied yet (all of them for a database without schema_migrations),
+// and refuses a body-reading migration on a database with compacted
+// bodies.
 func guardPendingMigrations(ctx context.Context, q rowQuerier, migrations []migration) error {
 	applied := map[int]bool{}
 	if ok, err := hasTable(ctx, q, "schema_migrations"); err != nil {
@@ -67,11 +82,36 @@ func guardPendingMigrations(ctx context.Context, q rowQuerier, migrations []migr
 		}
 	}
 	for _, m := range migrations {
-		if guard := migrationGuards[m.name]; guard != nil && !applied[m.version] {
+		if applied[m.version] {
+			continue
+		}
+		if guard := migrationGuards[m.name]; guard != nil {
 			if err := guard(ctx, q); err != nil {
 				return err
 			}
 		}
+		if bodyReading[m.name] {
+			if err := checkNoCompactedBodies(ctx, q, m.name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// checkNoCompactedBodies refuses a body-reading migration on a database
+// where compaction removed bodies.
+func checkNoCompactedBodies(ctx context.Context, q rowQuerier, name string) error {
+	if ok, err := hasTable(ctx, q, "compaction_state"); err != nil || !ok {
+		return err // before compaction's migration: no body was removed
+	}
+	var compacted bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM facts WHERE fact IS NULL) OR EXISTS (SELECT 1 FROM decisions WHERE decision IS NULL)
+		OR EXISTS (SELECT 1 FROM superseded_receipts WHERE receipt IS NULL)`).Scan(&compacted); err != nil {
+		return err
+	}
+	if compacted {
+		return fmt.Errorf("%w: %s; its schema and rows are unchanged", ErrCompactedMigration, name)
 	}
 	return nil
 }
@@ -186,13 +226,13 @@ func (s *Store) migrate(ctx context.Context, migrations []migration) error {
 				return err
 			}
 		}
-		return nil
+		return recordPreMigration(ctx, tx.tx, s.preMigrated)
 	})
 }
 
 // SchemaVersion returns the highest applied migration.
 func (s *Store) SchemaVersion(ctx context.Context) (int, error) {
 	var v int
-	err := s.reader.QueryRowContext(ctx, "SELECT COALESCE(MAX(version), 0) FROM schema_migrations").Scan(&v)
+	err := s.query().QueryRowContext(ctx, "SELECT COALESCE(MAX(version), 0) FROM schema_migrations").Scan(&v)
 	return v, err
 }

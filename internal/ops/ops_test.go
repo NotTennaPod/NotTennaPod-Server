@@ -21,6 +21,7 @@ type env struct {
 	namespace string
 	devices   map[string]*device
 	clock     int64
+	clockRef  *int64 // when set, the clock facts take their client time from (a compaction twin's shared clock)
 	noRebuild string // why the rebuild invariant does not apply ("" = it does)
 	// replayCheck compares the queue replay's incremental state with a full
 	// replay, and the published queue with its order, after every push.
@@ -126,8 +127,12 @@ func (e *env) fact(d *device, typ string, deps []string, targets []any, payload 
 	if d.authorID != "" {
 		author = d.authorID
 	}
+	clock := e.clock
+	if e.clockRef != nil {
+		clock = *e.clockRef
+	}
 	f := map[string]any{"op_id": op, "author_id": author, "author_seq": d.author, "dependencies": depList,
-		"type": typ, "type_version": int64(1), "client_time": e.clock, "targets": targets, "payload": payload}
+		"type": typ, "type_version": int64(1), "client_time": clock, "targets": targets, "payload": payload}
 	if d.last != "" {
 		f["previous_op_id"] = d.last
 	}

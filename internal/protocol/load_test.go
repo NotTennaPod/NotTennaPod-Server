@@ -14,6 +14,7 @@ import (
 )
 
 func TestLoadFiveHundredOperationPushAndFourMiBFactUnderPulls(t *testing.T) {
+	t.Setenv("TMPDIR", "") // Measure a real drive even in a run using RAM for other stores.
 	if testing.Short() {
 		t.Skip("load measurement")
 	}

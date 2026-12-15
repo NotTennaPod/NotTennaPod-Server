@@ -1,0 +1,119 @@
+{
+ "cases": [
+  {
+   "output": "c024d32328f14391311ad16c215111a9",
+   "receipt": {
+    "content_hash": "1f0c8a50682e1a2b97d97fbe9b1fa6de24de532a42d58a3042cf60768a553d0b",
+    "epoch": 1,
+    "key_id": "k1",
+    "mac": "2649bdd15b58e1a6a9902e09291de2faaad55fc600cc437104284ffd099d8576",
+    "normalized_time": 1760000101000,
+    "op_id": "aa000000-0000-4000-8000-000000000001",
+    "outcome": "applied",
+    "seq": 41
+   }
+  },
+  {
+   "output": "f6dc50ebc2419edf499571e4c79c41b1",
+   "receipt": {
+    "content_hash": "9b8bfe348349e262d7b72c356fe67fda00288ea4e83aaf41c675df366ee4536c",
+    "epoch": 1,
+    "frontier": [
+     "aa000000-0000-4000-8000-000000000001"
+    ],
+    "key_id": "k1",
+    "mac": "5d844e778ed6d11d5a564cfd4cdb88f39e0869f9dacf0a94c8ccd9720f163663",
+    "normalized_time": 1760000102000,
+    "op_id": "aa000000-0000-4000-8000-000000000002",
+    "outcome": "rejected",
+    "reason": "invalid_payload",
+    "seq": 42
+   }
+  },
+  {
+   "output": "1aba7d63d79182297aaed12f591cb814",
+   "receipt": {
+    "content_hash": "66756a1d2681a127625458ed60865ecf425ac80f175d3ef8da35412561f6f31e",
+    "epoch": 1,
+    "key_id": "k1",
+    "mac": "a77b1c88978a3d26642cb43b10441fee501ceda3eb88e263adf77ab98dba22b8",
+    "normalized_time": 1760000103000,
+    "op_id": "aa000000-0000-4000-8000-000000000003",
+    "outcome": "not_applied",
+    "reason": "generation_closed",
+    "seq": 43
+   }
+  },
+  {
+   "output": "0072dad0c2ee70a8798e3481384c3938",
+   "receipt": {
+    "content_hash": "0305985abbf3ee38624d4343e4d20dbce7745d34030501e68980557e5e91200a",
+    "epoch": 1,
+    "key_id": "k1",
+    "mac": "b663eec497aa3fbcd8d541ad1ab880de4a41ff05b71e94127ca5855ccb51acb4",
+    "normalized_time": 1760000104000,
+    "op_id": "aa000000-0000-4000-8000-000000000004",
+    "outcome": "applied",
+    "seq": 44,
+    "sort_values": [
+     {
+      "episode_id": "e1:449777124b1466a8ed667d0dd4c0620993f59e20fb27b3fa8894e957f8762353",
+      "generation_id": "g1:c874bc29e99f2e67290d6cdb1caa2a67a4d8ec079434fef4eaa0715e902f4ac1",
+      "values": {
+       "duration": 3600,
+       "podcast_id": "p1:ab71fc4c8a1c4d62b9202b36ee7c07dd398a0907a37037bd8c3959d6af573608",
+       "podcast_title": "Café",
+       "publication_time": 1760000100000,
+       "title": "Épisode \"4\"\n😀"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "decision": {
+    "decision_id": "de000000-0000-4000-8000-000000000005",
+    "decision_type": "podcast.resolution",
+    "dependencies": [
+     "aa000000-0000-4000-8000-000000000005"
+    ],
+    "epoch": 1,
+    "inputs": {},
+    "key_id": "k1",
+    "mac": "16b31ee8e06ce8fe16a9a700919b0efe28b06a7038ded3210d650b087936c1e5",
+    "normalized_time": 1760000105000,
+    "result": {
+     "generation_id": "g1:db5b5acd217b05d4df9248d83d643faca43898133b37a2b1f05a5a2a5e5cfc82",
+     "mode": "created",
+     "podcast_id": "p1:c0e6bb8ba7d8709c44c093dd1bdb104c20907e87e0eb58eb332f0b090dc0f1b4"
+    },
+    "seq": 45,
+    "subject": "aa000000-0000-4000-8000-000000000005"
+   },
+   "output": "b23729b69a26785e719999f8bbaad6de"
+  },
+  {
+   "decision": {
+    "decision_id": "de000000-0000-4000-8000-000000000006",
+    "decision_type": "podcast.alias",
+    "dependencies": [
+     "aa000000-0000-4000-8000-000000000006"
+    ],
+    "epoch": 1,
+    "inputs": {},
+    "key_id": "k1",
+    "mac": "7743be412a4c8b1e13fb64857e88337760d6327130cb78cecc579161b9ecca7d",
+    "normalized_time": 1760000106000,
+    "result": {
+     "generation_id": "g1:e6ee1d84bcfbecd57b906141882cf4f742c42bc2b96473e1058b7732bc30e00f",
+     "mode": "created",
+     "podcast_id": "p1:a0c40c916114d5726b0d0db5635adab16af8709f90e91d8da938bda3ae464385"
+    },
+    "seq": 46,
+    "subject": "aa000000-0000-4000-8000-000000000006"
+   },
+   "output": "cb4f6ec5f792db04ab50f5a20d6005f0"
+  }
+ ],
+ "suite": "receipt_hash"
+}

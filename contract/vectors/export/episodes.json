@@ -1,0 +1,2218 @@
+{
+ "cases": [
+  {
+   "description": "every FeedItems and FeedMedia column: full metadata with chapters (equal starts, null members), transcript, social and payment links; an empty chapter list (the flag set, no rows) and a transcript type without its URL (dropped); a NULL title; an enclosure-only episode with a position; an undated catalogued episode (the catalog's first-seen date); placeholders: dated with an enclosure and listening, undated without an enclosure with listening (pubDate 0, a media row without an address), and one without any state (no media row)",
+   "expected": {
+    "android_db": {
+     "file_name": "NotTennaPodBackup-2026-11-28.db",
+     "ids": {
+      "feeds": {
+       "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4": 1
+      },
+      "items": {
+       "e1:05e2ddd9cc2dc0e24d6758371951e6b746a982016cb02e78c027c62fa03ac6d0": 4,
+       "e1:1197daed7394fbd59a050068007c9f6196591afe165821c55ce1866d974a6be0": 5,
+       "e1:23309cba96e7f08000f5db6bbc57eb3d5eda508e9534a26d85363996a55e8b60": 6,
+       "e1:3e8fc710bf3763f27a43ac25dad77be10cb0642852319ae4b1d98ecedfe9bac9": 2,
+       "e1:86fc68b4ee142332a808f18b3cb863ab2ee0dc86fba0036de8bcdc042ef946e2": 7,
+       "e1:9fc1647f24e47adf6cbc28fc8f4b588ec04d5fb3604fadb5a19248967d71c918": 3,
+       "e1:f35ae056a78509fad630b11fb2e0974261510c8caf9921b815f424fa1c5e5146": 1
+      }
+     },
+     "roles": [
+      {
+       "id": 1,
+       "role": "episode"
+      },
+      {
+       "id": 2,
+       "role": "episode"
+      },
+      {
+       "id": 3,
+       "role": "episode"
+      },
+      {
+       "id": 4,
+       "never_dated": true,
+       "role": "episode"
+      },
+      {
+       "id": 5,
+       "role": "episode"
+      },
+      {
+       "id": 6,
+       "role": "episode"
+      },
+      {
+       "id": 7,
+       "role": "episode"
+      }
+     ],
+     "tables": {
+      "DownloadLog": [],
+      "Favorites": [
+       {
+        "feed": 1,
+        "feeditem": 1,
+        "id": 1
+       }
+      ],
+      "FeedItems": [
+       {
+        "auto_download": 1,
+        "description": "<p>Notes with <b>markup</b></p>",
+        "feed": 1,
+        "has_simple_chapters": 1,
+        "id": 1,
+        "image_url": "https://example.invalid/full-ep.jpg",
+        "item_identifier": "full-1",
+        "link": "https://example.invalid/ep/full",
+        "media": null,
+        "payment_link": "https://pay.example.invalid/ep",
+        "podcastindex_chapter_url": "https://example.invalid/chapters.json",
+        "podcastindex_transcript_type": "text/vtt",
+        "podcastindex_transcript_url": "https://example.invalid/t.vtt",
+        "pubDate": 1788242400000,
+        "read": 1,
+        "social_interact_url": "https://social.example.invalid/@show/1",
+        "title": "Full Episode"
+       },
+       {
+        "auto_download": 1,
+        "description": null,
+        "feed": 1,
+        "has_simple_chapters": 1,
+        "id": 2,
+        "image_url": null,
+        "item_identifier": "empty-ch",
+        "link": null,
+        "media": null,
+        "payment_link": null,
+        "podcastindex_chapter_url": null,
+        "podcastindex_transcript_type": null,
+        "podcastindex_transcript_url": null,
+        "pubDate": 1788868800000,
+        "read": -1,
+        "social_interact_url": null,
+        "title": "Empty chapter list"
+       },
+       {
+        "auto_download": 1,
+        "description": null,
+        "feed": 1,
+        "has_simple_chapters": 0,
+        "id": 3,
+        "image_url": null,
+        "item_identifier": null,
+        "link": null,
+        "media": null,
+        "payment_link": null,
+        "podcastindex_chapter_url": null,
+        "podcastindex_transcript_type": null,
+        "podcastindex_transcript_url": null,
+        "pubDate": 1789473600000,
+        "read": 0,
+        "social_interact_url": null,
+        "title": null
+       },
+       {
+        "auto_download": 1,
+        "description": null,
+        "feed": 1,
+        "has_simple_chapters": 0,
+        "id": 4,
+        "image_url": null,
+        "item_identifier": "undated-cat",
+        "link": null,
+        "media": null,
+        "payment_link": null,
+        "podcastindex_chapter_url": null,
+        "podcastindex_transcript_type": null,
+        "podcastindex_transcript_url": null,
+        "pubDate": 1790934060000,
+        "read": 0,
+        "social_interact_url": null,
+        "title": "Undated in the feed"
+       },
+       {
+        "auto_download": 1,
+        "description": null,
+        "feed": 1,
+        "has_simple_chapters": 0,
+        "id": 5,
+        "image_url": null,
+        "item_identifier": "ph-undated",
+        "link": null,
+        "media": null,
+        "payment_link": null,
+        "podcastindex_chapter_url": null,
+        "podcastindex_transcript_type": null,
+        "podcastindex_transcript_url": null,
+        "pubDate": 0,
+        "read": 0,
+        "social_interact_url": null,
+        "title": "Undated placeholder"
+       },
+       {
+        "auto_download": 1,
+        "description": null,
+        "feed": 1,
+        "has_simple_chapters": 0,
+        "id": 6,
+        "image_url": null,
+        "item_identifier": "ph-bare",
+        "link": null,
+        "media": null,
+        "payment_link": null,
+        "podcastindex_chapter_url": null,
+        "podcastindex_transcript_type": null,
+        "podcastindex_transcript_url": null,
+        "pubDate": 0,
+        "read": 0,
+        "social_interact_url": null,
+        "title": null
+       },
+       {
+        "auto_download": 1,
+        "description": null,
+        "feed": 1,
+        "has_simple_chapters": 0,
+        "id": 7,
+        "image_url": null,
+        "item_identifier": "ph-dated",
+        "link": null,
+        "media": null,
+        "payment_link": null,
+        "podcastindex_chapter_url": null,
+        "podcastindex_transcript_type": null,
+        "podcastindex_transcript_url": null,
+        "pubDate": 1787227200000,
+        "read": 1,
+        "social_interact_url": null,
+        "title": "Dated placeholder"
+       }
+      ],
+      "FeedMedia": [
+       {
+        "download_url": "https://cdn.example.invalid/full.mp3",
+        "downloaded": 0,
+        "duration": 2700000,
+        "feeditem": 1,
+        "file_url": null,
+        "filesize": 45000000,
+        "has_embedded_picture": 0,
+        "id": 1,
+        "last_played_time": 1788436800000,
+        "mime_type": "audio/mp4",
+        "playback_completion_date": 1788440400000,
+        "played_duration": 2700000,
+        "position": 0
+       },
+       {
+        "download_url": "https://cdn.example.invalid/empty-ch.mp3",
+        "downloaded": 0,
+        "duration": 1800000,
+        "feeditem": 2,
+        "file_url": null,
+        "filesize": 1000,
+        "has_embedded_picture": 0,
+        "id": 2,
+        "last_played_time": 0,
+        "mime_type": "audio/mpeg",
+        "playback_completion_date": 0,
+        "played_duration": 0,
+        "position": 0
+       },
+       {
+        "download_url": "https://cdn.example.invalid/no-title.mp3",
+        "downloaded": 0,
+        "duration": 1800000,
+        "feeditem": 3,
+        "file_url": null,
+        "filesize": 1000,
+        "has_embedded_picture": 0,
+        "id": 3,
+        "last_played_time": 1789560000000,
+        "mime_type": "audio/mpeg",
+        "playback_completion_date": 0,
+        "played_duration": 0,
+        "position": 125000
+       },
+       {
+        "download_url": "https://cdn.example.invalid/undated.mp3",
+        "downloaded": 0,
+        "duration": 1800000,
+        "feeditem": 4,
+        "file_url": null,
+        "filesize": 1000,
+        "has_embedded_picture": 0,
+        "id": 4,
+        "last_played_time": 0,
+        "mime_type": "audio/mpeg",
+        "playback_completion_date": 0,
+        "played_duration": 0,
+        "position": 0
+       },
+       {
+        "download_url": null,
+        "downloaded": 0,
+        "duration": 0,
+        "feeditem": 5,
+        "file_url": null,
+        "filesize": 0,
+        "has_embedded_picture": 0,
+        "id": 5,
+        "last_played_time": 1793793600000,
+        "mime_type": null,
+        "playback_completion_date": 0,
+        "played_duration": 40000,
+        "position": 40000
+       },
+       {
+        "download_url": "https://cdn.example.invalid/ph-dated.mp3",
+        "downloaded": 0,
+        "duration": 0,
+        "feeditem": 7,
+        "file_url": null,
+        "filesize": 0,
+        "has_embedded_picture": 0,
+        "id": 7,
+        "last_played_time": 1793707200000,
+        "mime_type": null,
+        "playback_completion_date": 1793707200000,
+        "played_duration": 300000,
+        "position": 0
+       }
+      ],
+      "Feeds": [
+       {
+        "author": null,
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": null,
+        "download_url": "https://feeds.example.invalid/show.xml",
+        "downloaded": 1795897800000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 1,
+        "image_url": null,
+        "include_filter": "",
+        "is_paged": 0,
+        "keep_updated": 1,
+        "language": null,
+        "last_update": null,
+        "last_update_failed": 0,
+        "link": null,
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 0,
+        "next_page_link": null,
+        "password": null,
+        "payment_link": null,
+        "sort_order": null,
+        "state": 0,
+        "tags": "#root",
+        "title": "Episode Columns",
+        "type": "rss",
+        "username": null
+       }
+      ],
+      "Queue": [],
+      "SimpleChapters": [
+       {
+        "feeditem": 1,
+        "id": 1,
+        "image_url": null,
+        "link": null,
+        "start": 0,
+        "title": "Intro"
+       },
+       {
+        "feeditem": 1,
+        "id": 2,
+        "image_url": "https://example.invalid/c.jpg",
+        "link": "https://example.invalid/c",
+        "start": 60500,
+        "title": "Main"
+       },
+       {
+        "feeditem": 1,
+        "id": 3,
+        "image_url": null,
+        "link": null,
+        "start": 60500,
+        "title": null
+       }
+      ],
+      "android_metadata": [
+       {
+        "locale": "en_US"
+       }
+      ],
+      "ntp_export": [
+       {
+        "download_url": null,
+        "duration": null,
+        "e0": null,
+        "enclosure_url": null,
+        "episode": null,
+        "feed": null,
+        "feed_url": null,
+        "filesize": null,
+        "guid": null,
+        "id": 0,
+        "k": null,
+        "measured_duration": null,
+        "media": null,
+        "media_duration": null,
+        "media_id": null,
+        "mime_type": null,
+        "never_dated": null,
+        "pub_date": null,
+        "publication_time": null,
+        "role": "format",
+        "title": null,
+        "v": null,
+        "version": 1
+       },
+       {
+        "download_url": "https://cdn.example.invalid/full.mp3",
+        "duration": 2700000,
+        "e0": 0,
+        "enclosure_url": "https://cdn.example.invalid/full.mp3",
+        "episode": null,
+        "feed": 1,
+        "feed_url": "https://feeds.example.invalid/show.xml",
+        "filesize": 45000000,
+        "guid": "full-1",
+        "id": 1,
+        "k": "rss-guid",
+        "measured_duration": null,
+        "media": 1,
+        "media_duration": 2700000,
+        "media_id": 1,
+        "mime_type": "audio/mp4",
+        "never_dated": 0,
+        "pub_date": 1788242400000,
+        "publication_time": null,
+        "role": "episode",
+        "title": null,
+        "v": "full-1",
+        "version": null
+       },
+       {
+        "download_url": "https://cdn.example.invalid/empty-ch.mp3",
+        "duration": 1800000,
+        "e0": 0,
+        "enclosure_url": "https://cdn.example.invalid/empty-ch.mp3",
+        "episode": null,
+        "feed": 1,
+        "feed_url": "https://feeds.example.invalid/show.xml",
+        "filesize": 1000,
+        "guid": "empty-ch",
+        "id": 2,
+        "k": "rss-guid",
+        "measured_duration": null,
+        "media": 1,
+        "media_duration": 1800000,
+        "media_id": 2,
+        "mime_type": "audio/mpeg",
+        "never_dated": 0,
+        "pub_date": 1788868800000,
+        "publication_time": null,
+        "role": "episode",
+        "title": null,
+        "v": "empty-ch",
+        "version": null
+       },
+       {
+        "download_url": "https://cdn.example.invalid/no-title.mp3",
+        "duration": 1800000,
+        "e0": 0,
+        "enclosure_url": "https://cdn.example.invalid/no-title.mp3",
+        "episode": null,
+        "feed": 1,
+        "feed_url": "https://feeds.example.invalid/show.xml",
+        "filesize": 1000,
+        "guid": null,
+        "id": 3,
+        "k": "enclosure",
+        "measured_duration": null,
+        "media": 1,
+        "media_duration": 1800000,
+        "media_id": 3,
+        "mime_type": "audio/mpeg",
+        "never_dated": 0,
+        "pub_date": 1789473600000,
+        "publication_time": null,
+        "role": "episode",
+        "title": null,
+        "v": "https://cdn.example.invalid/no-title.mp3",
+        "version": null
+       },
+       {
+        "download_url": "https://cdn.example.invalid/undated.mp3",
+        "duration": 1800000,
+        "e0": 0,
+        "enclosure_url": "https://cdn.example.invalid/undated.mp3",
+        "episode": null,
+        "feed": 1,
+        "feed_url": "https://feeds.example.invalid/show.xml",
+        "filesize": 1000,
+        "guid": "undated-cat",
+        "id": 4,
+        "k": "rss-guid",
+        "measured_duration": null,
+        "media": 1,
+        "media_duration": 1800000,
+        "media_id": 4,
+        "mime_type": "audio/mpeg",
+        "never_dated": 1,
+        "pub_date": 1790934060000,
+        "publication_time": null,
+        "role": "episode",
+        "title": null,
+        "v": "undated-cat",
+        "version": null
+       },
+       {
+        "download_url": null,
+        "duration": 0,
+        "e0": 0,
+        "enclosure_url": null,
+        "episode": null,
+        "feed": 1,
+        "feed_url": "https://feeds.example.invalid/show.xml",
+        "filesize": 0,
+        "guid": "ph-undated",
+        "id": 5,
+        "k": "rss-guid",
+        "measured_duration": null,
+        "media": 0,
+        "media_duration": null,
+        "media_id": 5,
+        "mime_type": null,
+        "never_dated": 0,
+        "pub_date": 0,
+        "publication_time": null,
+        "role": "episode",
+        "title": "Undated placeholder",
+        "v": "ph-undated",
+        "version": null
+       },
+       {
+        "download_url": null,
+        "duration": null,
+        "e0": 0,
+        "enclosure_url": null,
+        "episode": null,
+        "feed": 1,
+        "feed_url": "https://feeds.example.invalid/show.xml",
+        "filesize": null,
+        "guid": "ph-bare",
+        "id": 6,
+        "k": "rss-guid",
+        "measured_duration": null,
+        "media": 0,
+        "media_duration": null,
+        "media_id": null,
+        "mime_type": null,
+        "never_dated": 0,
+        "pub_date": 0,
+        "publication_time": null,
+        "role": "episode",
+        "title": null,
+        "v": "ph-bare",
+        "version": null
+       },
+       {
+        "download_url": "https://cdn.example.invalid/ph-dated.mp3",
+        "duration": 0,
+        "e0": 0,
+        "enclosure_url": "https://cdn.example.invalid/ph-dated.mp3",
+        "episode": null,
+        "feed": 1,
+        "feed_url": "https://feeds.example.invalid/show.xml",
+        "filesize": 0,
+        "guid": "ph-dated",
+        "id": 7,
+        "k": "rss-guid",
+        "measured_duration": null,
+        "media": 1,
+        "media_duration": null,
+        "media_id": 7,
+        "mime_type": null,
+        "never_dated": 0,
+        "pub_date": 1787227200000,
+        "publication_time": 1787227200000,
+        "role": "episode",
+        "title": "Dated placeholder",
+        "v": "ph-dated",
+        "version": null
+       }
+      ]
+     },
+     "user_version": 3110000
+    },
+    "opml": {
+     "document": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<opml version=\"2.0\">\n  <head>\n    <title>NotTennaPod Subscriptions</title>\n    <dateCreated>28 Nov 26 20:30:00 +0000</dateCreated>\n  </head>\n  <body>\n    <outline text=\"Episode Columns\" title=\"Episode Columns\" type=\"rss\" xmlUrl=\"https://feeds.example.invalid/show.xml\" />\n  </body>\n</opml>",
+     "file_name": "nottennapod-feeds-2026-11-28.opml"
+    }
+   },
+   "format": "nottennapod-export-android-v1",
+   "input": {
+    "catalog": [
+     {
+      "episode_id": "e1:f35ae056a78509fad630b11fb2e0974261510c8caf9921b815f424fa1c5e5146",
+      "pub_date": 1788242400000,
+      "rowid": 10
+     },
+     {
+      "episode_id": "e1:3e8fc710bf3763f27a43ac25dad77be10cb0642852319ae4b1d98ecedfe9bac9",
+      "pub_date": 1788868800000,
+      "rowid": 11
+     },
+     {
+      "episode_id": "e1:9fc1647f24e47adf6cbc28fc8f4b588ec04d5fb3604fadb5a19248967d71c918",
+      "pub_date": 1789473600000,
+      "rowid": 12
+     },
+     {
+      "episode_id": "e1:05e2ddd9cc2dc0e24d6758371951e6b746a982016cb02e78c027c62fa03ac6d0",
+      "pub_date": 1790934060000,
+      "rowid": 13
+     }
+    ],
+    "export_time": 1795897800000,
+    "podcast_ranks": {
+     "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4": 1048576
+    },
+    "records": [
+     {
+      "entity": "episode",
+      "field_group": "identity",
+      "id": "e1:05e2ddd9cc2dc0e24d6758371951e6b746a982016cb02e78c027c62fa03ac6d0",
+      "value": {
+       "occurrence": {
+        "enclosure_url": "https://cdn.example.invalid/undated.mp3",
+        "guid": "undated-cat",
+        "k": "rss-guid",
+        "v": "undated-cat"
+       },
+       "podcast_id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "metadata",
+      "id": "e1:05e2ddd9cc2dc0e24d6758371951e6b746a982016cb02e78c027c62fa03ac6d0",
+      "value": {
+       "chapter_url": null,
+       "chapters": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "image_url": null,
+       "link": null,
+       "media": {
+        "duration": 1800000,
+        "mime_type": "audio/mpeg",
+        "size": "1000",
+        "url": "https://cdn.example.invalid/undated.mp3"
+       },
+       "payment_link": null,
+       "pub_date": null,
+       "revision": "00000000-0000-4000-8000-000000001f40",
+       "social_interact_url": null,
+       "title": "Undated in the feed",
+       "transcript_type": null,
+       "transcript_url": null
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "identity",
+      "id": "e1:1197daed7394fbd59a050068007c9f6196591afe165821c55ce1866d974a6be0",
+      "value": {
+       "occurrence": {
+        "guid": "ph-undated",
+        "k": "rss-guid",
+        "title": "Undated placeholder",
+        "v": "ph-undated"
+       },
+       "podcast_id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "last_played",
+      "id": "e1:1197daed7394fbd59a050068007c9f6196591afe165821c55ce1866d974a6be0",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "time": 1793793600000
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "played_time",
+      "id": "e1:1197daed7394fbd59a050068007c9f6196591afe165821c55ce1866d974a6be0",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "played_ms": 40000
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "position",
+      "id": "e1:1197daed7394fbd59a050068007c9f6196591afe165821c55ce1866d974a6be0",
+      "value": {
+       "claim_id": "00000000-0000-4000-8000-000000000007",
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "position": 40000
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "identity",
+      "id": "e1:23309cba96e7f08000f5db6bbc57eb3d5eda508e9534a26d85363996a55e8b60",
+      "value": {
+       "occurrence": {
+        "guid": "ph-bare",
+        "k": "rss-guid",
+        "v": "ph-bare"
+       },
+       "podcast_id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "play_state",
+      "id": "e1:23309cba96e7f08000f5db6bbc57eb3d5eda508e9534a26d85363996a55e8b60",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "play_state": "unplayed"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "identity",
+      "id": "e1:3e8fc710bf3763f27a43ac25dad77be10cb0642852319ae4b1d98ecedfe9bac9",
+      "value": {
+       "occurrence": {
+        "enclosure_url": "https://cdn.example.invalid/empty-ch.mp3",
+        "guid": "empty-ch",
+        "k": "rss-guid",
+        "v": "empty-ch"
+       },
+       "podcast_id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "metadata",
+      "id": "e1:3e8fc710bf3763f27a43ac25dad77be10cb0642852319ae4b1d98ecedfe9bac9",
+      "value": {
+       "chapter_url": null,
+       "chapters": [],
+       "description": null,
+       "fetch_time": 1793534400000,
+       "image_url": null,
+       "link": null,
+       "media": {
+        "duration": 1800000,
+        "mime_type": "audio/mpeg",
+        "size": "1000",
+        "url": "https://cdn.example.invalid/empty-ch.mp3"
+       },
+       "payment_link": null,
+       "pub_date": 1788868800000,
+       "revision": "00000000-0000-4000-8000-000000001f40",
+       "social_interact_url": null,
+       "title": "Empty chapter list",
+       "transcript_type": "application/json",
+       "transcript_url": null
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "play_state",
+      "id": "e1:3e8fc710bf3763f27a43ac25dad77be10cb0642852319ae4b1d98ecedfe9bac9",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "play_state": "new"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "history",
+      "id": "e1:86fc68b4ee142332a808f18b3cb863ab2ee0dc86fba0036de8bcdc042ef946e2",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "time": 1793707200000
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "identity",
+      "id": "e1:86fc68b4ee142332a808f18b3cb863ab2ee0dc86fba0036de8bcdc042ef946e2",
+      "value": {
+       "occurrence": {
+        "enclosure_url": "https://cdn.example.invalid/ph-dated.mp3",
+        "guid": "ph-dated",
+        "k": "rss-guid",
+        "publication_time": 1787227200000,
+        "title": "Dated placeholder",
+        "v": "ph-dated"
+       },
+       "podcast_id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "last_played",
+      "id": "e1:86fc68b4ee142332a808f18b3cb863ab2ee0dc86fba0036de8bcdc042ef946e2",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "time": 1793707200000
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "play_state",
+      "id": "e1:86fc68b4ee142332a808f18b3cb863ab2ee0dc86fba0036de8bcdc042ef946e2",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "play_state": "played"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "played_time",
+      "id": "e1:86fc68b4ee142332a808f18b3cb863ab2ee0dc86fba0036de8bcdc042ef946e2",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "played_ms": 300000
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "identity",
+      "id": "e1:9fc1647f24e47adf6cbc28fc8f4b588ec04d5fb3604fadb5a19248967d71c918",
+      "value": {
+       "occurrence": {
+        "enclosure_url": "https://cdn.example.invalid/no-title.mp3",
+        "k": "enclosure",
+        "v": "https://cdn.example.invalid/no-title.mp3"
+       },
+       "podcast_id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "last_played",
+      "id": "e1:9fc1647f24e47adf6cbc28fc8f4b588ec04d5fb3604fadb5a19248967d71c918",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "time": 1789560000000
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "metadata",
+      "id": "e1:9fc1647f24e47adf6cbc28fc8f4b588ec04d5fb3604fadb5a19248967d71c918",
+      "value": {
+       "chapter_url": null,
+       "chapters": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "image_url": null,
+       "link": null,
+       "media": {
+        "duration": 1800000,
+        "mime_type": "audio/mpeg",
+        "size": "1000",
+        "url": "https://cdn.example.invalid/no-title.mp3"
+       },
+       "payment_link": null,
+       "pub_date": 1789473600000,
+       "revision": "00000000-0000-4000-8000-000000001f40",
+       "social_interact_url": null,
+       "title": null,
+       "transcript_type": null,
+       "transcript_url": null
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "play_state",
+      "id": "e1:9fc1647f24e47adf6cbc28fc8f4b588ec04d5fb3604fadb5a19248967d71c918",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "play_state": "unplayed"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "position",
+      "id": "e1:9fc1647f24e47adf6cbc28fc8f4b588ec04d5fb3604fadb5a19248967d71c918",
+      "value": {
+       "claim_id": "00000000-0000-4000-8000-000000000007",
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "position": 125000
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "favorite",
+      "id": "e1:f35ae056a78509fad630b11fb2e0974261510c8caf9921b815f424fa1c5e5146",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "on": true
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "history",
+      "id": "e1:f35ae056a78509fad630b11fb2e0974261510c8caf9921b815f424fa1c5e5146",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "time": 1788440400000
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "identity",
+      "id": "e1:f35ae056a78509fad630b11fb2e0974261510c8caf9921b815f424fa1c5e5146",
+      "value": {
+       "occurrence": {
+        "enclosure_url": "https://cdn.example.invalid/full.mp3",
+        "guid": "full-1",
+        "k": "rss-guid",
+        "v": "full-1"
+       },
+       "podcast_id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "last_played",
+      "id": "e1:f35ae056a78509fad630b11fb2e0974261510c8caf9921b815f424fa1c5e5146",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "time": 1788436800000
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "metadata",
+      "id": "e1:f35ae056a78509fad630b11fb2e0974261510c8caf9921b815f424fa1c5e5146",
+      "value": {
+       "chapter_url": "https://example.invalid/chapters.json",
+       "chapters": [
+        {
+         "image_url": null,
+         "link": null,
+         "start": "0",
+         "title": "Intro"
+        },
+        {
+         "image_url": "https://example.invalid/c.jpg",
+         "link": "https://example.invalid/c",
+         "start": "60500",
+         "title": "Main"
+        },
+        {
+         "image_url": null,
+         "link": null,
+         "start": "60500",
+         "title": null
+        }
+       ],
+       "description": "<p>Notes with <b>markup</b></p>",
+       "fetch_time": 1793534400000,
+       "image_url": "https://example.invalid/full-ep.jpg",
+       "link": "https://example.invalid/ep/full",
+       "media": {
+        "duration": 2700000,
+        "mime_type": "audio/mp4",
+        "size": "45000000",
+        "url": "https://cdn.example.invalid/full.mp3"
+       },
+       "payment_link": "https://pay.example.invalid/ep",
+       "pub_date": 1788242400000,
+       "revision": "00000000-0000-4000-8000-000000001f40",
+       "social_interact_url": "https://social.example.invalid/@show/1",
+       "title": "Full Episode",
+       "transcript_type": "text/vtt",
+       "transcript_url": "https://example.invalid/t.vtt"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "play_state",
+      "id": "e1:f35ae056a78509fad630b11fb2e0974261510c8caf9921b815f424fa1c5e5146",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "play_state": "played"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "played_time",
+      "id": "e1:f35ae056a78509fad630b11fb2e0974261510c8caf9921b815f424fa1c5e5146",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "played_ms": 2700000
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "position",
+      "id": "e1:f35ae056a78509fad630b11fb2e0974261510c8caf9921b815f424fa1c5e5146",
+      "value": {
+       "claim_id": "00000000-0000-4000-8000-000000000007",
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "position": 0
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/show.xml",
+         "url": "https://feeds.example.invalid/show.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/show.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "author": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "funding": [],
+       "image_url": null,
+       "language": null,
+       "link": null,
+       "next_page_url": null,
+       "paged": false,
+       "revision": "00000000-0000-4000-8000-000000002337",
+       "title": "Episode Columns",
+       "type": "rss"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "state": "subscribed"
+      }
+     }
+    ],
+    "secrets": {},
+    "utc_offset_minutes": 0
+   },
+   "name": "episode-columns"
+  },
+  {
+   "description": "an undated, uncatalogued listening placeholder: pubDate 0, never the export time",
+   "expected": {
+    "android_db": {
+     "file_name": "NotTennaPodBackup-2026-11-06.db",
+     "ids": {
+      "feeds": {
+       "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4": 1
+      },
+      "items": {
+       "e1:2faf23d590f00517a644e1f55aae09bb19be6f2b5ca4c160aba744716bb1f1b8": 1,
+       "e1:ff564175151924845fbb693f61d776300f20aa70ab2cc5c73f102a6ca054b45d": 2
+      }
+     },
+     "roles": [
+      {
+       "id": 1,
+       "role": "episode"
+      },
+      {
+       "id": 2,
+       "role": "episode"
+      }
+     ],
+     "tables": {
+      "DownloadLog": [],
+      "Favorites": [],
+      "FeedItems": [
+       {
+        "auto_download": 1,
+        "description": null,
+        "feed": 1,
+        "has_simple_chapters": 0,
+        "id": 1,
+        "image_url": null,
+        "item_identifier": "cat-1",
+        "link": null,
+        "media": null,
+        "payment_link": null,
+        "podcastindex_chapter_url": null,
+        "podcastindex_transcript_type": null,
+        "podcastindex_transcript_url": null,
+        "pubDate": 1793361600000,
+        "read": 0,
+        "social_interact_url": null,
+        "title": "Catalogued"
+       },
+       {
+        "auto_download": 1,
+        "description": null,
+        "feed": 1,
+        "has_simple_chapters": 0,
+        "id": 2,
+        "image_url": null,
+        "item_identifier": "undated-ph",
+        "link": null,
+        "media": null,
+        "payment_link": null,
+        "podcastindex_chapter_url": null,
+        "podcastindex_transcript_type": null,
+        "podcastindex_transcript_url": null,
+        "pubDate": 0,
+        "read": 1,
+        "social_interact_url": null,
+        "title": "Never dated"
+       }
+      ],
+      "FeedMedia": [
+       {
+        "download_url": "https://cdn.example.invalid/cat-1.mp3",
+        "downloaded": 0,
+        "duration": 1800000,
+        "feeditem": 1,
+        "file_url": null,
+        "filesize": 1000,
+        "has_embedded_picture": 0,
+        "id": 1,
+        "last_played_time": 0,
+        "mime_type": "audio/mpeg",
+        "playback_completion_date": 0,
+        "played_duration": 0,
+        "position": 0
+       },
+       {
+        "download_url": "https://cdn.example.invalid/undated-ph.mp3",
+        "downloaded": 0,
+        "duration": 0,
+        "feeditem": 2,
+        "file_url": null,
+        "filesize": 0,
+        "has_embedded_picture": 0,
+        "id": 2,
+        "last_played_time": 1793880000000,
+        "mime_type": null,
+        "playback_completion_date": 1793880000000,
+        "played_duration": 1200000,
+        "position": 0
+       }
+      ],
+      "Feeds": [
+       {
+        "author": null,
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": null,
+        "download_url": "https://feeds.example.invalid/placeholder.xml",
+        "downloaded": 1793952000000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 1,
+        "image_url": null,
+        "include_filter": "",
+        "is_paged": 0,
+        "keep_updated": 1,
+        "language": null,
+        "last_update": null,
+        "last_update_failed": 0,
+        "link": null,
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 0,
+        "next_page_link": null,
+        "password": null,
+        "payment_link": null,
+        "sort_order": null,
+        "state": 0,
+        "tags": "#root",
+        "title": "Placeholder Show",
+        "type": "rss",
+        "username": null
+       }
+      ],
+      "Queue": [],
+      "SimpleChapters": [],
+      "android_metadata": [
+       {
+        "locale": "en_US"
+       }
+      ],
+      "ntp_export": [
+       {
+        "download_url": null,
+        "duration": null,
+        "e0": null,
+        "enclosure_url": null,
+        "episode": null,
+        "feed": null,
+        "feed_url": null,
+        "filesize": null,
+        "guid": null,
+        "id": 0,
+        "k": null,
+        "measured_duration": null,
+        "media": null,
+        "media_duration": null,
+        "media_id": null,
+        "mime_type": null,
+        "never_dated": null,
+        "pub_date": null,
+        "publication_time": null,
+        "role": "format",
+        "title": null,
+        "v": null,
+        "version": 1
+       },
+       {
+        "download_url": "https://cdn.example.invalid/cat-1.mp3",
+        "duration": 1800000,
+        "e0": 0,
+        "enclosure_url": "https://cdn.example.invalid/cat-1.mp3",
+        "episode": null,
+        "feed": 1,
+        "feed_url": "https://feeds.example.invalid/placeholder.xml",
+        "filesize": 1000,
+        "guid": "cat-1",
+        "id": 1,
+        "k": "rss-guid",
+        "measured_duration": null,
+        "media": 1,
+        "media_duration": 1800000,
+        "media_id": 1,
+        "mime_type": "audio/mpeg",
+        "never_dated": 0,
+        "pub_date": 1793361600000,
+        "publication_time": null,
+        "role": "episode",
+        "title": null,
+        "v": "cat-1",
+        "version": null
+       },
+       {
+        "download_url": "https://cdn.example.invalid/undated-ph.mp3",
+        "duration": 0,
+        "e0": 0,
+        "enclosure_url": "https://cdn.example.invalid/undated-ph.mp3",
+        "episode": null,
+        "feed": 1,
+        "feed_url": "https://feeds.example.invalid/placeholder.xml",
+        "filesize": 0,
+        "guid": "undated-ph",
+        "id": 2,
+        "k": "rss-guid",
+        "measured_duration": null,
+        "media": 1,
+        "media_duration": null,
+        "media_id": 2,
+        "mime_type": null,
+        "never_dated": 0,
+        "pub_date": 0,
+        "publication_time": null,
+        "role": "episode",
+        "title": "Never dated",
+        "v": "undated-ph",
+        "version": null
+       }
+      ]
+     },
+     "user_version": 3110000
+    },
+    "opml": {
+     "document": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<opml version=\"2.0\">\n  <head>\n    <title>NotTennaPod Subscriptions</title>\n    <dateCreated>06 Nov 26 08:00:00 +0000</dateCreated>\n  </head>\n  <body>\n    <outline text=\"Placeholder Show\" title=\"Placeholder Show\" type=\"rss\" xmlUrl=\"https://feeds.example.invalid/placeholder.xml\" />\n  </body>\n</opml>",
+     "file_name": "nottennapod-feeds-2026-11-06.opml"
+    }
+   },
+   "format": "nottennapod-export-android-v1",
+   "input": {
+    "catalog": [
+     {
+      "episode_id": "e1:2faf23d590f00517a644e1f55aae09bb19be6f2b5ca4c160aba744716bb1f1b8",
+      "pub_date": 1793361600000,
+      "rowid": 1
+     }
+    ],
+    "export_time": 1793952000000,
+    "podcast_ranks": {
+     "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4": 1048576
+    },
+    "records": [
+     {
+      "entity": "episode",
+      "field_group": "identity",
+      "id": "e1:2faf23d590f00517a644e1f55aae09bb19be6f2b5ca4c160aba744716bb1f1b8",
+      "value": {
+       "occurrence": {
+        "enclosure_url": "https://cdn.example.invalid/cat-1.mp3",
+        "guid": "cat-1",
+        "k": "rss-guid",
+        "v": "cat-1"
+       },
+       "podcast_id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "metadata",
+      "id": "e1:2faf23d590f00517a644e1f55aae09bb19be6f2b5ca4c160aba744716bb1f1b8",
+      "value": {
+       "chapter_url": null,
+       "chapters": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "image_url": null,
+       "link": null,
+       "media": {
+        "duration": 1800000,
+        "mime_type": "audio/mpeg",
+        "size": "1000",
+        "url": "https://cdn.example.invalid/cat-1.mp3"
+       },
+       "payment_link": null,
+       "pub_date": 1793361600000,
+       "revision": "00000000-0000-4000-8000-000000001f40",
+       "social_interact_url": null,
+       "title": "Catalogued",
+       "transcript_type": null,
+       "transcript_url": null
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "history",
+      "id": "e1:ff564175151924845fbb693f61d776300f20aa70ab2cc5c73f102a6ca054b45d",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "time": 1793880000000
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "identity",
+      "id": "e1:ff564175151924845fbb693f61d776300f20aa70ab2cc5c73f102a6ca054b45d",
+      "value": {
+       "occurrence": {
+        "enclosure_url": "https://cdn.example.invalid/undated-ph.mp3",
+        "guid": "undated-ph",
+        "k": "rss-guid",
+        "title": "Never dated",
+        "v": "undated-ph"
+       },
+       "podcast_id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "last_played",
+      "id": "e1:ff564175151924845fbb693f61d776300f20aa70ab2cc5c73f102a6ca054b45d",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "time": 1793880000000
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "play_state",
+      "id": "e1:ff564175151924845fbb693f61d776300f20aa70ab2cc5c73f102a6ca054b45d",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "play_state": "played"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "played_time",
+      "id": "e1:ff564175151924845fbb693f61d776300f20aa70ab2cc5c73f102a6ca054b45d",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "played_ms": 1200000
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "position",
+      "id": "e1:ff564175151924845fbb693f61d776300f20aa70ab2cc5c73f102a6ca054b45d",
+      "value": {
+       "claim_id": "00000000-0000-4000-8000-000000000007",
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "position": 0
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/placeholder.xml",
+         "url": "https://feeds.example.invalid/placeholder.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/placeholder.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "author": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "funding": [],
+       "image_url": null,
+       "language": null,
+       "link": null,
+       "next_page_url": null,
+       "paged": false,
+       "revision": "00000000-0000-4000-8000-000000002338",
+       "title": "Placeholder Show",
+       "type": "rss"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "state": "subscribed"
+      }
+     }
+    ],
+    "secrets": {},
+    "utc_offset_minutes": 0
+   },
+   "name": "undated-placeholder-first-export"
+  },
+  {
+   "description": "the same records exported 22 days later in another offset: the same rows (pubDate 0), only the file names, dateCreated and the bare podcast's attempt time change",
+   "expected": {
+    "android_db": {
+     "file_name": "NotTennaPodBackup-2026-11-29.db",
+     "ids": {
+      "feeds": {
+       "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4": 1
+      },
+      "items": {
+       "e1:2faf23d590f00517a644e1f55aae09bb19be6f2b5ca4c160aba744716bb1f1b8": 1,
+       "e1:ff564175151924845fbb693f61d776300f20aa70ab2cc5c73f102a6ca054b45d": 2
+      }
+     },
+     "roles": [
+      {
+       "id": 1,
+       "role": "episode"
+      },
+      {
+       "id": 2,
+       "role": "episode"
+      }
+     ],
+     "tables": {
+      "DownloadLog": [],
+      "Favorites": [],
+      "FeedItems": [
+       {
+        "auto_download": 1,
+        "description": null,
+        "feed": 1,
+        "has_simple_chapters": 0,
+        "id": 1,
+        "image_url": null,
+        "item_identifier": "cat-1",
+        "link": null,
+        "media": null,
+        "payment_link": null,
+        "podcastindex_chapter_url": null,
+        "podcastindex_transcript_type": null,
+        "podcastindex_transcript_url": null,
+        "pubDate": 1793361600000,
+        "read": 0,
+        "social_interact_url": null,
+        "title": "Catalogued"
+       },
+       {
+        "auto_download": 1,
+        "description": null,
+        "feed": 1,
+        "has_simple_chapters": 0,
+        "id": 2,
+        "image_url": null,
+        "item_identifier": "undated-ph",
+        "link": null,
+        "media": null,
+        "payment_link": null,
+        "podcastindex_chapter_url": null,
+        "podcastindex_transcript_type": null,
+        "podcastindex_transcript_url": null,
+        "pubDate": 0,
+        "read": 1,
+        "social_interact_url": null,
+        "title": "Never dated"
+       }
+      ],
+      "FeedMedia": [
+       {
+        "download_url": "https://cdn.example.invalid/cat-1.mp3",
+        "downloaded": 0,
+        "duration": 1800000,
+        "feeditem": 1,
+        "file_url": null,
+        "filesize": 1000,
+        "has_embedded_picture": 0,
+        "id": 1,
+        "last_played_time": 0,
+        "mime_type": "audio/mpeg",
+        "playback_completion_date": 0,
+        "played_duration": 0,
+        "position": 0
+       },
+       {
+        "download_url": "https://cdn.example.invalid/undated-ph.mp3",
+        "downloaded": 0,
+        "duration": 0,
+        "feeditem": 2,
+        "file_url": null,
+        "filesize": 0,
+        "has_embedded_picture": 0,
+        "id": 2,
+        "last_played_time": 1793880000000,
+        "mime_type": null,
+        "playback_completion_date": 1793880000000,
+        "played_duration": 1200000,
+        "position": 0
+       }
+      ],
+      "Feeds": [
+       {
+        "author": null,
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": null,
+        "download_url": "https://feeds.example.invalid/placeholder.xml",
+        "downloaded": 1795907700000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 1,
+        "image_url": null,
+        "include_filter": "",
+        "is_paged": 0,
+        "keep_updated": 1,
+        "language": null,
+        "last_update": null,
+        "last_update_failed": 0,
+        "link": null,
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 0,
+        "next_page_link": null,
+        "password": null,
+        "payment_link": null,
+        "sort_order": null,
+        "state": 0,
+        "tags": "#root",
+        "title": "Placeholder Show",
+        "type": "rss",
+        "username": null
+       }
+      ],
+      "Queue": [],
+      "SimpleChapters": [],
+      "android_metadata": [
+       {
+        "locale": "en_US"
+       }
+      ],
+      "ntp_export": [
+       {
+        "download_url": null,
+        "duration": null,
+        "e0": null,
+        "enclosure_url": null,
+        "episode": null,
+        "feed": null,
+        "feed_url": null,
+        "filesize": null,
+        "guid": null,
+        "id": 0,
+        "k": null,
+        "measured_duration": null,
+        "media": null,
+        "media_duration": null,
+        "media_id": null,
+        "mime_type": null,
+        "never_dated": null,
+        "pub_date": null,
+        "publication_time": null,
+        "role": "format",
+        "title": null,
+        "v": null,
+        "version": 1
+       },
+       {
+        "download_url": "https://cdn.example.invalid/cat-1.mp3",
+        "duration": 1800000,
+        "e0": 0,
+        "enclosure_url": "https://cdn.example.invalid/cat-1.mp3",
+        "episode": null,
+        "feed": 1,
+        "feed_url": "https://feeds.example.invalid/placeholder.xml",
+        "filesize": 1000,
+        "guid": "cat-1",
+        "id": 1,
+        "k": "rss-guid",
+        "measured_duration": null,
+        "media": 1,
+        "media_duration": 1800000,
+        "media_id": 1,
+        "mime_type": "audio/mpeg",
+        "never_dated": 0,
+        "pub_date": 1793361600000,
+        "publication_time": null,
+        "role": "episode",
+        "title": null,
+        "v": "cat-1",
+        "version": null
+       },
+       {
+        "download_url": "https://cdn.example.invalid/undated-ph.mp3",
+        "duration": 0,
+        "e0": 0,
+        "enclosure_url": "https://cdn.example.invalid/undated-ph.mp3",
+        "episode": null,
+        "feed": 1,
+        "feed_url": "https://feeds.example.invalid/placeholder.xml",
+        "filesize": 0,
+        "guid": "undated-ph",
+        "id": 2,
+        "k": "rss-guid",
+        "measured_duration": null,
+        "media": 1,
+        "media_duration": null,
+        "media_id": 2,
+        "mime_type": null,
+        "never_dated": 0,
+        "pub_date": 0,
+        "publication_time": null,
+        "role": "episode",
+        "title": "Never dated",
+        "v": "undated-ph",
+        "version": null
+       }
+      ]
+     },
+     "user_version": 3110000
+    },
+    "opml": {
+     "document": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<opml version=\"2.0\">\n  <head>\n    <title>NotTennaPod Subscriptions</title>\n    <dateCreated>29 Nov 26 04:45:00 +0530</dateCreated>\n  </head>\n  <body>\n    <outline text=\"Placeholder Show\" title=\"Placeholder Show\" type=\"rss\" xmlUrl=\"https://feeds.example.invalid/placeholder.xml\" />\n  </body>\n</opml>",
+     "file_name": "nottennapod-feeds-2026-11-29.opml"
+    }
+   },
+   "format": "nottennapod-export-android-v1",
+   "input": {
+    "catalog": [
+     {
+      "episode_id": "e1:2faf23d590f00517a644e1f55aae09bb19be6f2b5ca4c160aba744716bb1f1b8",
+      "pub_date": 1793361600000,
+      "rowid": 1
+     }
+    ],
+    "export_time": 1795907700000,
+    "podcast_ranks": {
+     "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4": 1048576
+    },
+    "records": [
+     {
+      "entity": "episode",
+      "field_group": "identity",
+      "id": "e1:2faf23d590f00517a644e1f55aae09bb19be6f2b5ca4c160aba744716bb1f1b8",
+      "value": {
+       "occurrence": {
+        "enclosure_url": "https://cdn.example.invalid/cat-1.mp3",
+        "guid": "cat-1",
+        "k": "rss-guid",
+        "v": "cat-1"
+       },
+       "podcast_id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "metadata",
+      "id": "e1:2faf23d590f00517a644e1f55aae09bb19be6f2b5ca4c160aba744716bb1f1b8",
+      "value": {
+       "chapter_url": null,
+       "chapters": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "image_url": null,
+       "link": null,
+       "media": {
+        "duration": 1800000,
+        "mime_type": "audio/mpeg",
+        "size": "1000",
+        "url": "https://cdn.example.invalid/cat-1.mp3"
+       },
+       "payment_link": null,
+       "pub_date": 1793361600000,
+       "revision": "00000000-0000-4000-8000-000000001f40",
+       "social_interact_url": null,
+       "title": "Catalogued",
+       "transcript_type": null,
+       "transcript_url": null
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "history",
+      "id": "e1:ff564175151924845fbb693f61d776300f20aa70ab2cc5c73f102a6ca054b45d",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "time": 1793880000000
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "identity",
+      "id": "e1:ff564175151924845fbb693f61d776300f20aa70ab2cc5c73f102a6ca054b45d",
+      "value": {
+       "occurrence": {
+        "enclosure_url": "https://cdn.example.invalid/undated-ph.mp3",
+        "guid": "undated-ph",
+        "k": "rss-guid",
+        "title": "Never dated",
+        "v": "undated-ph"
+       },
+       "podcast_id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "last_played",
+      "id": "e1:ff564175151924845fbb693f61d776300f20aa70ab2cc5c73f102a6ca054b45d",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "time": 1793880000000
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "play_state",
+      "id": "e1:ff564175151924845fbb693f61d776300f20aa70ab2cc5c73f102a6ca054b45d",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "play_state": "played"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "played_time",
+      "id": "e1:ff564175151924845fbb693f61d776300f20aa70ab2cc5c73f102a6ca054b45d",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "played_ms": 1200000
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "position",
+      "id": "e1:ff564175151924845fbb693f61d776300f20aa70ab2cc5c73f102a6ca054b45d",
+      "value": {
+       "claim_id": "00000000-0000-4000-8000-000000000007",
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "position": 0
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/placeholder.xml",
+         "url": "https://feeds.example.invalid/placeholder.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/placeholder.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "author": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "funding": [],
+       "image_url": null,
+       "language": null,
+       "link": null,
+       "next_page_url": null,
+       "paged": false,
+       "revision": "00000000-0000-4000-8000-000000002338",
+       "title": "Placeholder Show",
+       "type": "rss"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "state": "subscribed"
+      }
+     }
+    ],
+    "secrets": {},
+    "utc_offset_minutes": 330
+   },
+   "name": "undated-placeholder-later-export"
+  },
+  {
+   "clamped": true,
+   "description": "values beyond 32 bits: duration, position and played time (the episode's and a unit's, a negative one included) clamped to Android's int bounds; the file size and last-played time kept whole",
+   "expected": {
+    "android_db": {
+     "file_name": "NotTennaPodBackup-2026-11-28.db",
+     "ids": {
+      "feeds": {
+       "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4": 1
+      },
+      "items": {
+       "e1:bff8a1c1985c9fb51f3719a4fe3a35735dbb100b46549a4b6fd0e29cf544b8cd": 2
+      }
+     },
+     "roles": [
+      {
+       "episode": 2,
+       "id": 1,
+       "role": "unit"
+      },
+      {
+       "id": 2,
+       "role": "episode"
+      }
+     ],
+     "tables": {
+      "DownloadLog": [],
+      "Favorites": [],
+      "FeedItems": [
+       {
+        "auto_download": 0,
+        "description": null,
+        "feed": 1,
+        "has_simple_chapters": 0,
+        "id": 1,
+        "image_url": null,
+        "item_identifier": "big",
+        "link": null,
+        "media": null,
+        "payment_link": null,
+        "podcastindex_chapter_url": null,
+        "podcastindex_transcript_type": null,
+        "podcastindex_transcript_url": null,
+        "pubDate": 1777636800000,
+        "read": 0,
+        "social_interact_url": null,
+        "title": "Beyond 32 bits"
+       },
+       {
+        "auto_download": 1,
+        "description": null,
+        "feed": 1,
+        "has_simple_chapters": 0,
+        "id": 2,
+        "image_url": null,
+        "item_identifier": "big",
+        "link": null,
+        "media": null,
+        "payment_link": null,
+        "podcastindex_chapter_url": null,
+        "podcastindex_transcript_type": null,
+        "podcastindex_transcript_url": null,
+        "pubDate": 1777636800000,
+        "read": 0,
+        "social_interact_url": null,
+        "title": "Beyond 32 bits"
+       }
+      ],
+      "FeedMedia": [
+       {
+        "download_url": "https://cdn.example.invalid/big.mp3",
+        "downloaded": 0,
+        "duration": -2147483648,
+        "feeditem": 1,
+        "file_url": null,
+        "filesize": 5000000000,
+        "has_embedded_picture": 0,
+        "id": 1,
+        "last_played_time": 1777640400000,
+        "mime_type": "audio/mpeg",
+        "playback_completion_date": 0,
+        "played_duration": 2147483647,
+        "position": 2147483647
+       },
+       {
+        "download_url": "https://cdn.example.invalid/big.mp3",
+        "downloaded": 0,
+        "duration": 2147483647,
+        "feeditem": 2,
+        "file_url": null,
+        "filesize": 5000000000,
+        "has_embedded_picture": 0,
+        "id": 2,
+        "last_played_time": 2199023255552,
+        "mime_type": "audio/mpeg",
+        "playback_completion_date": 1777723200000,
+        "played_duration": 2147483647,
+        "position": 2147483647
+       }
+      ],
+      "Feeds": [
+       {
+        "author": null,
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": null,
+        "download_url": "https://feeds.example.invalid/clamps.xml",
+        "downloaded": 1795897800000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 1,
+        "image_url": null,
+        "include_filter": "",
+        "is_paged": 0,
+        "keep_updated": 1,
+        "language": null,
+        "last_update": null,
+        "last_update_failed": 0,
+        "link": null,
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 0,
+        "next_page_link": null,
+        "password": null,
+        "payment_link": null,
+        "sort_order": null,
+        "state": 0,
+        "tags": "#root",
+        "title": "Clamps",
+        "type": "rss",
+        "username": null
+       }
+      ],
+      "Queue": [],
+      "SimpleChapters": [],
+      "android_metadata": [
+       {
+        "locale": "en_US"
+       }
+      ],
+      "ntp_export": [
+       {
+        "download_url": null,
+        "duration": null,
+        "e0": null,
+        "enclosure_url": null,
+        "episode": null,
+        "feed": null,
+        "feed_url": null,
+        "filesize": null,
+        "guid": null,
+        "id": 0,
+        "k": null,
+        "measured_duration": null,
+        "media": null,
+        "media_duration": null,
+        "media_id": null,
+        "mime_type": null,
+        "never_dated": null,
+        "pub_date": null,
+        "publication_time": null,
+        "role": "format",
+        "title": null,
+        "v": null,
+        "version": 1
+       },
+       {
+        "download_url": "https://cdn.example.invalid/big.mp3",
+        "duration": -2147483648,
+        "e0": null,
+        "enclosure_url": null,
+        "episode": 2,
+        "feed": 1,
+        "feed_url": "https://feeds.example.invalid/clamps.xml",
+        "filesize": 5000000000,
+        "guid": null,
+        "id": 1,
+        "k": null,
+        "measured_duration": null,
+        "media": null,
+        "media_duration": null,
+        "media_id": 1,
+        "mime_type": "audio/mpeg",
+        "never_dated": null,
+        "pub_date": 1777636800000,
+        "publication_time": null,
+        "role": "unit",
+        "title": null,
+        "v": null,
+        "version": null
+       },
+       {
+        "download_url": "https://cdn.example.invalid/big.mp3",
+        "duration": 2147483647,
+        "e0": 0,
+        "enclosure_url": "https://cdn.example.invalid/big.mp3",
+        "episode": null,
+        "feed": 1,
+        "feed_url": "https://feeds.example.invalid/clamps.xml",
+        "filesize": 5000000000,
+        "guid": "big",
+        "id": 2,
+        "k": "rss-guid",
+        "measured_duration": null,
+        "media": 1,
+        "media_duration": 8589934592,
+        "media_id": 2,
+        "mime_type": "audio/mpeg",
+        "never_dated": 0,
+        "pub_date": 1777636800000,
+        "publication_time": null,
+        "role": "episode",
+        "title": null,
+        "v": "big",
+        "version": null
+       }
+      ]
+     },
+     "user_version": 3110000
+    },
+    "opml": {
+     "document": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<opml version=\"2.0\">\n  <head>\n    <title>NotTennaPod Subscriptions</title>\n    <dateCreated>28 Nov 26 20:30:00 +0000</dateCreated>\n  </head>\n  <body>\n    <outline text=\"Clamps\" title=\"Clamps\" type=\"rss\" xmlUrl=\"https://feeds.example.invalid/clamps.xml\" />\n  </body>\n</opml>",
+     "file_name": "nottennapod-feeds-2026-11-28.opml"
+    }
+   },
+   "format": "nottennapod-export-android-v1",
+   "input": {
+    "catalog": [
+     {
+      "episode_id": "e1:bff8a1c1985c9fb51f3719a4fe3a35735dbb100b46549a4b6fd0e29cf544b8cd",
+      "pub_date": 1777636800000,
+      "rowid": 1
+     }
+    ],
+    "export_time": 1795897800000,
+    "podcast_ranks": {
+     "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4": 1048576
+    },
+    "records": [
+     {
+      "entity": "episode",
+      "field_group": "history",
+      "id": "e1:bff8a1c1985c9fb51f3719a4fe3a35735dbb100b46549a4b6fd0e29cf544b8cd",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "time": 1777723200000
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "identity",
+      "id": "e1:bff8a1c1985c9fb51f3719a4fe3a35735dbb100b46549a4b6fd0e29cf544b8cd",
+      "value": {
+       "occurrence": {
+        "enclosure_url": "https://cdn.example.invalid/big.mp3",
+        "guid": "big",
+        "k": "rss-guid",
+        "v": "big"
+       },
+       "podcast_id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "last_played",
+      "id": "e1:bff8a1c1985c9fb51f3719a4fe3a35735dbb100b46549a4b6fd0e29cf544b8cd",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "time": 2199023255552
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "metadata",
+      "id": "e1:bff8a1c1985c9fb51f3719a4fe3a35735dbb100b46549a4b6fd0e29cf544b8cd",
+      "value": {
+       "chapter_url": null,
+       "chapters": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "image_url": null,
+       "link": null,
+       "media": {
+        "duration": 8589934592,
+        "mime_type": "audio/mpeg",
+        "size": "5000000000",
+        "url": "https://cdn.example.invalid/big.mp3"
+       },
+       "payment_link": null,
+       "pub_date": 1777636800000,
+       "revision": "00000000-0000-4000-8000-000000001f40",
+       "social_interact_url": null,
+       "title": "Beyond 32 bits",
+       "transcript_type": null,
+       "transcript_url": null
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "played_time",
+      "id": "e1:bff8a1c1985c9fb51f3719a4fe3a35735dbb100b46549a4b6fd0e29cf544b8cd",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "played_ms": 1099511627776
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "position",
+      "id": "e1:bff8a1c1985c9fb51f3719a4fe3a35735dbb100b46549a4b6fd0e29cf544b8cd",
+      "value": {
+       "claim_id": "00000000-0000-4000-8000-000000000007",
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "position": 2147483653
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "statistics_units",
+      "id": "e1:bff8a1c1985c9fb51f3719a4fe3a35735dbb100b46549a4b6fd0e29cf544b8cd",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "units": [
+        {
+         "duration_ms": -17179869184,
+         "history": null,
+         "id": "u-big",
+         "last_played": 1777640400000,
+         "played": false,
+         "played_ms": 34359738368,
+         "position": 2147483648
+        }
+       ]
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/clamps.xml",
+         "url": "https://feeds.example.invalid/clamps.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/clamps.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "author": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "funding": [],
+       "image_url": null,
+       "language": null,
+       "link": null,
+       "next_page_url": null,
+       "paged": false,
+       "revision": "00000000-0000-4000-8000-00000000232e",
+       "title": "Clamps",
+       "type": "rss"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "state": "subscribed"
+      }
+     }
+    ],
+    "secrets": {},
+    "utc_offset_minutes": 0
+   },
+   "name": "clamps"
+  }
+ ],
+ "suite": "export_android"
+}

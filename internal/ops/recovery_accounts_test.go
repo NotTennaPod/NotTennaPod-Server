@@ -13,11 +13,11 @@ import (
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/storage"
 )
 
-// A recovery from the restored state (storage/rewind.go) touches only its
-// own account: SQLite gives a row's rowid, once the row is gone, to the next
-// row inserted, whatever its account, and the other account's rows stay
-// byte for byte as they were. And it folds again everything the entries it
-// joins can change, as the full replay does.
+// A recovery after a restore touches only its own account: SQLite gives a
+// row's rowid, once the row is gone, to the next row inserted, whatever its
+// account, and the other account's rows stay byte for byte as they were.
+// And it folds again everything the entries it joins can change, as the
+// full replay does.
 
 // secondAccount is another account on the env's store, with devices of its
 // own. Its svc is the env's at creation: set it again after a restore or a
@@ -251,13 +251,13 @@ func TestRecoveryOpeningAGenerationFoldsTheEarlierOnesAgain(t *testing.T) {
 	}
 	l.restore(t, backup)
 	b2 := l.successor(t, b)
-	_, rewound0 := derivations(t)
+	all0 := derivations(t)
 	r, _ := l.startRecovery(t, b2, nil)
 	if st := statuses(r.upload(t, entries(lost[1:]))); st["joined"] == 0 {
 		t.Fatalf("B's upload: %v", st)
 	}
-	if _, rewound := derivations(t); rewound-rewound0 != 1 {
-		t.Fatalf("%d derivations from the restored state; want 1", rewound-rewound0)
+	if all := derivations(t); all-all0 != 1 {
+		t.Fatalf("%d derivations; want 1", all-all0)
 	}
 	l.fullDerivationAgrees(t, "after the re-subscription without its unsubscription")
 }

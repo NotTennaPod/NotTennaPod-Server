@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/projection"
@@ -174,7 +175,20 @@ func (s *commitRun) push(f map[string]any) string {
 	if s.secrets != nil {
 		body["secrets"], s.secrets = s.secrets, nil
 	}
-	res := s.do(http.MethodPost, "/v1/push", body, s.p.cred).must(http.StatusOK)
+	// The server may finish a slow push after answering busy. Resend
+	// exactly the same slot, fact and secrets until we have its receipt.
+	res := s.do(http.MethodPost, "/v1/push", body, s.p.cred)
+	retried := false
+	for attempt := 0; attempt < 3 && res.status == http.StatusServiceUnavailable && res.str("error") == "server_busy"; attempt++ {
+		delay := res.retryAfter()
+		if delay <= 0 || delay > 30 {
+			s.t.Fatalf("invalid push retry_after: %s", res.raw)
+		}
+		time.Sleep(time.Duration(delay) * time.Second)
+		retried = true
+		res = s.do(http.MethodPost, "/v1/push", body, s.p.cred)
+	}
+	res.must(http.StatusOK)
 	s.p.acked = seq
 	var reply struct {
 		Results []pushResult `json:"results"`
@@ -190,7 +204,7 @@ func (s *commitRun) push(f map[string]any) string {
 	}
 	json.Unmarshal(results[0].Receipt, &receipt)
 	s.outcomes[f["type"].(string)+" "+receipt.Outcome+map[bool]string{true: "/" + receipt.Reason, false: ""}[receipt.Reason != ""]]++
-	if s.recorded != nil && results[0].Status == "accepted" {
+	if s.recorded != nil && (results[0].Status == "accepted" || retried && results[0].Status == "duplicate") {
 		var rec map[string]any
 		dec := json.NewDecoder(bytes.NewReader(results[0].Receipt))
 		dec.UseNumber()
@@ -334,6 +348,18 @@ func (s *commitRun) compareScreens(ref *reference.Library, full bool) {
 	body := bodyValues(s.t, sum)
 	s.checkHead("summary", body["head"], ref)
 	sameBytes(s.t, "summary", body, ref.SummaryBody(projection.DefaultEnqueueLocation, projection.DefaultSortOrder))
+	// The summary's newest listen agrees with a full scan of the same snapshot.
+	var latest *reference.Episode
+	for _, e := range ref.Episodes {
+		if e.LastPlayed > 0 && (latest == nil || e.LastPlayed > latest.LastPlayed || e.LastPlayed == latest.LastPlayed && e.ID > latest.ID) {
+			latest = e
+		}
+	}
+	if latest != nil {
+		sameBytes(s.t, "summary", body, map[string]any{"latest_listening": map[string]any{"episode_id": latest.ID, "last_played": latest.LastPlayed}})
+	} else if body["latest_listening"] != nil {
+		s.t.Fatal("summary reports listening in a library without listening")
+	}
 	for _, q := range []string{"", "?include_marked=true", fmt.Sprintf("?from=%d&to=%d", now-100*24*3600*1000, now), "?from=5&to=5"} {
 		res := s.get("/v1/read/statistics" + q).must(http.StatusOK)
 		u, _ := url.Parse("/x" + q)

@@ -36,6 +36,22 @@ type ImportPodcast struct {
 	Feed        map[string]any // the podcast metadata record fields (PROTOCOL §9.4); without items, the record alone (nil: none)
 	Rows        []ImportRow    // the backup's items, in source order
 	Time        int64          // the import's server time
+	// Table: the rows are a NotTennaPod export's whose table applies
+	// (PROTOCOL §11.5, §11.7): each episode row (Table set) with its unit rows
+	// (UnitOf) is one episode, registered as the table says.
+	Table bool
+}
+
+// ImportTableEpisode is what an applied export table gives an episode row
+// (PROTOCOL §11.5, §11.7).
+type ImportTableEpisode struct {
+	Occurrence    map[string]any // the registered occurrence: k, v and the members the table holds
+	E0            bool           // its ID is a persisted e0: ID
+	NeverDated    bool           // its metadata has no date: the catalog's is its row's
+	Media         bool           // its media row holds its metadata's media
+	MediaDuration *int64         // that media's duration (nil: none)
+	Measured      *int64         // its measured duration (nil: no record; zero included)
+	RowDate       int64          // its row's pubDate
 }
 
 // ImportRow is one source item with its lowest-id media row (Android's join).
@@ -53,6 +69,10 @@ type ImportRow struct {
 	QueueIndex  int    // its place in the Queue table, or -1
 	QueueKey    string // the key and position ID allocated for that place
 	PositionID  string
+	// With an applied export table: an episode row's table values, or a unit
+	// row's episode row (its source item).
+	Table  *ImportTableEpisode
+	UnitOf int64
 }
 
 // ImportedPodcast reports what one imported podcast became.
@@ -146,6 +166,9 @@ func ApplyImportPodcast(ctx *protocol.ApplyContext, x ImportPodcast) (ImportedPo
 		return out, err
 	}
 	refreshID := nameUUID(x.ImportID, "refresh:"+creation)
+	if x.Table && len(x.Rows) > 0 {
+		return out, applyTablePodcast(ctx, x, node, podcast, generation, refreshID, &out)
+	}
 	if len(x.Rows) == 0 {
 		// Unpopulated: its first fetch is a first population (PROTOCOL §11.5). The
 		// file's podcast record still names it until that fetch replaces it
@@ -269,8 +292,26 @@ func importEpisode(ctx *protocol.ApplyContext, x ImportPodcast, podcastNode, gen
 		byItem[r.SourceItem] = r
 		sourceItems = append(sourceItems, r.SourceItem)
 	}
-	e := importedEffect(irows, len(rows) > 1)
+	var table *ImportTableEpisode
+	for _, r := range rows {
+		if r.Table != nil {
+			table = r.Table
+		}
+	}
+	// An export table's rows are one episode wherever their own evidence
+	// would route them: its effect is routed as one, by the table's
+	// occurrence, with its units.
+	grouped := len(rows) > 1 && table == nil
+	e := importedEffect(irows, grouped)
 	state := byItem[stateRow(irows).SourceItem]
+	if table != nil {
+		// The table's measured duration, zero included; none without one.
+		e.Duration = nil
+		if table.Measured != nil {
+			d := *table.Measured
+			e.Duration = &d
+		}
+	}
 	title, _ := str(state.Item.Fields, "title")
 	result := map[string]any{"episode_id": ref.EpisodeID, "generation_id": generation, "occurrence": ref.Occurrence, "title": title,
 		"imported": importedValue(e.Imported), "baseline_id": x.ImportID + "/" + strconv.FormatInt(state.SourceMedia, 10)}
@@ -304,7 +345,10 @@ func importEpisode(ctx *protocol.ApplyContext, x ImportPodcast, podcastNode, gen
 	if e.Duration != nil {
 		result["duration"] = *e.Duration
 	}
-	if len(rows) > 1 {
+	if table != nil {
+		result["table"] = true
+	}
+	if grouped {
 		list := make([]any, len(rows))
 		for i, r := range rows {
 			list[i] = importedRowValue(irows[i], r.Item.Occurrence)
@@ -319,6 +363,15 @@ func importEpisode(ctx *protocol.ApplyContext, x ImportPodcast, podcastNode, gen
 		// catalog record comes with its import decision, which records it
 		// (an admit step applies it from the archive).
 		catalog = map[string]any{"fields": state.Item.Fields, "fetch_time": x.Time}
+		if table != nil {
+			// The table's episode: its metadata is its episode row's, and an
+			// episode its feed never dated keeps its row's date as the
+			// catalog's (PROTOCOL §11.5).
+			catalog["fields"] = tableFields(rows, table)
+			if table.NeverDated {
+				catalog["first_seen"] = table.RowDate
+			}
+		}
 		result["catalog"] = catalog
 	}
 	d, err := ctx.Decide(protocol.DecisionInput{Type: "import.episode", Version: 1,
@@ -454,11 +507,23 @@ func applyImportEpisode(ctx *protocol.ApplyContext, d map[string]any, generation
 	if catalog != nil {
 		fv, _ := object(catalog["fields"])
 		at, _ := integer(catalog["fetch_time"])
-		if _, err := noteCatalogItemAs(ctx, node, ref, fv, at, true); err != nil {
+		seen := at
+		if t, ok := integer(catalog["first_seen"]); ok {
+			seen = t
+		}
+		if _, err := noteCatalogItemAs(ctx, node, ref, fv, seen, true); err != nil {
 			return err
 		}
 		if err := ctx.ContributeAs(node, protocol.ItemScope(ref.EpisodeID), projection.Effect{Kind: projection.KindObservation,
 			Observed: fv, FetchTime: at}); err != nil {
+			return err
+		}
+	}
+	if _, _, result := decisionParts(d); result["table"] == true {
+		// An export table's episode: its registered occurrence is the
+		// podcast's identity evidence for it, as the fetch that first saw it
+		// recorded (PROTOCOL §9.7).
+		if err := tableEvidence(ctx, node, ref); err != nil {
 			return err
 		}
 	}

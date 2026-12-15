@@ -415,12 +415,22 @@ func nullInt(p *int64) any {
 // Contribution returns a node's effect on a scope, if it contributes.
 func (a *AccountTx) Contribution(scope, nodeID string) (string, bool, error) {
 	var e string
-	err := a.w.tx.QueryRowContext(a.w.ctx, `SELECT effect FROM contributions WHERE account_id = ? AND scope = ? AND node_id = ?`,
-		a.id, scope, nodeID).Scan(&e)
+	var encoding int64
+	err := a.w.tx.QueryRowContext(a.w.ctx, `SELECT effect, encoding FROM contributions WHERE account_id = ? AND scope = ? AND node_id = ?`,
+		a.id, scope, nodeID).Scan(&e, &encoding)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
+	} else if err != nil {
+		return "", false, err
 	}
-	return e, err == nil, err
+	if encoding == 1 {
+		dec, err := decodeEffects(a.w.ctx, a.w.tx, a.id, []string{e})
+		if err != nil {
+			return "", false, err
+		}
+		e = dec[0]
+	}
+	return e, true, nil
 }
 
 // RemoveContribution deletes a node's contribution to a scope.

@@ -207,7 +207,7 @@ var (
 // budgetSizes are the sizes of the work budgets' libraries and of what they
 // reach in them. A change's run takes the budgets at ordinary sizes, and
 // NTP_READMODEL_BUDGETS=full at the power user's (5,000 and 50,400 stored
-// episodes; MEDIUM and FULL, docs/TESTING.md). The ordinary ones have the full ones'
+// episodes; the release, docs/TESTING.md). The ordinary ones have the full ones'
 // large podcasts and the counts and depths in them a tenth: the small
 // podcasts (whose episodes the checkpoint, payload and detail cases change),
 // the 240 months, the change pages and batches stay.

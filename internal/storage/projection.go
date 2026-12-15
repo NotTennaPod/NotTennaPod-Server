@@ -342,8 +342,8 @@ type ScopedContribution struct {
 
 // Contribute records a node's effect on a scope (idempotent per scope and node).
 func (a *AccountTx) Contribute(scope, nodeID, effect string) error {
-	_, err := a.w.tx.ExecContext(a.w.ctx, `INSERT INTO contributions (account_id, scope, node_id, effect) VALUES (?, ?, ?, ?)
-		ON CONFLICT (account_id, scope, node_id) DO UPDATE SET effect = excluded.effect`, a.id, scope, nodeID, effect)
+	_, err := a.w.tx.ExecContext(a.w.ctx, `INSERT INTO contributions (account_id, scope, node_id, effect, encoding) VALUES (?, ?, ?, ?, 0)
+		ON CONFLICT (account_id, scope, node_id) DO UPDATE SET effect = excluded.effect, encoding = 0`, a.id, scope, nodeID, effect)
 	return err
 }
 
@@ -355,7 +355,7 @@ func (a *AccountTx) Contributions(scope string) ([]ScopedContribution, error) {
 // contributionsQuery reads one scope's contributions. No ORDER BY: it would
 // make SQLite walk the account's whole rank index per scope; the folds sort by
 // rank themselves.
-const contributionsQuery = `SELECT c.node_id, o.rank, c.effect FROM contributions c
+const contributionsQuery = `SELECT c.node_id, o.rank, c.effect, c.encoding FROM contributions c
 	JOIN node_order o ON o.account_id = c.account_id AND o.node_id = c.node_id
 	WHERE c.account_id = ? AND c.scope = ?`
 
@@ -364,16 +364,32 @@ func contributions(tx *sql.Tx, a *AccountTx, scope string) ([]ScopedContribution
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	return scanContributions(a, rows)
+}
+
+// scanContributions reads contribution rows (node, rank, effect, encoding)
+// and decodes the compact ones (PROTOCOL §17.3).
+func scanContributions(a *AccountTx, rows *sql.Rows) ([]ScopedContribution, error) {
 	var out []ScopedContribution
+	var encodings []int64
 	for rows.Next() {
 		var c ScopedContribution
-		if err := rows.Scan(&c.NodeID, &c.Rank, &c.Effect); err != nil {
+		var e int64
+		if err := rows.Scan(&c.NodeID, &c.Rank, &c.Effect, &e); err != nil {
+			rows.Close()
 			return nil, err
 		}
 		out = append(out, c)
+		encodings = append(encodings, e)
 	}
-	return out, rows.Err()
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := decodeContributions(a.w.ctx, a.w.tx, a.id, out, encodings); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // ContributionsBetween returns a scope's contributions ranked strictly between
@@ -390,16 +406,7 @@ func (a *AccountTx) ContributionsBetween(scope string, low, high int64) ([]Scope
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []ScopedContribution
-	for rows.Next() {
-		var c ScopedContribution
-		if err := rows.Scan(&c.NodeID, &c.Rank, &c.Effect); err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
+	return scanContributions(a, rows)
 }
 
 // ScopesWithPrefix lists scopes starting with prefix (an unsubscribe's fan-out).
@@ -644,7 +651,7 @@ func (a *AccountTx) EpisodeRegistration(episodeID string) (Registration, error) 
 	var r Registration
 	var epoch, seq sql.NullInt64
 	err := a.w.tx.QueryRowContext(a.w.ctx, `SELECT e.registered_by, COALESCE(f.epoch, d.epoch), COALESCE(f.seq, d.seq) FROM episodes e
-		LEFT JOIN facts f ON f.account_id = e.account_id AND f.op_id = e.registered_by
+		LEFT JOIN `+a.archive("facts")+` f ON f.account_id = e.account_id AND f.op_id = e.registered_by
 		LEFT JOIN decisions d ON d.account_id = e.account_id AND d.decision_id = e.registered_by
 		WHERE e.account_id = ? AND e.episode_id = ?`, a.id, episodeID).Scan(&r.Node, &epoch, &seq)
 	if errors.Is(err, sql.ErrNoRows) {

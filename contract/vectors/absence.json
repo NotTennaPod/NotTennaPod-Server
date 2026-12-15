@@ -1,0 +1,1166 @@
+{
+ "cases": [
+  {
+   "changes_from": 190,
+   "cursor_on_chain": true,
+   "cursor_seq": 900,
+   "description": "away, catch up by pull",
+   "expected": {
+    "away_days": 40,
+    "catch_up": "pull",
+    "client": "merge",
+    "days": 40,
+    "log": "away",
+    "reason": "away",
+    "server_alive": [
+     [
+      1770368100000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": 0
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": 1773824100000,
+   "unsent": 3
+  },
+  {
+   "changes_from": 190,
+   "cursor_on_chain": true,
+   "cursor_seq": 500,
+   "description": "away, catch up by delta",
+   "expected": {
+    "away_days": 40,
+    "catch_up": "delta",
+    "client": "merge",
+    "days": 40,
+    "log": "away",
+    "reason": "away",
+    "server_alive": [
+     [
+      1770368100000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": 0
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": 1773824100000,
+   "unsent": 3
+  },
+  {
+   "changes_from": 190,
+   "cursor_on_chain": true,
+   "cursor_seq": 150,
+   "description": "away, catch up by state",
+   "expected": {
+    "away_days": 40,
+    "catch_up": "state",
+    "client": "merge",
+    "days": 40,
+    "log": "away",
+    "reason": "away",
+    "server_alive": [
+     [
+      1770368100000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": 0
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": 1773824100000,
+   "unsent": 3
+  },
+  {
+   "changes_from": 190,
+   "cursor_on_chain": true,
+   "cursor_seq": 900,
+   "description": "outage, catch up by pull",
+   "expected": {
+    "away_days": 15,
+    "catch_up": "pull",
+    "client": "merge",
+    "days": 40,
+    "log": "outage",
+    "reason": "outage",
+    "server_alive": [
+     [
+      1770368100000,
+      1774688100000
+     ],
+     [
+      1776848100000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": 25
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1774688100000
+    ],
+    [
+     1776848100000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": 1773824100000,
+   "unsent": 3
+  },
+  {
+   "changes_from": 190,
+   "cursor_on_chain": true,
+   "cursor_seq": 500,
+   "description": "outage, catch up by delta",
+   "expected": {
+    "away_days": 15,
+    "catch_up": "delta",
+    "client": "merge",
+    "days": 40,
+    "log": "outage",
+    "reason": "outage",
+    "server_alive": [
+     [
+      1770368100000,
+      1774688100000
+     ],
+     [
+      1776848100000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": 25
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1774688100000
+    ],
+    [
+     1776848100000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": 1773824100000,
+   "unsent": 3
+  },
+  {
+   "changes_from": 190,
+   "cursor_on_chain": true,
+   "cursor_seq": 150,
+   "description": "outage, catch up by state",
+   "expected": {
+    "away_days": 15,
+    "catch_up": "state",
+    "client": "merge",
+    "days": 40,
+    "log": "outage",
+    "reason": "outage",
+    "server_alive": [
+     [
+      1770368100000,
+      1774688100000
+     ],
+     [
+      1776848100000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": 25
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1774688100000
+    ],
+    [
+     1776848100000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": 1773824100000,
+   "unsent": 3
+  },
+  {
+   "changes_from": 190,
+   "cursor_on_chain": true,
+   "cursor_seq": 500,
+   "description": "floor (no stamp: a library from before the upgrade), catch up by delta",
+   "expected": {
+    "away_days": null,
+    "catch_up": "delta",
+    "client": "merge",
+    "days": null,
+    "log": "away",
+    "reason": "floor",
+    "server_alive": [
+     [
+      1770368100000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": null
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": null,
+   "unsent": 3
+  },
+  {
+   "changes_from": 190,
+   "cursor_on_chain": false,
+   "cursor_seq": 500,
+   "description": "a cursor off the chain where the commit index keeps its digest: lineage_mismatch before any absence answer",
+   "expected": {
+    "error": "lineage_mismatch",
+    "server_alive": [
+     [
+      1770368100000,
+      1777280100000
+     ]
+    ]
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": 1773824100000,
+   "unsent": 3
+  },
+  {
+   "changes_from": 300,
+   "cursor_on_chain": true,
+   "cursor_seq": 250,
+   "description": "floor, a cursor before the change-position start: state",
+   "expected": {
+    "away_days": null,
+    "catch_up": "state",
+    "client": "silent",
+    "days": null,
+    "log": "away",
+    "reason": "floor",
+    "server_alive": [
+     [
+      1770368100000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": null
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": null,
+   "unsent": 0
+  },
+  {
+   "changes_from": 190,
+   "cursor_on_chain": true,
+   "cursor_seq": 900,
+   "description": "a device that only pushed for 40 days presents its old stamp: away",
+   "expected": {
+    "away_days": 40,
+    "catch_up": "pull",
+    "client": "merge",
+    "days": 40,
+    "log": "away",
+    "reason": "away",
+    "server_alive": [
+     [
+      1770368100000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": 0
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": 1773824100000,
+   "unsent": 5
+  },
+  {
+   "changes_from": 190,
+   "cursor_on_chain": true,
+   "cursor_seq": 900,
+   "description": "the original library, which pulled 2 days ago, proceeds",
+   "expected": {
+    "away_days": null,
+    "catch_up": null,
+    "client": "proceed",
+    "days": null,
+    "log": null,
+    "reason": null,
+    "server_alive": [
+     [
+      1770368100000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": null
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": 1777107300000,
+   "unsent": 5
+  },
+  {
+   "changes_from": 190,
+   "cursor_on_chain": true,
+   "cursor_seq": 900,
+   "description": "its copy (and the copy's successor) presents the copied 35-day-old stamp: away",
+   "expected": {
+    "away_days": 35,
+    "catch_up": "pull",
+    "client": "merge",
+    "days": 35,
+    "log": "away",
+    "reason": "away",
+    "server_alive": [
+     [
+      1770368100000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": 0
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": 1774256100000,
+   "unsent": 5
+  },
+  {
+   "changes_from": 190,
+   "cursor_on_chain": true,
+   "cursor_seq": 900,
+   "description": "away 45 days with nothing to send reconnects silently",
+   "expected": {
+    "away_days": 45,
+    "catch_up": "pull",
+    "client": "silent",
+    "days": 45,
+    "log": "away",
+    "reason": "away",
+    "server_alive": [
+     [
+      1770368100000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": 0
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": 1773392100000,
+   "unsent": 0
+  },
+  {
+   "changes_from": 190,
+   "cursor_on_chain": true,
+   "cursor_seq": 900,
+   "description": "the server stopped 38 of the 41 days: outage, merged",
+   "expected": {
+    "away_days": 3,
+    "catch_up": "pull",
+    "client": "merge",
+    "days": 41,
+    "log": "outage",
+    "reason": "outage",
+    "server_alive": [
+     [
+      1770368100000,
+      1773737700000
+     ],
+     [
+      1777020900000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": 38
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1773737700000
+    ],
+    [
+     1777020900000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": 1773737700000,
+   "unsent": 23
+  },
+  {
+   "changes_from": 190,
+   "cursor_on_chain": true,
+   "cursor_seq": 900,
+   "description": "absent 70 days, the server down 30 of them: 40 days away",
+   "expected": {
+    "away_days": 40,
+    "catch_up": "pull",
+    "client": "merge",
+    "days": 70,
+    "log": "away",
+    "reason": "away",
+    "server_alive": [
+     [
+      1770368100000,
+      1772096100000
+     ],
+     [
+      1774688100000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": 30
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1772096100000
+    ],
+    [
+     1774688100000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": 1771232100000,
+   "unsent": 4
+  },
+  {
+   "changes_from": 190,
+   "cursor_on_chain": true,
+   "cursor_seq": 900,
+   "description": "a quiet account: the server up 45 days, the phone last synchronized on day 2, a browser edit on day 20: away, merged",
+   "expected": {
+    "away_days": 43,
+    "catch_up": "pull",
+    "client": "merge",
+    "days": 43,
+    "log": "away",
+    "reason": "away",
+    "server_alive": [
+     [
+      1772096100000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": 0
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1772096100000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": 1773564900000,
+   "unsent": 1
+  },
+  {
+   "changes_from": 190,
+   "cursor_on_chain": true,
+   "cursor_seq": 900,
+   "description": "refused requests write nothing to the running record: away",
+   "expected": {
+    "away_days": 33,
+    "catch_up": "pull",
+    "client": "merge",
+    "days": 33,
+    "log": "away",
+    "reason": "away",
+    "server_alive": [
+     [
+      1770368100000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": 0
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": 1774428900000,
+   "unsent": 2
+  },
+  {
+   "changes_from": 190,
+   "cursor_on_chain": true,
+   "cursor_seq": 900,
+   "description": "Tailscale down 40 days, the server running: away",
+   "expected": {
+    "away_days": 40,
+    "catch_up": "pull",
+    "client": "merge",
+    "days": 40,
+    "log": "away",
+    "reason": "away",
+    "server_alive": [
+     [
+      1770368100000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": 0
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": 1773824100000,
+   "unsent": 6
+  },
+  {
+   "changes_from": 190,
+   "cursor_on_chain": true,
+   "cursor_seq": 900,
+   "description": "the host suspended 20 of 45 days: outage",
+   "expected": {
+    "away_days": 25,
+    "catch_up": "pull",
+    "client": "merge",
+    "days": 45,
+    "log": "outage",
+    "reason": "outage",
+    "server_alive": [
+     [
+      1770368100000,
+      1774688100000
+     ],
+     [
+      1776416100000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": 20
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1774688100000
+    ],
+    [
+     1776416100000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": 1773392100000,
+   "unsent": 6
+  },
+  {
+   "changes_from": 190,
+   "cursor_on_chain": true,
+   "cursor_seq": 900,
+   "description": "an outage with nothing to send reconnects silently",
+   "expected": {
+    "away_days": 3,
+    "catch_up": "pull",
+    "client": "silent",
+    "days": 41,
+    "log": "outage",
+    "reason": "outage",
+    "server_alive": [
+     [
+      1770368100000,
+      1773737700000
+     ],
+     [
+      1777020900000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": 38
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1773737700000
+    ],
+    [
+     1777020900000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": 1773737700000,
+   "unsent": 0
+  },
+  {
+   "changes_from": 190,
+   "cursor_on_chain": true,
+   "cursor_seq": 900,
+   "description": "a restore's lost span counts as running: away",
+   "expected": {
+    "away_days": 40,
+    "catch_up": "pull",
+    "client": "merge",
+    "days": 40,
+    "log": "away",
+    "reason": "away",
+    "server_alive": [
+     [
+      1770368100000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": 0
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1775552100000
+    ],
+    [
+     1776243300000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [
+    {
+     "backup_time": 1775552100000,
+     "restore_time": 1776243300000
+    }
+   ],
+   "stamp_time": 1773824100000,
+   "unsent": 1
+  },
+  {
+   "changes_from": 190,
+   "cursor_on_chain": true,
+   "cursor_seq": 900,
+   "description": "no stamp, the cursor served: proceeds (its pull issues the first stamp)",
+   "expected": {
+    "away_days": null,
+    "catch_up": null,
+    "client": "proceed",
+    "days": null,
+    "log": null,
+    "reason": null,
+    "server_alive": [
+     [
+      1770368100000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": null
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": null,
+   "unsent": 0
+  },
+  {
+   "changes_from": 190,
+   "cursor_on_chain": true,
+   "cursor_seq": 799,
+   "description": "no stamp, the cursor at the commit before the log floor: still served",
+   "expected": {
+    "away_days": null,
+    "catch_up": null,
+    "client": "proceed",
+    "days": null,
+    "log": null,
+    "reason": null,
+    "server_alive": [
+     [
+      1770368100000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": null
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": null,
+   "unsent": 1
+  },
+  {
+   "changes_from": 190,
+   "cursor_on_chain": true,
+   "cursor_seq": 799,
+   "description": "away, the cursor at the commit before the log floor: a reconnect pull",
+   "expected": {
+    "away_days": 40,
+    "catch_up": "pull",
+    "client": "merge",
+    "days": 40,
+    "log": "away",
+    "reason": "away",
+    "server_alive": [
+     [
+      1770368100000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": 0
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": 1773824100000,
+   "unsent": 1
+  },
+  {
+   "changes_from": 190,
+   "cursor_on_chain": true,
+   "cursor_seq": 900,
+   "description": "a stamp exactly 30 days old proceeds",
+   "expected": {
+    "away_days": null,
+    "catch_up": null,
+    "client": "proceed",
+    "days": null,
+    "log": null,
+    "reason": null,
+    "server_alive": [
+     [
+      1770368100000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": null
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": 1774688100000,
+   "unsent": 1
+  },
+  {
+   "changes_from": 190,
+   "cursor_on_chain": true,
+   "cursor_seq": 900,
+   "description": "a stamp 30 days and 1 ms old: away",
+   "expected": {
+    "away_days": 30,
+    "catch_up": "pull",
+    "client": "merge",
+    "days": 30,
+    "log": "away",
+    "reason": "away",
+    "server_alive": [
+     [
+      1770368100000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": 0
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": 1774688099999,
+   "unsent": 1
+  },
+  {
+   "changes_from": 190,
+   "cursor_on_chain": true,
+   "cursor_seq": 900,
+   "description": "away time exactly 30 days of a 31-day absence: outage",
+   "expected": {
+    "away_days": 30,
+    "catch_up": "pull",
+    "client": "merge",
+    "days": 31,
+    "log": "outage",
+    "reason": "outage",
+    "server_alive": [
+     [
+      1770368100000,
+      1774601700000
+     ],
+     [
+      1774688100000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": 1
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1774601700000
+    ],
+    [
+     1774688100000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": 1774601700000,
+   "unsent": 1
+  },
+  {
+   "changes_from": 190,
+   "cursor_on_chain": true,
+   "cursor_seq": 900,
+   "description": "a 40-day-old stamp that fails verification counts as absent: the served cursor proceeds",
+   "expected": {
+    "away_days": null,
+    "catch_up": null,
+    "client": "proceed",
+    "days": null,
+    "log": null,
+    "reason": null,
+    "server_alive": [
+     [
+      1770368100000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": null
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": 1773824100000,
+   "stamp_valid": false,
+   "unsent": 3
+  },
+  {
+   "changes_from": 190,
+   "cursor_on_chain": false,
+   "cursor_seq": 150,
+   "description": "a cursor off the chain before F, where no digest is kept: floor, a full snapshot",
+   "expected": {
+    "away_days": null,
+    "catch_up": "state",
+    "client": "merge",
+    "days": null,
+    "log": "away",
+    "reason": "floor",
+    "server_alive": [
+     [
+      1770368100000,
+      1777280100000
+     ]
+    ],
+    "unavailable_days": null
+   },
+   "f_seq": 200,
+   "floor_seq": 800,
+   "heartbeats": [
+    [
+     1770368100000,
+     1777280100000
+    ]
+   ],
+   "now": 1777280100000,
+   "restores": [],
+   "stamp_time": null,
+   "unsent": 3
+  },
+  {
+   "description": "a gap of exactly 15 minutes extends the interval",
+   "expected": [
+    [
+     1760000100000,
+     1760002500000
+    ]
+   ],
+   "running_record": {
+    "heartbeats": [
+     [
+      1760000100000,
+      1760000700000
+     ],
+     [
+      1760001600000,
+      1760002500000
+     ]
+    ],
+    "restores": []
+   }
+  },
+  {
+   "description": "a gap of 15 minutes and 1 ms starts a new one",
+   "expected": [
+    [
+     1760000100000,
+     1760000700000
+    ],
+    [
+     1760001600001,
+     1760001600001
+    ]
+   ],
+   "running_record": {
+    "heartbeats": [
+     [
+      1760000100000,
+      1760000700000
+     ],
+     [
+      1760001600001,
+      1760001600001
+     ]
+    ],
+    "restores": []
+   }
+  },
+  {
+   "description": "a clock that jumps 2 hours forward makes a gap",
+   "expected": [
+    [
+     1760000100000,
+     1760001900000
+    ],
+    [
+     1760009100000,
+     1760010900000
+    ]
+   ],
+   "running_record": {
+    "heartbeats": [
+     [
+      1760000100000,
+      1760001900000
+     ],
+     [
+      1760009100000,
+      1760010900000
+     ]
+    ],
+    "restores": []
+   }
+  },
+  {
+   "description": "a restore drops the lost server's later heartbeats and adds [backup, restore]",
+   "expected": [
+    [
+     1760000100000,
+     1760012100000
+    ],
+    [
+     1760012100007,
+     1760066100000
+    ]
+   ],
+   "running_record": {
+    "heartbeats": [
+     [
+      1760000100000,
+      1760030100000
+     ],
+     [
+      1760060100000,
+      1760066100000
+     ]
+    ],
+    "restores": [
+     {
+      "backup_time": 1760012100007,
+      "restore_time": 1760060100000
+     }
+    ]
+   }
+  },
+  {
+   "description": "a restore of a backup older than a gap",
+   "expected": [
+    [
+     1760000100000,
+     1760028600000
+    ]
+   ],
+   "running_record": {
+    "heartbeats": [
+     [
+      1760000100000,
+      1760003100000
+     ],
+     [
+      1760015100000,
+      1760018100000
+     ],
+     [
+      1760027100000,
+      1760028600000
+     ]
+    ],
+    "restores": [
+     {
+      "backup_time": 1760001600000,
+      "restore_time": 1760027100000
+     }
+    ]
+   }
+  }
+ ],
+ "suite": "absence"
+}

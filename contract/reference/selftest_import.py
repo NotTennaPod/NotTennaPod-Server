@@ -11,6 +11,9 @@ Checks:
 - podcast grouping and lifecycle, policies and credentials on hand-built feeds;
 - Android's own statistics SQL equals the projection on the four real 3.12.1 libraries;
 - each generated fixture produces exactly its documented mismatches, and the four-value unit (no PLAYED flag) produces the documented extra one;
+- a NotTennaPod export's table (PROTOCOL §11.7): applied when it describes the rows, ignored
+  with its reason otherwise (the file then imports exactly as without it), and a file
+  without one imported by the ordinary rules;
 - the vectors on disk equal a fresh computation (and the generated .db files hold exactly
   the rows defined here).
 
@@ -24,6 +27,7 @@ import os
 import shutil
 import sqlite3
 import sys
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -31,6 +35,8 @@ import import_android as ia  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(HERE))
 VECTORS = os.path.join(REPO, "contract", "vectors", "import")
+# Files with a NotTennaPod export's table that the import applies (PROTOCOL §11.7).
+TABLE_VECTORS = os.path.join(REPO, "contract", "vectors", "import-table")
 REAL_DIR = os.path.join(REPO, "internal", "importer", "androiddb", "testdata", "android-3.12.1")
 REAL_FIXTURES = ["archived-credentials-library", "authentication-preview-library",
                  "emulator-parity-library", "first-journey-downloaded"]
@@ -361,12 +367,151 @@ FIXTURES = {
             "per_podcast.episodes_started_marked", "per_podcast.episodes", "per_podcast.total_ms",
             "window.played_ms")],
     },
+    # A media row without an address that holds listening state (Android keeps such rows; the
+    # export writes them back, PROTOCOL §11.7's R-media).
+    "media-null-url-state": {
+        "description": "a FeedMedia row with a NULL download_url holding a position, played time, a duration "
+                       "and positive completion and last-played dates; a played row without an address and "
+                       "without listening; an ordinary row beside them",
+        "feeds": [_feed(1, "Null URL Show", "https://nullurl.example.invalid/feed.xml")],
+        "items": [
+            _item(1, 1, "Listened without an address", "nu-1", ms(2026, 5, 1)),
+            _item(2, 1, "Played without an address", "nu-2", ms(2026, 5, 8), read=1),
+            _item(3, 1, "Ordinary", "nu-3", ms(2026, 5, 15)),
+        ],
+        "media": [
+            _media(1, 1, None, 1800000, 120000, 600000, ms(2026, 5, 3, 20), ms(2026, 5, 3, 21), mime=None),
+            _media(2, 2, None, 0, mime=None),
+            _media(3, 3, "https://nullurl.example.invalid/nu-3.mp3", 2400000, 0, 2400000,
+                   ms(2026, 5, 16), ms(2026, 5, 16)),
+        ],
+        "queue": [{"id": 0, "feeditem": 1, "feed": 1}],
+        "favorites": [{"id": 1, "feeditem": 2, "feed": 1}],
+        "expected_differences": [],
+    },
+    # Duplicate rows of one episode without an enclosure: the import makes a statistics unit
+    # on an episode that has no media (the export keeps both rows, PROTOCOL §11.7).
+    "units-no-enclosure": {
+        "description": "two rows of one GUID without an enclosure, each with a NULL-address media row holding "
+                       "its own listening (the later-played row is the state row, the other a statistics unit); "
+                       "an ordinary episode beside them",
+        "feeds": [_feed(1, "Units Without Enclosure", "https://units.example.invalid/feed.xml")],
+        "items": [
+            _item(1, 1, "Rerun (first copy)", "une-1", ms(2026, 6, 1)),
+            _item(2, 1, "Rerun", "une-1", ms(2026, 6, 1), read=1),
+            _item(3, 1, "Other", "une-2", ms(2026, 6, 8)),
+        ],
+        "media": [
+            _media(1, 1, None, 1500000, 0, 400000, ms(2026, 6, 2), ms(2026, 6, 2), mime=None),
+            _media(2, 2, None, 1500000, 50000, 900000, ms(2026, 6, 5), ms(2026, 6, 5), mime=None),
+            _media(3, 3, "https://units.example.invalid/une-2.mp3", 1000000),
+        ],
+        "queue": [],
+        "favorites": [{"id": 1, "feeditem": 1, "feed": 1}],
+        "expected_differences": [],
+    },
 }
 
 
 def write_fixture(name, path):
+    if name in TABLE_FIXTURES:
+        TABLE_FIXTURES[name]["write"](path)
+        return
     fx = FIXTURES[name]
     ia.write_library(path, fx["feeds"], fx["items"], fx["media"], fx["queue"], fx["favorites"], fx.get("chapters", ()))
+
+
+# ---------------------------------------------------------------------------
+# Files a NotTennaPod export wrote (PROTOCOL §11.7), with its export table
+# ---------------------------------------------------------------------------
+
+def table_library():
+    """A server library (records, as export_android.py reads them) with what only the export
+    table carries: a disputed GUID's later release after a statistics reset (no units), one a
+    refresh re-dated and moved after its registration (with a unit), a measured zero with a
+    unit, an episode its feed never dated and one whose metadata has no media beside its
+    registered enclosure, with listening."""
+    import selftest_export as se
+    b = se.Builder(export_time=ms(2026, 11, 28, 20, 30))
+    for key, url, second, units, played in (
+            ("reset", "https://reset.example.invalid/feed.xml",
+             se.episode_metadata("Late (re-dated)", CDN + "/r-a.mp3", duration=1000000, pub_date=ms(2024, 1, 14)),
+             None, 0),
+            ("redated", "https://redated.example.invalid/feed.xml",
+             se.episode_metadata("Late (moved)", CDN + "/now.mp3", duration=1000000, pub_date=ms(2024, 1, 22)),
+             [se.unit("u-moved", duration_ms=1100000)], 500000)):
+        b.podcast(key, url, metadata=se.podcast_metadata("Reused GUID (%s)" % key))
+        a = CDN + ("/r-a.mp3" if key == "reset" else "/m-a.mp3")
+        b.episode(key, key + "-first", guid="late", enclosure=a,
+                  metadata=se.episode_metadata("Late (first)", a, duration=1000000, pub_date=ms(2024, 1, 1)),
+                  catalog=(len(b.catalog) + 1, ms(2024, 1, 1)), play_state="played", played_ms=played,
+                  last_played=ms(2024, 1, 2), history=ms(2024, 1, 2))
+        b.episode(key, key + "-second", guid="late", enclosure=CDN + "/%s-b.mp3" % key, occ_time=ms(2024, 1, 21),
+                  release=True, metadata=second, catalog=(len(b.catalog) + 1, second["pub_date"]),
+                  play_state="unplayed", position=500000, played_ms=played, last_played=ms(2024, 2, 1), units=units)
+    b.podcast("other", "https://other.example.invalid/feed.xml", metadata=se.podcast_metadata("Other rules"))
+    b.episode("other", "zero", guid="zero", enclosure=CDN + "/zero.mp3",
+              metadata=se.episode_metadata("Measured zero", CDN + "/zero.mp3", duration=3600000,
+                                           pub_date=ms(2026, 1, 1)),
+              catalog=(len(b.catalog) + 1, ms(2026, 1, 1)), play_state="played", played_ms=0,
+              last_played=ms(2026, 2, 1), measured=0, units=[se.unit("u-zero", duration_ms=1500000)])
+    b.episode("other", "undated", guid="undated", enclosure=CDN + "/undated.mp3",
+              metadata=se.episode_metadata("Never dated", CDN + "/undated.mp3"),
+              catalog=(len(b.catalog) + 1, ms(2026, 3, 4, 9)), play_state="new")
+    b.episode("other", "no-media", guid="no-media", enclosure=CDN + "/registered.mp3",
+              metadata=se.episode_metadata("Feed dropped the enclosure", pub_date=ms(2026, 3, 5)),
+              catalog=(len(b.catalog) + 1, ms(2026, 3, 5)), position=60000, played_ms=60000,
+              last_played=ms(2026, 3, 6))
+    return b.input()
+
+
+def _write_export(path, export_table=True, change=None):
+    import export_android as ex
+    ex.write_database(path, ex.export_database(table_library()), export_table=export_table)
+    if change is not None:
+        conn = sqlite3.connect(path)
+        try:
+            for sql in change:
+                conn.execute(sql)
+            conn.commit()
+        finally:
+            conn.close()
+
+
+# Android refreshed the feed after importing the file: a new episode, its row and media row.
+NEW_EPISODE = ["INSERT INTO FeedItems (id, title, pubDate, read, feed, has_simple_chapters, item_identifier, "
+               "auto_download) VALUES (100, 'New after the import', %d, -1, 3, 0, 'new-1', 1)" % ms(2026, 12, 1),
+               "INSERT INTO FeedMedia (id, duration, download_url, downloaded, position, filesize, mime_type, "
+               "playback_completion_date, feeditem, played_duration, has_embedded_picture, last_played_time) "
+               "VALUES (100, 1000, '%s/new-1.mp3', 0, 0, 0, 'audio/mpeg', 0, 100, 0, -1, 0)" % CDN]
+
+TABLE_FIXTURES = {
+    "export-table-applied": {
+        "dir": TABLE_VECTORS,
+        "description": "a NotTennaPod export with its export table, which the import applies: a disputed GUID's "
+                       "later release after a statistics reset (rows holding the first release's address) stays "
+                       "its own episode; a later release re-dated and moved after its registration keeps its "
+                       "current address and date; a measured zero beside a unit stays zero; an episode its feed "
+                       "never dated keeps no date of its own; an episode whose metadata has no media keeps none",
+        "write": lambda path: _write_export(path),
+        "expected_differences": [],
+    },
+    "export-table-rows-changed": {
+        "dir": VECTORS,
+        "description": "the same export after Android refreshed a feed (a new episode row): the export table no "
+                       "longer describes the rows, so the import reports it ignored (rows_changed) and imports "
+                       "the file as any Android backup, merging the reset release into the first",
+        "write": lambda path: _write_export(path, change=NEW_EPISODE),
+        "expected_differences": [],
+    },
+    "export-table-absent": {
+        "dir": VECTORS,
+        "description": "the same export's rows without the export table: a plain Android backup, imported by "
+                       "the ordinary rules (no export_table in the result)",
+        "write": lambda path: _write_export(path, export_table=False),
+        "expected_differences": [],
+    },
+}
 
 
 def diff_keys(entries):
@@ -793,6 +938,26 @@ def test_generated():
         "episode_notification", "auto_delete", "auto_download_filter", "episode_list_filter", "sort_order"]}],
         "episode_auto_download_off": 3}, "device-only: what is not carried")
 
+    out = ia.analyze(os.path.join(SCRATCH, "media-null-url-state.db"))
+    eps = by_items(out)
+    e = eps[(1,)]
+    eq((e["identity"], e["position_ms"], e["duration_ms"], e["history"], e["baseline"], e["queued"]),
+       ({"k": "rss-guid", "v": "nu-1"}, 120000, 1800000, ms(2026, 5, 3, 21),
+        {"source_item_id": 1, "source_media_id": 1, "played_ms": 600000, "last_played": ms(2026, 5, 3, 20),
+         "history": ms(2026, 5, 3, 21)}, True),
+       "media-null-url-state: a media row without an address keeps its state")
+    eq((eps[(2,)]["play_state"], eps[(2,)]["baseline"], eps[(2,)]["favorite"]), ("played", None, True),
+       "media-null-url-state: a played row without an address or listening")
+
+    out = ia.analyze(os.path.join(SCRATCH, "units-no-enclosure.db"))
+    e = by_items(out)[(1, 2)]
+    eq((e["identity"], e["state_item_id"], e["play_state"], e["position_ms"], e["favorite"]),
+       ({"k": "rss-guid", "v": "une-1"}, 2, "played", 50000, True),
+       "units-no-enclosure: two rows without an enclosure are one episode, the later-played the state row")
+    eq([(u["source_item_id"], u["played_ms"], u["last_played"], u["history"], u["duration_ms"]) for u in e["units"]],
+       [(1, 400000, ms(2026, 6, 2), ms(2026, 6, 2), 1500000)],
+       "units-no-enclosure: the other row is a statistics unit of an episode without media")
+
     # Without the unit's PLAYED flag, a merged PLAYED row's duration is missed (ruling 1's reason).
     out = ia.analyze(os.path.join(SCRATCH, "parity-gaps.db"))
     lit = four_value_mismatches(out)
@@ -807,12 +972,160 @@ def test_generated():
        (13, None, ms(2026, 8, 2)), "parity-gaps: a state row removed from history leaves the episode without one")
 
 
+def _plan(path, table=True):
+    lib = ia.read_library(path)
+    if not table:
+        lib["export_table"] = None
+    return ia.plan_import(lib)
+
+
+def _scratch_export(name, sql=(), export_table=True):
+    path = os.path.join(SCRATCH, name + ".db")
+    _write_export(path, export_table=export_table, change=list(sql))
+    return path
+
+
+def _scratch_case(case, sql=()):
+    """An export vector case's file (selftest_export.py), with `sql` applied."""
+    import export_android as ex
+    import selftest_export as se
+    path = os.path.join(SCRATCH, "case-%s-%d.db" % (case, zlib.crc32(repr(list(sql)).encode())))
+    ex.write_database(path, se.by_name()[case]["expected"]["android_db"])
+    conn = sqlite3.connect(path)
+    try:
+        for q in sql:
+            conn.execute(q)
+        conn.commit()
+    finally:
+        conn.close()
+    return path
+
+
+def test_export_table():
+    """PROTOCOL §11.7, "The export table": applied when it describes the file's rows exactly,
+    otherwise ignored with its reason and the file imported by the ordinary rules, exactly as
+    a file without it; a file without one is imported as before, with no `export_table`."""
+    os.makedirs(SCRATCH, exist_ok=True)
+    applied = _scratch_export("table-applied")
+    plan = _plan(applied)
+    eq(plan["result"].get("export_table"), {"status": "applied"}, "export table: applied")
+    eps = {e["source_item_ids"][0]: e for p in plan["podcasts"] for e in p["episodes"]}
+    eq([(tuple(e["source_item_ids"]), e["identity"].get("k"), e["play_state"], e["position_ms"])
+        for p in plan["podcasts"][:1] for e in p["episodes"]],
+       [((1,), "rss-guid", "played", 0), ((2,), "rss-guid+enclosure", "unplayed", 500000)],
+       "export table: a release after a reset stays its own episode with its state")
+    moved = eps[4]
+    eq((moved["source_item_ids"], moved["export_table"]["item_id"], moved["export_table"]["occurrence"]),
+       ([4, 5], 5, {"k": "rss-guid+enclosure", "v": "late\x1f" + CDN + "/redated-b.mp3", "guid": "late",
+                    "enclosure_url": CDN + "/redated-b.mp3", "publication_time": ms(2024, 1, 21)}),
+       "export table: a re-dated release, its metadata row and its registered occurrence")
+    zero = [e for e in eps.values() if e["export_table"]["occurrence"].get("guid") == "zero"][0]
+    eq((zero["duration_ms"], zero["export_table"]["measured_duration_ms"], zero["export_table"]["media_duration_ms"],
+        [u["duration_ms"] for u in zero["units"]]), (0, 0, 3600000, [1500000]),
+       "export table: the measured zero, the feed's duration and the unit's own")
+    flags = {e["export_table"]["occurrence"]["guid"]: (e["export_table"]["never_dated"], e["export_table"]["media"])
+             for e in eps.values() if e["export_table"]["occurrence"]["guid"] in ("undated", "no-media")}
+    eq(flags, {"undated": (True, True), "no-media": (False, False)},
+       "export table: the catalog's date and media held as the export held them")
+    plain = _plan(applied, table=False)
+    check("export_table" not in plain["result"], "export table: without it the result has no export_table")
+    eq([len(p["episodes"]) for p in plain["podcasts"]], [1, 2, 3],
+       "export table: without it the reset release joins the first (the ordinary rules)")
+
+    absent = _scratch_export("table-absent", export_table=False)
+    eq(_plan(absent), plain, "export table: a file without it imports exactly by the ordinary rules")
+
+    # Ignored, with its reason: the file imports exactly as one without the table.
+    T = ia.EXPORT_TABLE
+    cases = [
+        ("a new episode after a refresh", NEW_EPISODE, "rows_changed"),
+        ("a row Android deleted", ["DELETE FROM FeedItems WHERE id = 6", "DELETE FROM FeedMedia WHERE id = 6"],
+         "rows_changed"),
+        ("a date a refresh changed", ["UPDATE FeedItems SET pubDate = pubDate + 1 WHERE id = 2"], "rows_changed"),
+        ("an address a refresh changed", ["UPDATE FeedMedia SET download_url = 'https://x.invalid/a.mp3' "
+                                          "WHERE id = 5"], "rows_changed"),
+        ("a duration Android measured", ["UPDATE FeedMedia SET duration = 1234 WHERE id = 7"], "rows_changed"),
+        ("a size a refresh learned", ["UPDATE FeedMedia SET filesize = 99 WHERE id = 1"], "rows_changed"),
+        ("a GUID a refresh changed", ["UPDATE FeedItems SET item_identifier = 'other' WHERE id = 4"], "rows_changed"),
+        ("a duration the table does not explain", ["UPDATE %s SET measured_duration = 5 WHERE id = 7" % T],
+         "rows_changed"),
+        ("an address that is not the registered enclosure",
+         ["UPDATE %s SET enclosure_url = 'https://x.invalid/other.mp3' WHERE id = 9" % T], "rows_changed"),
+        ("another version", ["UPDATE %s SET version = 2 WHERE id = 0" % T], "unsupported_version"),
+        ("no header", ["DELETE FROM %s WHERE id = 0" % T], "invalid"),
+        ("a missing column", ["ALTER TABLE %s DROP COLUMN title" % T], "invalid"),
+        ("an unknown role", ["UPDATE %s SET role = 'other' WHERE id = 1" % T], "invalid"),
+        ("a unit of a unit", ["UPDATE %s SET episode = 4 WHERE id = 4" % T], "invalid"),
+        ("a unit of another feed's episode", ["UPDATE %s SET episode = 1 WHERE id = 4" % T], "invalid"),
+        ("two episodes of one identity", ["UPDATE %s SET k = 'rss-guid', v = 'late' WHERE id = 2" % T], "invalid"),
+        ("a derived ID without a kind", ["UPDATE %s SET k = 'none', v = '' WHERE id = 1" % T], "invalid"),
+        ("a text where a number belongs", ["UPDATE %s SET never_dated = 'yes' WHERE id = 1" % T], "invalid"),
+        ("a value in the header", ["UPDATE %s SET feed = 1 WHERE id = 0" % T], "invalid"),
+        ("a version on an item's row", ["UPDATE %s SET version = 1 WHERE id = 1" % T], "invalid"),
+        ("a row twice", ["CREATE TABLE copy AS SELECT * FROM %s" % T, "DROP TABLE %s" % T,
+                         "CREATE TABLE %s AS SELECT * FROM copy UNION ALL SELECT * FROM copy WHERE id = 1" % T,
+                         "DROP TABLE copy"], "invalid"),
+        ("a unit without a media row", ["DELETE FROM FeedMedia WHERE id = 6",
+                                        "UPDATE %s SET media_id = NULL, download_url = NULL, filesize = NULL, "
+                                        "mime_type = NULL, duration = NULL WHERE id = 6" % T], "invalid"),
+        # What the table's episodes assume of the rows' state.
+        ("a unit Android played after its episode", ["UPDATE FeedMedia SET last_played_time = %d WHERE id = 4"
+                                                     % ms(2024, 3, 1)], "rows_changed"),
+        ("two feeds' rows swapped", ["UPDATE Feeds SET id = 99 WHERE id = 1", "UPDATE Feeds SET id = 1 WHERE id = 2",
+                                     "UPDATE Feeds SET id = 2 WHERE id = 99"], "rows_changed"),
+        ("a feed address Android changed", ["UPDATE Feeds SET download_url = 'https://moved.example.invalid/feed.xml' "
+                                            "WHERE id = 3"], "rows_changed"),
+        ("chapters a refresh gave a unit", ["UPDATE FeedItems SET has_simple_chapters = 1 WHERE id = 6",
+                                            "INSERT INTO SimpleChapters (id, title, start, feeditem) "
+                                            "VALUES (100, 'Intro', 0, 6)"], "rows_changed"),
+    ]
+    # Rows renumbered among themselves, with every column the table holds alike: a unit and its
+    # episode (both 1800000 long) exchange IDs, rows, media rows and chapters.
+    swap = ["UPDATE FeedItems SET id = 99 WHERE id = 2", "UPDATE FeedItems SET id = 2 WHERE id = 3",
+            "UPDATE FeedItems SET id = 3 WHERE id = 99", "UPDATE FeedMedia SET id = 99, feeditem = 99 WHERE id = 2",
+            "UPDATE FeedMedia SET id = 2, feeditem = 2 WHERE id = 3",
+            "UPDATE FeedMedia SET id = 3, feeditem = 3 WHERE id = 99",
+            "UPDATE SimpleChapters SET feeditem = 2 WHERE feeditem = 3"]
+    swapped = [
+        ("a unit and its episode swapped", "units-keep-metadata", swap, "rows_changed"),
+        ("a unit and its episode swapped, last played alike", "units-keep-metadata",
+         swap + ["UPDATE FeedMedia SET last_played_time = %d WHERE id IN (2, 3)" % ms(2026, 2, 1)], "rows_changed"),
+    ]
+    paths = [(what, _scratch_export("table-%d" % n, sql), reason) for n, (what, sql, reason) in enumerate(cases)]
+    paths += [(what, _scratch_case(case, sql), reason) for what, case, sql, reason in swapped]
+    for what, path, reason in paths:
+        got = _plan(path)
+        eq(got["result"].get("export_table"), {"status": "ignored", "reason": reason}, "export table: %s" % what)
+        eq(got, _with_status(_plan(path, table=False), got), "export table: %s imports by the ordinary rules" % what)
+    for _, case, _, _ in swapped:
+        eq(_plan(_scratch_case(case))["result"].get("export_table"), {"status": "applied"},
+           "export table: %s as exported is applied" % case)
+
+    # Listening Android added after the import changes no row the table describes: applied,
+    # and the state is the rows'.
+    path = _scratch_export("table-listened", ["UPDATE FeedMedia SET position = 70000, played_duration = 90000, "
+                                              "last_played_time = %d WHERE id = 2" % ms(2026, 12, 2),
+                                              "UPDATE FeedItems SET read = 1 WHERE id = 1"])
+    got = _plan(path)
+    eq(got["result"].get("export_table"), {"status": "applied"}, "export table: applied after listening")
+    eq([(e["play_state"], e["position_ms"], e["baseline"]["played_ms"]) for e in got["podcasts"][0]["episodes"]],
+       [("played", 0, 0), ("unplayed", 70000, 90000)],
+       "export table: the state comes from the rows")
+
+
+def _with_status(plan, like):
+    plan["result"]["export_table"] = like["result"].get("export_table")
+    return plan
+
+
 def table_rows(path):
     conn = ia.open_readonly(path)
     try:
         out = {"user_version": conn.execute("PRAGMA user_version").fetchone()[0]}
+        out["schema"] = [r[0] for r in conn.execute("SELECT sql FROM sqlite_master ORDER BY rowid")]
         for t in ("android_metadata", "Feeds", "FeedItems", "FeedMedia", "DownloadLog", "Queue",
-                  "SimpleChapters", "Favorites"):
+                  "SimpleChapters", "Favorites") + ((ia.EXPORT_TABLE,) if any(
+                      "TABLE %s " % ia.EXPORT_TABLE in d for d in out["schema"] if d) else ()):
             out[t] = [tuple(r) for r in conn.execute("SELECT * FROM %s" % t)]
         return out
     finally:
@@ -824,6 +1137,9 @@ def vector_targets():
     out = []
     for name in sorted(FIXTURES):
         out.append((name, os.path.join(VECTORS, name + ".db"), "contract/vectors/import/%s.db" % name))
+    for name, fx in sorted(TABLE_FIXTURES.items()):
+        out.append((name, os.path.join(fx["dir"], name + ".db"),
+                    "contract/vectors/%s/%s.db" % (os.path.basename(fx["dir"]), name)))
     for name in REAL_FIXTURES:
         out.append((name, os.path.join(REAL_DIR, name + ".db"),
                     "internal/importer/androiddb/testdata/android-3.12.1/%s.db" % name))
@@ -833,16 +1149,19 @@ def vector_targets():
 
 def test_vectors_on_disk():
     os.makedirs(SCRATCH, exist_ok=True)
-    for name in sorted(FIXTURES):
-        on_disk = os.path.join(VECTORS, name + ".db")
+    for name in sorted(FIXTURES) + sorted(TABLE_FIXTURES):
+        on_disk = os.path.join(TABLE_FIXTURES[name]["dir"] if name in TABLE_FIXTURES else VECTORS, name + ".db")
         if not os.path.exists(on_disk):
             check(False, "missing generated fixture %s (run --write)" % on_disk)
             continue
         fresh = os.path.join(SCRATCH, name + ".fresh.db")
         write_fixture(name, fresh)
         eq(table_rows(on_disk), table_rows(fresh), "contents of %s.db" % name)
+    on_disk_files = sorted(f for f in os.listdir(TABLE_VECTORS)) if os.path.isdir(TABLE_VECTORS) else []
+    eq(on_disk_files, sorted(n + x for n, fx in TABLE_FIXTURES.items() if fx["dir"] == TABLE_VECTORS
+                             for x in (".db", ".json")), "the files of contract/vectors/import-table")
     for name, db, label in vector_targets():
-        jp = os.path.join(VECTORS, name + ".json")
+        jp = os.path.join(os.path.dirname(db) if name in TABLE_FIXTURES else VECTORS, name + ".json")
         if not os.path.exists(jp) or not os.path.exists(db):
             check(False, "missing vector %s" % jp)
             continue
@@ -852,26 +1171,31 @@ def test_vectors_on_disk():
         check(on_disk == fresh, "vector %s equals a fresh computation" % jp)
         st = on_disk["cases"][0]["statistics"]
         check(st["mismatches"] == [], "vector %s has no mismatch" % name)
-        if name in FIXTURES:
-            eq(diff_keys(st["expected_differences"]), set(FIXTURES[name]["expected_differences"]),
+        fx = FIXTURES.get(name) or TABLE_FIXTURES.get(name)
+        if fx is not None:
+            eq(diff_keys(st["expected_differences"]), set(fx["expected_differences"]),
                "vector %s: expected differences" % name)
 
 
 def vector(name, db, label):
     """A contract vector file (`{suite, cases}`, docs/CONTRACT.md) with one case."""
     out = ia.analyze(db, label)
-    if name in FIXTURES:
-        out["description"] = FIXTURES[name]["description"]
+    fx = FIXTURES.get(name) or TABLE_FIXTURES.get(name)
+    if fx is not None:
+        out["description"] = fx["description"]
     return {"suite": "import_android", "cases": [out]}
 
 
 def write_vectors():
     os.makedirs(VECTORS, exist_ok=True)
+    os.makedirs(TABLE_VECTORS, exist_ok=True)
     for name in sorted(FIXTURES):
         write_fixture(name, os.path.join(VECTORS, name + ".db"))
+    for name, fx in sorted(TABLE_FIXTURES.items()):
+        write_fixture(name, os.path.join(fx["dir"], name + ".db"))
     for name, db, label in vector_targets():
         out = vector(name, db, label)
-        with open(os.path.join(VECTORS, name + ".json"), "w") as f:
+        with open(os.path.join(os.path.dirname(db) if name in TABLE_FIXTURES else VECTORS, name + ".json"), "w") as f:
             f.write(ia.dumps(out))
         st = out["cases"][0]["statistics"]
         print("wrote %s.json (%d mismatches, %d expected differences)"
@@ -882,7 +1206,7 @@ def main(argv):
     if "--write" in argv:
         write_vectors()
     tests = [test_schema, test_release_groups, test_identity_and_grouping, test_merged_state, test_podcasts,
-             test_unsupported, test_real_fixtures, test_generated, test_vectors_on_disk]
+             test_unsupported, test_real_fixtures, test_generated, test_export_table, test_vectors_on_disk]
     for t in tests:
         n = len(FAILURES)
         try:

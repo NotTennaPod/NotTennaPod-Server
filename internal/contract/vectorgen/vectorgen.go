@@ -16,6 +16,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/compactenc"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
 )
 
@@ -75,6 +76,7 @@ func Fixed() []Suite {
 		digestFixed(),
 		cursorFixed(),
 		partsFixed(),
+		compactEncodingFixed(),
 	}
 }
 
@@ -959,3 +961,40 @@ func flipTrailingBit(s string) string {
 }
 
 func insertAt(s string, i int, insert string) string { return s[:i] + insert + s[i:] }
+
+// compactEncodingFixed is the compact encoding of contributions (PROTOCOL
+// §17.3, contract-v2): decode(encoded, dictionary, values) returns effect.
+func compactEncodingFixed() Suite {
+	effects := []string{
+		`{"kind":"session_checkpoint","ordinal":3,"position":60000,"ref":{"episode":"` + opA + `","generation":"` + opB + `","podcast":"` + accountA + `"},"session":"` + opB + `","time":1700000000000}`,
+		`{"kind":"observation","observed":{"media":null,"title":"#1 $2 \"` + opA + `\""},"ref":{"episode":"` + opA + `"}}`,
+		`{"compound":[{"kind":"observation","observed":{"media":{"url":"https://example.invalid/a.mp3"},"title":"A"}},{"kind":"observation","observed":{"media":null,"title":"A"}}],"kind":"compound"}`,
+		`{"covered":["` + opA + `","` + opB + `","` + opA + `"],"kind":"history_clear","time":5}`,
+		`{"cuts":[{"ordinal":2,"session":"` + opB + `"}],"kind":"statistics_reset","note":"AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE"}`,
+		`{"kind":"observation","observed":["not","an","object"],"title":"été \\\" \\\\ #"}`,
+		`{"imported":{"rows":[{"played":true,"position":0}],"units":[1,2]},"kind":"import","key":"` + namespaceA + `"}`,
+		`{}`,
+	}
+	var cases []map[string]any
+	for _, e := range effects {
+		v := must(contract.DecodeJSON([]byte(e)))
+		canonical := must(contract.Canonical(v))
+		dict := map[string]any{}
+		keys := map[string]int64{}
+		values := map[string]any{}
+		enc := must(compactenc.Encode(canonical, func(id string) (int64, error) {
+			if k, ok := keys[id]; ok {
+				return k, nil
+			}
+			k := int64(len(keys) + 1)
+			keys[id] = k
+			dict[id] = k
+			return k, nil
+		}, func(hash string, value []byte) error {
+			values[hash] = hex.EncodeToString(must(compactenc.Deflate(value)))
+			return nil
+		}))
+		cases = append(cases, map[string]any{"effect": v, "dictionary": dict, "encoded": hex.EncodeToString(enc), "values": values})
+	}
+	return Suite{"compact_encoding", cases}
+}

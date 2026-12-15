@@ -78,9 +78,12 @@ type Store struct {
 
 	// The server's restore metadata and receipt keys (PROTOCOL §11): meta is
 	// nil for a staging database, which has neither.
-	meta            *metaFile
-	dbIdentity      fileIdentity
-	receiptKeys     []ReceiptKey
+	meta        *metaFile
+	dbIdentity  fileIdentity
+	receiptKeys []ReceiptKey
+	// credKey is credential.key's bytes (credentials.go); nil outside the
+	// server's data directory.
+	credKey         atomic.Pointer[[]byte]
 	restoredBecause string // why startup ran the transition, if it did
 	// headsLive: startup's detection is done, and every commit records its
 	// heads in the metadata (heads.go); writeGen numbers the write
@@ -95,9 +98,17 @@ type Store struct {
 	closed atomic.Bool
 
 	backupMu sync.Mutex // one backup at a time (backup.go)
-	memo     sync.Map   // in-memory caches of derived state (AccountTx.Memo)
-	heldBack sync.Map   // account → its HeldBack index, when not empty (heldback.go)
-	notes    notifier   // commit listeners (notify.go)
+	// pairMu is held shared while a backup copies the main file and the
+	// replay bases, and exclusively by a base advance from its base file's
+	// commit to the main file's record of it (HoldBasePair), so a backup's
+	// bases are at the positions its main file records.
+	pairMu sync.RWMutex
+	// preMigrated is the pre-migration backup this start took, which the
+	// migrations' transaction records (nil: none).
+	preMigrated *PreMigrationBackup
+	memo        sync.Map // in-memory caches of derived state (AccountTx.Memo)
+	heldBack    sync.Map // account → its HeldBack index, when not empty (heldback.go)
+	notes       notifier // commit listeners (notify.go)
 
 	// now is the server's wall clock (WithClock): the time of what the
 	// store records, and of a backup.
@@ -110,6 +121,13 @@ type Store struct {
 	// the store is open (viewobserver.go).
 	gate    sync.Mutex
 	opening map[string]CommittedAccount
+
+	// archive is "arch" for a replay base (base.go): its archive is the main
+	// file attached under that name, archiveStore's.
+	archive      string
+	archiveStore *Store
+	// stage is a derivation's staging store's bookkeeping (stage.go).
+	stage *stageState
 }
 
 // hooks are test-only interruption points inside a write transaction, around
@@ -119,6 +137,7 @@ type hooks struct {
 	afterLogInsert       func() error
 	afterHeadUpdate      func() error
 	beforeCommit         func() error
+	afterCommit          func() // a committed write, before its metadata record
 	duringMigration      func(version int) error
 	afterReceiptKeysFile func() error
 	beforeStateWrite     func(phase string) error
@@ -157,9 +176,13 @@ const (
 )
 
 type config struct {
-	dataDir    string
-	dbName     string // default nottennapod.db
-	mode       storeMode
+	dataDir string
+	dbName  string // default nottennapod.db
+	mode    storeMode
+	// base: a replay base file (base.go), derived state the replay
+	// rebuilds, whose size is the library's: opening it skips the full
+	// quick_check (a damaged base fails its replay, and changes nothing).
+	base       bool
 	serverID   string       // modeStaging
 	keys       []ReceiptKey // modeStaging
 	syncDir    func(dir string) error
@@ -171,6 +194,9 @@ type config struct {
 	// while SQLite writes the staged copy (default 50 ms).
 	free       func(dir string) (int64, error)
 	spaceWatch time.Duration
+	// preMigration: a server start that migrates backs the database up
+	// first (premigration.go).
+	preMigration *preMigrationConfig
 }
 
 // OpenOption configures Open and OpenStaging.
@@ -265,7 +291,7 @@ func open(ctx context.Context, cfg config) (_ *Store, err error) {
 		}
 		// The keys and the metadata are regular files of this user, never
 		// symlinks, and private.
-		for _, name := range []string{receiptKeysName, keysSecretName, stateName} {
+		for _, name := range []string{receiptKeysName, keysSecretName, stateName, credentialKeyName} {
 			if err := private.File(filepath.Join(dir, name)); err != nil {
 				return nil, fmt.Errorf("storage: %w", err)
 			}
@@ -313,7 +339,9 @@ func open(ctx context.Context, cfg config) (_ *Store, err error) {
 		return nil, err
 	}
 	var check string
-	if err := s.writer.QueryRowContext(ctx, "PRAGMA quick_check").Scan(&check); err != nil || check != "ok" {
+	if cfg.base {
+		check = "ok"
+	} else if err := s.writer.QueryRowContext(ctx, "PRAGMA quick_check").Scan(&check); err != nil || check != "ok" {
 		return nil, fmt.Errorf("%w: quick_check: %q %v", ErrIntegrity, check, err)
 	}
 	// A copy must already be a server's database: nothing is set up for it.
@@ -339,6 +367,13 @@ func open(ctx context.Context, cfg config) (_ *Store, err error) {
 	if err := checkSchema(ctx, s.writer, cfg.migrations); err != nil {
 		return nil, err
 	}
+	// The pre-migration backup comes before any migration changes the
+	// database (PROTOCOL §17.1); the migrations' transaction records it.
+	if cfg.mode == modeServer && cfg.preMigration != nil {
+		if s.preMigrated, err = s.preMigrationBackup(ctx, cfg.preMigration, cfg.migrations); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.migrate(ctx, cfg.migrations); err != nil {
 		return nil, err
 	}
@@ -359,6 +394,9 @@ func open(ctx context.Context, cfg config) (_ *Store, err error) {
 			return nil, err
 		}
 		if err := s.loadReceiptKeys(ctx); err != nil {
+			return nil, err
+		}
+		if err := s.loadCredentialKey(); err != nil {
 			return nil, err
 		}
 		if err := s.startup(ctx); err != nil {
@@ -395,8 +433,18 @@ func open(ctx context.Context, cfg config) (_ *Store, err error) {
 			return nil, err
 		}
 	}
-	if err := s.checkHeads(ctx); err != nil {
-		return nil, err
+	// A replay base holds the account's row and no log (its log is the main
+	// file's).
+	if !cfg.base {
+		if err := s.checkHeads(ctx); err != nil {
+			return nil, err
+		}
+	}
+	// The replay bases agree with the main file (PROTOCOL §17.13).
+	if cfg.mode == modeServer {
+		if err := s.ReconcileBases(ctx); err != nil {
+			return nil, err
+		}
 	}
 	s.observeOpening()
 	return s, nil
@@ -528,15 +576,30 @@ func (s *Store) ensureServerID(ctx context.Context) error {
 	})
 }
 
+// query is the connection a read outside any transaction uses: the
+// readers, or, while the store opens and before they exist (a
+// pre-migration backup), the writer, which nothing else uses then.
+func (s *Store) query() *sql.DB {
+	if s.reader != nil {
+		return s.reader
+	}
+	return s.writer
+}
+
 // ServerID returns the server's stable random identity.
 func (s *Store) ServerID(ctx context.Context) (string, error) {
 	var id string
-	err := s.reader.QueryRowContext(ctx, "SELECT value FROM server_meta WHERE key = 'server_id'").Scan(&id)
+	err := s.query().QueryRowContext(ctx, "SELECT value FROM server_meta WHERE key = 'server_id'").Scan(&id)
 	return id, err
 }
 
 // Now is the store's wall clock (WithClock).
 func (s *Store) Now() time.Time { return s.now() }
 
-func (s *Store) nowMillis() int64   { return s.now().UnixMilli() }
-func (w *WriteTx) nowMillis() int64 { return w.store.nowMillis() }
+func (s *Store) nowMillis() int64 { return s.now().UnixMilli() }
+func (w *WriteTx) nowMillis() int64 {
+	if w.fixedNow != 0 {
+		return w.fixedNow
+	}
+	return w.store.nowMillis()
+}

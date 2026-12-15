@@ -440,52 +440,51 @@ func observedWithoutMedia(ctx *protocol.ApplyContext, node, episode string) (boo
 			}
 		}
 	}
-	var items []any
-	if row, err := ctx.Account.Fact(node); err == nil {
+	return observedWithoutMediaByEvidence(ctx.Account, node, episode)
+}
+
+// observedWithoutMediaByEvidence is observedWithoutMedia's second path: the
+// observation's body, or its no-media evidence once the body is compacted.
+func observedWithoutMediaByEvidence(acct *storage.AccountTx, node, episode string) (bool, error) {
+	var ids []string
+	if row, err := acct.Fact(node); err == nil {
 		if row.Type != "catalog.observe" || row.Outcome == "rejected" {
 			return false, nil
 		}
-		v, err := contract.DecodeJSON(row.Fact)
-		if err != nil {
+		if row.Fact == nil {
+			// Compacted: its no-media evidence (PROTOCOL §17.3).
+			if ids, err = acct.NoMediaEvidence(node); err != nil {
+				return false, err
+			}
+		} else if ids, err = noMediaItems(row.Fact, nil, row.Type, row.Outcome); err != nil {
 			return false, err
 		}
-		fact, _ := object(v)
-		payload, _ := object(fact["payload"])
-		items, _ = payload["items"].([]any)
 	} else if !errors.Is(err, storage.ErrNotFound) {
 		return false, err
 	} else {
-		raw, err := ctx.Account.DecisionBytes(node)
+		d, err := acct.ArchivedDecision(node)
 		if errors.Is(err, storage.ErrNotFound) {
 			return false, nil
 		} else if err != nil {
 			return false, err
 		}
-		v, err := contract.DecodeJSON(raw)
-		if err != nil {
-			return false, err
-		}
-		d, _ := object(v)
-		if d["decision_type"] != "catalog.refresh" {
+		if d.DecisionType != "catalog.refresh" {
 			return false, nil
 		}
-		result, _ := object(d["result"])
-		items, _ = result["items"].([]any)
+		if d.Decision == nil {
+			if ids, err = acct.NoMediaEvidence(node); err != nil {
+				return false, err
+			}
+		} else if ids, err = noMediaItems(nil, d.Decision, "", ""); err != nil {
+			return false, err
+		}
 	}
-	for _, x := range items {
-		it, _ := object(x)
-		id, _ := str(it, "episode_id")
-		if e, ok := object(it["episode"]); ok {
-			id, _ = str(e, "episode_id")
-		}
-		if id == "" {
-			continue
-		}
-		root, err := ctx.Account.MergeRoot(id)
+	for _, id := range ids {
+		root, err := acct.MergeRoot(id)
 		if err != nil {
 			return false, err
 		}
-		if fields, ok := object(it["fields"]); ok && root == episode && fields["media"] == nil {
+		if root == episode {
 			return true, nil
 		}
 	}

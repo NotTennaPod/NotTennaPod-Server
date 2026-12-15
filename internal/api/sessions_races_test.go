@@ -67,7 +67,7 @@ func TestSignOutOvertakenByFirstUseAndTheWayBack(t *testing.T) {
 
 	// Signing in again: the old installation binds, and retirement is armed again.
 	bound := issued(t, j.apply(e.webSignIn("alice", "alice-password-1").must(http.StatusOK))).Value
-	e.do(http.MethodPost, "/v1/installations", registration(x, nonce), j.opt()).must(http.StatusOK)
+	bound = issued(t, j.apply(e.do(http.MethodPost, "/v1/installations", registration(x, nonce), j.opt(), asSent()).must(http.StatusOK))).Value
 	if e.count(`SELECT COUNT(*) FROM installations WHERE install_id = ? AND pending_predecessor = ?`, y, x) != 1 {
 		t.Error("the bind did not arm the successor's retirement of the old installation")
 	}

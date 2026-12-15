@@ -10,7 +10,7 @@ server is unavailable.
 **Status:** in development. Implemented: the HTTP process foundation, the
 executable wire contract ([`contract/`](docs/CONTRACT.md)), durable storage,
 setup, accounts, sign-in and installations, sync, feed refresh and discovery,
-backups, restore and imports, the read API and browser client, the browser media
+backups, restore, imports and library exports, the read API and browser client, the browser media
 relay, the service page and the container image. Integration acceptance with the real clients
 ([PROTOCOL §16](docs/PROTOCOL.md#16-acceptance-scenarios)) is under way. On first start the server logs a setup code (also in `setup-code` in
 its data directory) that the first administrator enters to set it up.
@@ -33,7 +33,7 @@ Go 1.27.1. A server that a browser can set up also needs Node 24 or later and np
 this directory:
 
 ```sh
-make short
+make core
 make build
 .work/bin/nottennapod-server -listen 127.0.0.1:8080 -data-dir .work/data
 curl --fail http://127.0.0.1:8080/healthz
@@ -103,16 +103,16 @@ of a stopped server's data directory (which it never writes) it checks the
 database's integrity, authenticates the archive and the sealed values with the
 directory's own keys as a restore does, verifies every account's log digest chain
 and runs the rebuild invariant, and names the account and the first divergence of
-anything that fails. `make short`, `make medium` and `make full` never run it.
+anything that fails. `make core`, `make medium` and `make full` never run it.
 
-`GO=/absolute/path/to/go make short` selects a local toolchain. `make cross-build`
+`GO=/absolute/path/to/go make core` selects a local toolchain. `make cross-build`
 builds the binary for the platforms the image runs, `linux/arm64` and `linux/amd64`;
 release readiness also requires runtime tests on Linux.
 The external Go modules the server uses directly are the pure-Go SQLite driver
 `modernc.org/sqlite`, `golang.org/x/crypto` (Argon2) and `golang.org/x/text` (feed
 encodings).
 
-[TESTING](docs/TESTING.md) gives the tests a change runs (the tests of what it touches and of every consumer) and the three wider runs, made only when asked: `make short` (the fundamentals, at most 20 minutes), `make medium` (everything at its default size, about 2 hours) and `make full` (everything, with the long race run and the long and power-user sizes, as before a release).
+[Testing](docs/TESTING.md) explains `make change`, the data-safety core it selects, `make release SINCE=<last-shipped-ref>` and how to replay one failed test with its seed.
 
 ## Completion
 

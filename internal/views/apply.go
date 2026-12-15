@@ -109,6 +109,7 @@ func (v *Version) Apply(acct *storage.AccountReader) (*Version, error) {
 			return nil, err
 		}
 	}
+	nv.prepareListening()
 	return &nv, nil
 }
 

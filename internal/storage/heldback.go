@@ -26,8 +26,15 @@ import (
 // waits for exists, with everything that depends on it: a derived state
 // holding one is not the replay any longer archive passes through. The
 // held-back index says what an account's entries wait for, so that what
-// creates it (a push) derives the account again, and a restored state that
-// holds one is not derived from (openRewindWindows).
+// creates it (a push) derives the account again.
+
+// This index is the record PROTOCOL §17.14 calls joined_anyway: the
+// entries the last derivation's end pass joined although their causal past
+// never completed, and what each waits for. It is read from the archive and
+// the derived state (a function of them, so a backup and its restore carry
+// it), kept in memory, and noted again by every recovery-mode derivation
+// and at startup; a push that archives, creates or opens what one waits for
+// starts one derivation.
 
 // HeldBack is what an account's entries held back for good wait for.
 type HeldBack struct {
@@ -212,15 +219,6 @@ func (a *AccountTx) isNode(id string) (bool, error) {
 		return false, err
 	}
 	return true, nil
-}
-
-// settled reports whether the account's derived state is the replay of its
-// archive as far as its last entry, so that a longer archive's replay passes
-// through it (the premise of a derivation from a rewind window's base):
-// nothing is held back for good.
-func (a *AccountTx) settled() (bool, error) {
-	h, err := a.heldBack()
-	return h.Empty(), err
 }
 
 // NoteHeldBack reads the account's held-back index and keeps it in the

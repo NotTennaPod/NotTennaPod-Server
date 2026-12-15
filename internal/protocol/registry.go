@@ -180,16 +180,14 @@ func (c *ApplyContext) RecoveryReplay() bool { return c.oracle != nil && c.oracl
 
 // RecordedDecision returns, in a rebuild's replay, the archive's effective
 // decision of a type and subject (its smallest rank, PROTOCOL §6.11) without making
-// it.
+// it. In a recovery replay, a decision other than a registration's
+// resolution or alias only when it is of the fact's commit
+// (rebuilder.recordedDecision).
 func (c *ApplyContext) RecordedDecision(decisionType, subject string) (map[string]any, bool) {
 	if c.oracle == nil {
 		return nil, false
 	}
-	list := c.oracle.bySubject[[2]string{decisionType, subject}]
-	if len(list) == 0 {
-		return nil, false
-	}
-	return list[0].obj, true
+	return c.oracle.recordedDecision(c, decisionType, subject)
 }
 
 // Record publishes a changed projection record in this push's commit. A later
@@ -262,14 +260,8 @@ func (c *ApplyContext) Decide(in DecisionInput) (map[string]any, error) {
 		result = map[string]any{}
 	}
 	obj := map[string]any{"decision_id": id, "decision_type": in.Type, "decision_version": in.Version,
-		"dependencies": depList, "normalized_time": normalized, "epoch": c.Revision.Epoch, "seq": c.Revision.Seq, "index": c.commit.nextIndex(),
-		"subject": in.Subject, "inputs": inputs, "result": result, "key_id": c.commit.key.ID}
-	mac, err := contract.SignedMAC(c.commit.key.Secret, c.AccountID, obj)
-	if err != nil {
-		return nil, err
-	}
-	obj["mac"] = mac
-	canonical, err := contract.Canonical(obj)
+		"dependencies": depList, "normalized_time": normalized, "subject": in.Subject, "inputs": inputs, "result": result}
+	canonical, err := c.commit.sign(c.AccountID, c.Revision, obj)
 	if err != nil {
 		return nil, err
 	}

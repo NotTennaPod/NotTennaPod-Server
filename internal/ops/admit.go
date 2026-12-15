@@ -473,8 +473,8 @@ func admitImportEpisode(c *protocol.ApplyContext, d map[string]any) error {
 	e := projection.Effect{Kind: projection.KindImport, Imported: importedFrom(imported)}
 	e.QueueKey, _ = str(result, "queue_key")
 	e.PositionID, _ = str(result, "position_id")
-	if duration, _ := integer(result["duration"]); duration > 0 {
-		e.Duration = &duration
+	if duration, ok := integer(result["duration"]); ok && (duration > 0 || result["table"] == true) {
+		e.Duration = &duration // an export table's measured duration may be zero
 	}
 	return applyImportEpisode(c, d, generation, ref, e, catalog)
 }
@@ -545,6 +545,10 @@ func admitProvisionalResolution(c *protocol.ApplyContext, d map[string]any) erro
 	row, err := acct.Fact(op)
 	if err != nil {
 		return err
+	}
+	if row.Fact == nil {
+		// Registrations keep their bodies for life (PROTOCOL §17.3).
+		return fmt.Errorf("ops: admitting %s: registration %s: %w", id, op, storage.ErrCompacted)
 	}
 	v, err := contract.DecodeJSON(row.Fact)
 	if err != nil {

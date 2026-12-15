@@ -29,7 +29,16 @@ func (s *Service) AuthorizedSecretValue(ctx context.Context, accountID, id strin
 	if err != nil {
 		return nil, err
 	}
-	plain, err := s.Box.Open(sealedBytes, []byte("secret\x00"+accountID+"\x00"+id))
+	return s.OpenSecret(accountID, id, sealedBytes)
+}
+
+// OpenSecret unseals a stored secret's bytes, read in the caller's own
+// transaction (the library export's, PROTOCOL §11.7).
+func (s *Service) OpenSecret(accountID, id string, sealedBytes []byte) (map[string]any, error) {
+	if s.Box == nil {
+		return nil, errors.New("protocol: this server cannot open credentials")
+	}
+	plain, err := s.Box.Open(sealedBytes, secretAD(accountID, id))
 	if err != nil {
 		return nil, err
 	}
@@ -37,5 +46,9 @@ func (s *Service) AuthorizedSecretValue(ctx context.Context, accountID, id strin
 	if err != nil {
 		return nil, err
 	}
-	return v.(map[string]any), nil
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, errors.New("protocol: a secret is not an object")
+	}
+	return m, nil
 }

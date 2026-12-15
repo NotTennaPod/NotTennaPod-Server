@@ -81,23 +81,27 @@ func TestBackupIsCompressedSignedAndSelfChecked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !regexp.MustCompile(`^nottennapod-\d{8}-\d{6}-1\.db\.gz$`).MatchString(filepath.Base(info.Path)) {
+	if !regexp.MustCompile(`^nottennapod-\d{8}-\d{6}-1$`).MatchString(filepath.Base(info.Path)) {
 		t.Fatalf("the backup is named %s", filepath.Base(info.Path))
 	}
-	if fi, err := os.Stat(info.Path); err != nil || fi.Mode().Perm() != 0o600 || fi.Size() != info.Size {
-		t.Fatalf("the backup file %v %v", fi, err)
+	if fi, err := os.Stat(info.Path); err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("the backup folder %v %v", fi, err)
+	}
+	main := BackupMainFile(info.Path)
+	if fi, err := os.Stat(main); err != nil || fi.Mode().Perm() != 0o600 || fi.Size() >= info.Size {
+		t.Fatalf("the backup's main file %v %v", fi, err)
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
 		t.Fatalf("the folder holds %v", entries)
 	}
-	data, _ := os.ReadFile(info.Path)
+	data, _ := os.ReadFile(main)
 	tr, err := readTrailerV2(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	db := rawDatabaseOf(t, info.Path)
 	sum := sha256.Sum256(db)
-	if tr.DatabaseSize != int64(len(db)) || tr.DatabaseSHA256 != hex.EncodeToString(sum[:]) || info.Size >= int64(len(db)) {
+	if tr.DatabaseSize != int64(len(db)) || tr.DatabaseSHA256 != hex.EncodeToString(sum[:]) || int64(len(data)) >= int64(len(db)) {
 		t.Fatalf("trailer %+v for a database of %d bytes in %d", tr, len(db), info.Size)
 	}
 	zr, err := gzip.NewReader(bytes.NewReader(data))
@@ -117,7 +121,7 @@ func TestBackupIsCompressedSignedAndSelfChecked(t *testing.T) {
 	broken := t.TempDir()
 	s.hooks.backupFault = func(point string) error {
 		if point == "signed" {
-			temps, _ := filepath.Glob(filepath.Join(broken, backupTempPrefix+"*"))
+			temps, _ := filepath.Glob(filepath.Join(broken, backupTempPrefix+"*", "*"))
 			for _, p := range temps {
 				b, _ := os.ReadFile(p)
 				if bytes.HasPrefix(b, []byte{0x1f, 0x8b}) {
@@ -156,7 +160,7 @@ func TestBackupTrailerIsPlainGzip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, _ := os.ReadFile(info.Path)
+	data, _ := os.ReadFile(BackupMainFile(info.Path))
 	tr, _ := readTrailerV2(bytes.NewReader(data), int64(len(data)))
 	var db bytes.Buffer
 	a, err := authenticate(ctx, bytes.NewReader(data), tr, map[string][]byte{s.receiptKeys[0].ID: s.receiptKeys[0].Secret}, tr.ServerID)
@@ -182,7 +186,7 @@ func TestBackupTrailerIsPlainGzip(t *testing.T) {
 	if all, err := io.ReadAll(multi); err != nil || !bytes.Equal(all, db.Bytes()) {
 		t.Fatalf("Go's multistream reader: %d bytes %v", len(all), err)
 	}
-	for _, tool := range [][]string{{"gzip", "-dc", info.Path}, {"python3", "-I", "-c", "import gzip,sys; sys.stdout.buffer.write(gzip.open(sys.argv[1]).read())", info.Path}} {
+	for _, tool := range [][]string{{"gzip", "-dc", BackupMainFile(info.Path)}, {"python3", "-I", "-c", "import gzip,sys; sys.stdout.buffer.write(gzip.open(sys.argv[1]).read())", BackupMainFile(info.Path)}} {
 		if _, err := exec.LookPath(tool[0]); err != nil {
 			t.Logf("%s is not installed", tool[0])
 			continue
@@ -225,7 +229,7 @@ func TestStrictTrailerReader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, _ := os.ReadFile(info.Path)
+	data, _ := os.ReadFile(BackupMainFile(info.Path))
 	good, tr := splitV2(t, data)
 	withJSON := func(change func(m map[string]any)) func(*v2File) {
 		return func(f *v2File) {
@@ -418,7 +422,7 @@ func TestAuthenticatedButMalformedRegionRefused(t *testing.T) {
 // beyond the inert copy.
 func TestDecoderNeverRunsBeforeMAC(t *testing.T) {
 	ctx := context.Background()
-	fx := newRestoreFixture(t)
+	fx := newRestoreFixtureIn(t, 2) // the decoder of every compressed file, a folder's main file's too
 	serverID, ks, _, _ := readReceiptKeysFile(fx.dir)
 	good, _ := os.ReadFile(fx.backup)
 	parts, tr := splitV2(t, good)
@@ -624,7 +628,7 @@ func TestBackupSpaceGuardAndCancel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	olderBytes, _ := os.ReadFile(older.Path)
+	olderBytes, _ := os.ReadFile(BackupMainFile(older.Path))
 	smallChunks(t, 64<<10)
 	onlyOlder := func(t *testing.T) {
 		t.Helper()
@@ -632,7 +636,7 @@ func TestBackupSpaceGuardAndCancel(t *testing.T) {
 		if len(entries) != 1 || entries[0].Name() != filepath.Base(older.Path) {
 			t.Fatalf("the folder holds %v", entries)
 		}
-		if b, _ := os.ReadFile(older.Path); !bytes.Equal(b, olderBytes) {
+		if b, _ := os.ReadFile(BackupMainFile(older.Path)); !bytes.Equal(b, olderBytes) {
 			t.Fatal("the older backup changed")
 		}
 	}
@@ -664,7 +668,7 @@ func TestBackupSpaceGuardAndCancel(t *testing.T) {
 		if asked < info.Size {
 			t.Fatalf("asked for %d bytes, wrote %d", asked, info.Size)
 		}
-		os.Remove(info.Path)
+		os.RemoveAll(info.Path)
 	})
 	t.Run("cancelled", func(t *testing.T) {
 		cctx, cancel := context.WithCancel(ctx)
@@ -760,7 +764,7 @@ func TestBackupCrashAtEveryPoint(t *testing.T) {
 			for _, e := range entries {
 				switch {
 				case strings.HasPrefix(e.Name(), backupTempPrefix):
-				case strings.HasSuffix(e.Name(), ".db.gz"):
+				case IsBackupFolder(filepath.Join(dir, e.Name())):
 					published++
 					if err := s.VerifyBackup(ctx, filepath.Join(dir, e.Name()), nil); err != nil {
 						t.Fatalf("the published %s: %v", e.Name(), err)

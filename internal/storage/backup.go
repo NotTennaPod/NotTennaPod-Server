@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,41 +23,48 @@ var ErrBackupRunning = errors.New("storage: a backup is already running")
 
 // BackupInfo describes a published backup.
 type BackupInfo struct {
-	Path    string
-	Size    int64
-	TakenAt int64 // Unix milliseconds
+	Path    string // the backup folder
+	Size    int64  // its files' bytes
+	TakenAt int64  // Unix milliseconds
 }
 
 const backupTempPrefix = ".nottennapod-backup-"
 
 // BackupOptions guard a backup's writes (backupsched.Run gives every backup
-// its free-space checks).
+// its free-space checks) and name its kind.
 type BackupOptions struct {
 	// Start is called with the backup lock held, after the folder's
 	// temporaries left by an interrupted backup are removed and before
 	// anything is written; an error refuses the backup.
 	Start func() error
 	// Space is asked before each 32 MiB the backup writes itself (the
-	// compressed copy); an error stops the backup.
+	// compressed copies); an error stops the backup.
 	Space func(writing int64) error
+	// Kind is the manifest's kind (default BackupOnDemand).
+	Kind string
 }
 
-// Backup writes a consistent, verified, compressed and signed copy of the
-// database into dir (PROTOCOL §11), named by BackupName, with no free-space
+// Backup writes a consistent, verified, compressed and signed backup folder
+// into dir (PROTOCOL §11, §17.15), named by BackupName, with no free-space
 // guard: the server's backups go through backupsched, which adds it.
 func (s *Store) Backup(ctx context.Context, dir string) (BackupInfo, error) {
 	return s.BackupAs(ctx, dir, func(taken time.Time) (string, error) { return BackupName(dir, taken) }, BackupOptions{})
 }
 
-// BackupAs writes a backup into dir (PROTOCOL §11.2), named by name given
-// the backup's time (scheduled backups carry their publication counter in the
-// name, PROTOCOL §14). It reads one snapshot on its own connection, outside
-// write serialization, so pushes continue; the copy is marked as a backup,
-// reopened and checked, then compressed and signed, the result read back
-// through the restore's own reader (MAC first, then the decoder) and compared
-// with the copy, made durable and renamed into place. Only one backup runs at
-// a time. A crash leaves only temporaries named .nottennapod-backup-*, which
-// the next backup into the folder removes first.
+// BackupAs writes a backup folder into dir (PROTOCOL §11.2, §17.15), named
+// by name given the backup's time (scheduled backups carry their
+// publication counter in the name, PROTOCOL §14). It copies one snapshot of
+// the main file on its own connection, outside write serialization, so
+// pushes continue, and with it each library's replay base, while no base
+// advance can commit (copyPair); the main copy is marked as a backup and
+// checked, the base copies checked against the positions it records; each
+// is compressed and signed, read back through the restore's own reader (MAC
+// first, then the decoder); the manifest records every account's head, base
+// and settled state from the main copy and binds the files. Everything is
+// written in a private temporary folder, made durable and renamed into
+// place. Only one backup runs at a time. A crash leaves only temporaries
+// named .nottennapod-backup-*, which the next backup into the folder
+// removes first.
 func (s *Store) BackupAs(ctx context.Context, dir string, name func(taken time.Time) (string, error), opts BackupOptions) (BackupInfo, error) {
 	if !s.backupMu.TryLock() {
 		return BackupInfo{}, ErrBackupRunning
@@ -79,12 +88,16 @@ func (s *Store) BackupAs(ctx context.Context, dir string, name func(taken time.T
 			return BackupInfo{}, err
 		}
 	}
+	kind := opts.Kind
+	if kind == "" {
+		kind = BackupOnDemand
+	}
 	want, err := s.SchemaVersion(ctx)
 	if err != nil {
 		return BackupInfo{}, err
 	}
 	var incarnation string
-	if err := s.reader.QueryRowContext(ctx, "SELECT COALESCE((SELECT value FROM server_meta WHERE key = 'incarnation'), '')").Scan(&incarnation); err != nil {
+	if err := s.query().QueryRowContext(ctx, "SELECT COALESCE((SELECT value FROM server_meta WHERE key = 'incarnation'), '')").Scan(&incarnation); err != nil {
 		return BackupInfo{}, err
 	}
 	serverID, err := s.ServerID(ctx)
@@ -107,132 +120,110 @@ func (s *Store) BackupAs(ctx context.Context, dir string, name func(taken time.T
 		}
 		return nil
 	}
-	// Each file is created exclusively under a random name (0600) and its
-	// descriptor stays open: everything is read and written through it, and the
-	// file published is checked to be this one, never another reached by name.
-	// VACUUM INTO needs an empty or missing target.
-	newTemp := func() (*os.File, error) {
-		f, err := os.CreateTemp(dir, backupTempPrefix+"*.tmp")
-		if err != nil {
-			return nil, fmt.Errorf("storage: creating backup file: %w", err)
-		}
-		if err := private.Protect(f); err != nil {
-			f.Close()
-			os.Remove(f.Name())
-			return nil, err
-		}
-		return f, nil
+	// Everything is written in a private folder of random name, created
+	// exclusively; the folder published is checked to be this one.
+	work, err := os.MkdirTemp(dir, backupTempPrefix+"*.tmp")
+	if err != nil {
+		return BackupInfo{}, fmt.Errorf("storage: creating the backup folder: %w", err)
 	}
-	sameAs := func(f *os.File, path string) error {
-		if err := sameFile(f, path); err != nil {
-			return fmt.Errorf("storage: the backup file was replaced while it was written: %w", err)
-		}
-		return nil
+	if err := private.RealDir(work); err != nil {
+		os.RemoveAll(work)
+		return BackupInfo{}, err
 	}
-	raw, err := newTemp()
+	workInfo, err := os.Lstat(work)
 	if err != nil {
 		return BackupInfo{}, err
 	}
 	defer func() {
-		raw.Close()
 		if !crashed {
-			os.Remove(raw.Name()) // a no-op once removed
+			os.RemoveAll(work) // a no-op once renamed
 		}
 	}()
-	if err := s.copyInto(ctx, raw.Name()); err != nil {
+	rawMain := filepath.Join(work, "main.raw")
+	bases, err := s.copyPair(ctx, rawMain, work)
+	if err != nil {
 		return BackupInfo{}, err
 	}
 	// Writes made during the copy waited in the log behind its read.
 	s.CheckpointWAL(ctx, "backup")
-	if err := markBackup(ctx, raw.Name(), incarnation, taken.UnixMilli()); err != nil {
+	if err := checkPairCopies(ctx, rawMain, bases); err != nil {
 		return BackupInfo{}, err
 	}
-	if err := sameAs(raw, raw.Name()); err != nil {
+	libs, err := librariesOf(ctx, rawMain)
+	if err != nil {
+		return BackupInfo{}, fmt.Errorf("storage: reading the backup's heads: %w", err)
+	}
+	if err := markBackup(ctx, rawMain, incarnation, taken.UnixMilli()); err != nil {
 		return BackupInfo{}, err
 	}
-	if err := VerifyDatabaseFile(ctx, raw.Name(), want); err != nil {
-		return BackupInfo{}, err
-	}
-	if err := sameAs(raw, raw.Name()); err != nil {
-		return BackupInfo{}, err
+	for _, p := range append([]string{rawMain}, slices.Collect(maps.Values(bases))...) {
+		if err := VerifyDatabaseFile(ctx, p, want); err != nil {
+			return BackupInfo{}, err
+		}
 	}
 	if err := fault("raw"); err != nil {
 		return BackupInfo{}, err
 	}
-	rawInfo, err := raw.Stat()
-	if err != nil {
+	m := Manifest{Format: manifestFormat, Version: 1, ServerID: serverID, Kind: kind, CreatedAt: taken.UnixMilli(), Libraries: libs}
+	if m.Main, err = sealFile(ctx, rawMain, work, backupMainName, serverID, key, opts.Space, fault); err != nil {
 		return BackupInfo{}, err
 	}
-	gz, err := newTemp()
-	if err != nil {
-		return BackupInfo{}, err
-	}
-	defer func() {
-		gz.Close()
-		if !crashed {
-			os.Remove(gz.Name()) // a no-op once renamed
+	for i := range m.Libraries {
+		l := &m.Libraries[i]
+		raw, ok := bases[l.AccountID]
+		if !ok {
+			continue
 		}
-	}()
-	t, err := compressBackup(ctx, io.NewSectionReader(raw, 0, rawInfo.Size()), gz, opts.Space)
+		f, err := sealFile(ctx, raw, work, baseBackupName(l.AccountID, l.LogID), serverID, key, opts.Space, fault)
+		if err != nil {
+			return BackupInfo{}, err
+		}
+		l.Base = &f
+	}
+	for _, p := range append([]string{rawMain}, slices.Collect(maps.Values(bases))...) {
+		if err := os.Remove(p); err != nil {
+			return BackupInfo{}, err
+		}
+	}
+	manifest, err := m.encode(key)
 	if err != nil {
-		return BackupInfo{}, fmt.Errorf("storage: compressing the backup: %w", err)
-	}
-	if err := fault("compressed"); err != nil {
 		return BackupInfo{}, err
 	}
-	if t, err = signBackupV2(ctx, gz, t, serverID, key); err != nil {
-		return BackupInfo{}, err
+	if err := private.WriteFile(filepath.Join(work, backupManifestName), manifest); err != nil {
+		return BackupInfo{}, fmt.Errorf("storage: writing the backup's manifest: %w", err)
 	}
-	if err := gz.Sync(); err != nil {
+	// The folder is read back as a restore reads it: the manifest's MAC,
+	// then each file's size and SHA-256 against it.
+	back, err := ReadManifest(work, serverID, map[string][]byte{key.ID: key.Secret})
+	if err == nil {
+		for _, f := range back.files() {
+			if sum, derr := fileDigest(filepath.Join(work, f.File)); derr != nil || sum != f.SHA256 {
+				err = fmt.Errorf("%s is not the file its manifest names", f.File)
+			}
+		}
+	}
+	if err != nil {
+		return BackupInfo{}, fmt.Errorf("storage: the backup does not read back: %w", err)
+	}
+	if err := private.SyncDir(work); err != nil {
 		return BackupInfo{}, fmt.Errorf("storage: making backup durable: %w", err)
 	}
-	if err := fault("signed"); err != nil {
-		return BackupInfo{}, err
-	}
-	// The published file is read back as a restore reads it: the trailer, the
-	// MAC with this server's key, then the decoder, which checks the size and
-	// SHA-256 of the copy that was verified.
-	if err := sameAs(gz, gz.Name()); err != nil {
-		return BackupInfo{}, err
-	}
-	gzInfo, err := gz.Stat()
-	if err != nil {
-		return BackupInfo{}, err
-	}
-	back, err := readTrailerV2(gz, gzInfo.Size())
-	if err == nil && (back.DatabaseSHA256 != t.DatabaseSHA256 || back.DatabaseSize != rawInfo.Size()) {
-		err = errors.New("the trailer does not describe the copy")
-	}
-	var a authentic
-	if err == nil {
-		a, err = authenticate(ctx, gz, back, map[string][]byte{key.ID: key.Secret}, serverID)
-	}
-	if err == nil {
-		err = decompress(ctx, a, io.Discard, nil)
-	}
-	if err != nil {
-		return BackupInfo{}, fmt.Errorf("storage: the compressed backup does not read back: %w", err)
-	}
 	if err := fault("self-checked"); err != nil {
-		return BackupInfo{}, err
-	}
-	raw.Close()
-	if err := os.Remove(raw.Name()); err != nil {
 		return BackupInfo{}, err
 	}
 	final, err := name(taken)
 	if err != nil {
 		return BackupInfo{}, err
 	}
-	if err := sameAs(gz, gz.Name()); err != nil {
-		return BackupInfo{}, err
+	if fi, err := os.Lstat(work); err != nil || !os.SameFile(fi, workInfo) {
+		return BackupInfo{}, errors.New("storage: the backup folder was replaced while it was written")
 	}
-	if err := os.Rename(gz.Name(), final); err != nil {
+	if err := os.Rename(work, final); err != nil {
 		return BackupInfo{}, fmt.Errorf("storage: publishing backup: %w", err)
 	}
-	if err := sameAs(gz, final); err != nil {
-		os.Remove(final)
-		return BackupInfo{}, err
+	if fi, err := os.Lstat(final); err != nil || !os.SameFile(fi, workInfo) {
+		os.RemoveAll(final)
+		return BackupInfo{}, errors.New("storage: the backup folder was replaced while it was written")
 	}
 	if err := private.SyncDir(dir); err != nil {
 		return BackupInfo{}, fmt.Errorf("storage: making backup durable: %w", err)
@@ -240,16 +231,37 @@ func (s *Store) BackupAs(ctx context.Context, dir string, name func(taken time.T
 	if err := fault("renamed"); err != nil {
 		return BackupInfo{}, err
 	}
-	return BackupInfo{Path: final, Size: gzInfo.Size(), TakenAt: taken.UnixMilli()}, nil
+	return BackupInfo{Path: final, Size: folderSize(final), TakenAt: taken.UnixMilli()}, nil
 }
 
-// VerifyBackup checks a backup of this server in place, with its keys: the
-// MAC first, then, for a version 2 backup, the decoder over an exclusive copy
-// made beside it (space is asked before each 32 MiB of it), whose size and
-// SHA-256 must be the ones signed, the database this server verified before
-// it signed it; for a version 1 backup, the database checks of
-// VerifyDatabaseFile. It is the daily backups' check at start (backupsched).
+// VerifyBackup checks a backup of this server in place, with its keys. A
+// backup folder: its manifest's MAC, then every file it binds (its size and
+// SHA-256, its MAC, its decoded database, each base at its entry's
+// position), through exclusive copies made beside it (space is asked before
+// each 32 MiB of them). A single file from before protocol 2: the MAC
+// first, then, for a version 2 backup, the decoder over an exclusive copy,
+// whose size and SHA-256 must be the ones signed; for a version 1 backup,
+// the database checks of VerifyDatabaseFile. It is the daily backups' check
+// at start (backupsched).
 func (s *Store) VerifyBackup(ctx context.Context, path string, space func(int64) error) error {
+	serverID, err := s.ServerID(ctx)
+	if err != nil {
+		return err
+	}
+	keyByID := map[string][]byte{}
+	for _, k := range s.receiptKeys {
+		keyByID[k.ID] = k.Secret
+	}
+	if fi, err := os.Lstat(path); err != nil {
+		return err
+	} else if fi.IsDir() {
+		m, err := ReadManifest(path, serverID, keyByID)
+		if err != nil {
+			return err
+		}
+		_, err = verifyFolderFiles(ctx, path, filepath.Dir(path), backupTempPrefix, m, keyByID, space, true)
+		return err
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -261,14 +273,6 @@ func (s *Store) VerifyBackup(ctx context.Context, path string, space func(int64)
 	}
 	if !fi.Mode().IsRegular() {
 		return fmt.Errorf("%s is not a regular file", filepath.Base(path))
-	}
-	serverID, err := s.ServerID(ctx)
-	if err != nil {
-		return err
-	}
-	keyByID := map[string][]byte{}
-	for _, k := range s.receiptKeys {
-		keyByID[k.ID] = k.Secret
 	}
 	switch backupFormat(f, fi.Size()) {
 	case 1:
@@ -306,22 +310,6 @@ func (s *Store) VerifyBackup(ctx context.Context, path string, space func(int64)
 	default:
 		return errUnsigned
 	}
-}
-
-// sameFile checks that path names the regular file f has open.
-func sameFile(f *os.File, path string) error {
-	held, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	named, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if !named.Mode().IsRegular() || !os.SameFile(held, named) {
-		return fmt.Errorf("%s is not the file written", filepath.Base(path))
-	}
-	return nil
 }
 
 // copyInto copies one read snapshot of the live database into path.
@@ -425,14 +413,15 @@ func checkIntegrity(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-// BackupName picks nottennapod-<UTC time>-<n>.db.gz in dir, the first n
-// used by neither a compressed backup nor an older .db one (PROTOCOL §11.2).
+// BackupName picks the folder nottennapod-<UTC time>-<n> in dir, the
+// first n used by no backup of either form (a folder, or an earlier
+// version's .db or .db.gz file) (PROTOCOL §11.2, §17.15).
 func BackupName(dir string, t time.Time) (string, error) {
 	stamp := t.UTC().Format("20060102-150405")
 	for n := 1; n < 1000; n++ {
-		base := filepath.Join(dir, fmt.Sprintf("nottennapod-%s-%d.db", stamp, n))
+		base := filepath.Join(dir, fmt.Sprintf("nottennapod-%s-%d", stamp, n))
 		free := true
-		for _, p := range []string{base, base + ".gz"} {
+		for _, p := range []string{base, base + ".db", base + ".db.gz"} {
 			if _, err := os.Lstat(p); err == nil {
 				free = false
 			} else if !errors.Is(err, os.ErrNotExist) {
@@ -440,7 +429,7 @@ func BackupName(dir string, t time.Time) (string, error) {
 			}
 		}
 		if free {
-			return base + ".gz", nil
+			return base, nil
 		}
 	}
 	return "", fmt.Errorf("storage: too many backups named %s", stamp)

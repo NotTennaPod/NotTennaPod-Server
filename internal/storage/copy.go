@@ -17,22 +17,17 @@ import (
 // database.
 var ErrNoDatabase = errors.New("storage: the directory holds no NotTennaPod server database")
 
-// copiedFiles are what OpenCopy copies: the database with its write-ahead
-// log or rollback journal (committed transactions a stopped server left
-// there), and the keys its receipts and secrets need.
-var copiedFiles = []string{databaseName, databaseName + "-wal", databaseName + "-journal", receiptKeysName, keysSecretName}
-
 // OpenCopy copies a stopped server's data directory into work and opens the
 // copy for inspection (PROTOCOL §16 witness, PROTOCOL §14). The
 // copy is made while dataDir's existing lock is held, so a running server is
 // refused (ErrLocked) and none starts meanwhile. Nothing in dataDir is
 // created, written or re-permissioned: a directory without its lock file is
-// refused. The copy holds the database, any write-ahead log or journal, and
-// the receipt and secrets keys. It must be a server's database, with its
-// schema, its server ID and its receipt.keys: nothing is set up or made for
-// it. It opens as Open checks a database (quick check, schema, migrations,
-// every account's head), with its receipt keys, but with none of a server
-// start's steps: no update is resumed, no restore detected and no
+// refused. The copy holds the main database and replay bases with their
+// write-ahead logs or journals, and the receipt and secrets keys. It
+// must be a server's database, with its schema, server ID and receipt.keys:
+// nothing is set up or made for it. It opens as Open checks a database
+// (quick check, schema, migrations, every account's head), with its receipt
+// keys, but with none of a server start's steps: no update is resumed, no restore detected and no
 // incarnation written. work must be missing or empty; the caller closes the
 // store and removes work.
 func OpenCopy(ctx context.Context, dataDir, work string) (*Store, error) {
@@ -55,16 +50,54 @@ func OpenCopy(ctx context.Context, dataDir, work string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range copiedFiles {
-		if err := copyPrivate(filepath.Join(src, name), filepath.Join(work, name)); err != nil {
-			lock.Close()
-			return nil, err
-		}
+	if err := copyStoppedFiles(src, work); err != nil {
+		lock.Close()
+		return nil, err
 	}
 	if err := lock.Close(); err != nil {
 		return nil, err
 	}
 	return open(ctx, config{dataDir: work, mode: modeCopy, source: src})
+}
+
+// Keep the main file and the replay bases in the same locked snapshot.
+// A killed server can leave committed work in a database's journal.
+func copyStoppedFiles(src, work string) error {
+	copyDB := func(name string) error {
+		for _, suffix := range []string{"", "-wal", "-journal"} {
+			if err := copyPrivate(filepath.Join(src, name+suffix), filepath.Join(work, name+suffix)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := copyDB(databaseName); err != nil {
+		return err
+	}
+	for _, name := range []string{receiptKeysName, keysSecretName} {
+		if err := copyPrivate(filepath.Join(src, name), filepath.Join(work, name)); err != nil {
+			return err
+		}
+	}
+	// WalkDir does not follow symlinks. Only databases are needed,
+	// never a base's lock file or SQLite's shared-memory index.
+	root := filepath.Join(src, basesDir)
+	return filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if path == root && errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil || entry.IsDir() || filepath.Ext(path) != ".db" {
+			return err
+		}
+		name, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		if err := private.Dir(filepath.Join(work, filepath.Dir(name))); err != nil {
+			return err
+		}
+		return copyDB(name)
+	})
 }
 
 // lockExisting takes dir's lock as lockDirectory does, through a read-only

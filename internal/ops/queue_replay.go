@@ -19,6 +19,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"math/bits"
@@ -489,6 +490,9 @@ func (l *stepLoader) decisionEntry(episode, generation string) queue.Entry {
 }
 
 func (l *stepLoader) step(row storage.QueueStepRow) (*queue.Step, error) {
+	if row.Compacted {
+		return nil, fmt.Errorf("ops: the queue step %s: %w", row.Node, storage.ErrCompacted)
+	}
 	if row.FactType == "" {
 		if row.NodeDecision == nil {
 			// The fact being admitted: its place is replayed once it is archived.
@@ -499,7 +503,7 @@ func (l *stepLoader) step(row storage.QueueStepRow) (*queue.Step, error) {
 		if err != nil {
 			return nil, err
 		}
-		return l.decisionStep(d)
+		return l.decisionStep(d, row.ImportSummary)
 	}
 	if row.FactOutcome == "rejected" {
 		return nil, nil
@@ -739,12 +743,12 @@ func (l *stepLoader) step(row storage.QueueStepRow) (*queue.Step, error) {
 
 // decisionStep is a step a decision is: the server's own filing (an
 // admission at its own place) or an import's queue (its manifest).
-func (l *stepLoader) decisionStep(d map[string]any) (*queue.Step, error) {
+func (l *stepLoader) decisionStep(d map[string]any, summary []byte) (*queue.Step, error) {
 	switch typ, _ := str(d, "decision_type"); typ {
 	case "discovery.admission":
 		return l.filingStep(d)
 	case "import.manifest":
-		return l.importStep(d)
+		return l.importStep(d, summary)
 	case "import.episode":
 		// The imported key is a key write at once (PROTOCOL §7.6), where the episode
 		// lives now; its place waits for the import's queue step.
@@ -803,10 +807,16 @@ func (l *stepLoader) resolvedStep(d map[string]any) (*queue.Step, error) {
 // present (imported.podcasts import.podcast decisions, imported.episodes
 // import.episode decisions, imported.queue of them queued): no imported
 // subset ever goes live.
-func (l *stepLoader) importStep(d map[string]any) (*queue.Step, error) {
+func (l *stepLoader) importStep(d map[string]any, summary []byte) (*queue.Step, error) {
 	_, inputs, result := decisionParts(d)
 	importID, _ := str(inputs, "import_id")
-	if err := l.loadImports(); err != nil {
+	if summary != nil {
+		// The import's decisions are compacted: its summary holds what
+		// loadImports read of them (PROTOCOL §17.3).
+		if err := l.loadImportSummary(importID, summary); err != nil {
+			return nil, err
+		}
+	} else if err := l.loadImports(); err != nil {
 		return nil, err
 	}
 	counts := l.importCounts[importID]

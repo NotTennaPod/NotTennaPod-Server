@@ -54,6 +54,41 @@ type Library struct {
 	Queue         []int64 // episode IDs in queue order
 	// Skipped counts rows Android would never show, or values it cannot read, by reason.
 	Skipped map[string]int
+	// Export is a NotTennaPod export's table (PROTOCOL §11.7) with the raw
+	// rows it describes; nil when the file has none.
+	Export *ExportData
+}
+
+// ExportData is a file's export table as read, and the file's own values its
+// verification compares with it, as SQLite stores them (int64, float64,
+// string, []byte or nil), never converted.
+type ExportData struct {
+	// Err is set when the table cannot be read as an ordinary table.
+	Err     string
+	Columns []string
+	Rows    []map[string]any // in id order
+	// Items are every FeedItems row, by id.
+	Items map[int64]RawItem
+	// MediaIDs are every FeedMedia row's id; Media each item's lowest-id one.
+	MediaIDs []int64
+	Media    map[int64]RawMedia
+	// FeedURLs are each Feeds row's download_url.
+	FeedURLs map[int64]any
+	// Chaptered are the items some SimpleChapters row names.
+	Chaptered map[int64]bool
+}
+
+// RawItem is a FeedItems row's values the export table describes.
+type RawItem struct {
+	Feed, PubDate, ItemIdentifier any
+	HasSimpleChapters             int32 // Cursor.getInt
+}
+
+// RawMedia is a FeedMedia row's values the export table describes.
+type RawMedia struct {
+	ID                                        int64
+	DownloadURL, Filesize, MimeType, Duration any
+	LastPlayedTime                            int64 // Cursor.getLong
 }
 
 // Feed is one Feeds row with its episodes.
@@ -281,7 +316,111 @@ func read(ctx context.Context, db *sql.DB) (*Library, error) {
 		return nil, err
 	}
 	lib.SourceVersion = version
+	if lib.Export, err = readExport(ctx, db); err != nil {
+		return nil, err
+	}
 	return lib, nil
+}
+
+// readExport reads a NotTennaPod export's table, when the file has one, and
+// the raw values its verification needs (PROTOCOL §11.7). A table that
+// cannot be read is reported in Err: the import then ignores it.
+func readExport(ctx context.Context, db *sql.DB) (*ExportData, error) {
+	var typ string
+	err := db.QueryRowContext(ctx, `SELECT type FROM sqlite_master WHERE name = ?`, ExportTable).Scan(&typ)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	x := &ExportData{Items: map[int64]RawItem{}, Media: map[int64]RawMedia{}, FeedURLs: map[int64]any{}, Chaptered: map[int64]bool{}}
+	if typ != "table" {
+		x.Err = "not a table"
+		return x, nil
+	}
+	rows, err := db.QueryContext(ctx, "SELECT * FROM "+ExportTable+" ORDER BY id")
+	if err != nil {
+		x.Err = sqliteMessage(err)
+		return x, nil
+	}
+	cols, err := rows.Columns()
+	if err != nil {
+		rows.Close()
+		x.Err = sqliteMessage(err)
+		return x, nil
+	}
+	x.Columns = cols
+	for rows.Next() {
+		vals := make([]any, len(cols))
+		ptrs := make([]any, len(cols))
+		for i := range vals {
+			ptrs[i] = &vals[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			rows.Close()
+			x.Err = sqliteMessage(err)
+			return x, nil
+		}
+		r := map[string]any{}
+		for i, c := range cols {
+			r[c] = vals[i]
+		}
+		x.Rows = append(x.Rows, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		x.Err = sqliteMessage(err)
+		return x, nil
+	}
+	items, err := named(ctx, db, "SELECT id, feed, pubDate, item_identifier, has_simple_chapters FROM FeedItems")
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range items {
+		x.Items[r.long("id")] = RawItem{Feed: raw(r["feed"]), PubDate: raw(r["pubDate"]), ItemIdentifier: raw(r["item_identifier"]),
+			HasSimpleChapters: r.int("has_simple_chapters")}
+	}
+	media, err := named(ctx, db, "SELECT id, feeditem, download_url, filesize, mime_type, duration, last_played_time FROM FeedMedia ORDER BY id")
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range media {
+		id := r.long("id")
+		x.MediaIDs = append(x.MediaIDs, id)
+		item := r.long("feeditem")
+		if _, ok := x.Items[item]; !ok {
+			continue
+		}
+		if _, dup := x.Media[item]; dup {
+			continue
+		}
+		x.Media[item] = RawMedia{ID: id, DownloadURL: raw(r["download_url"]), Filesize: raw(r["filesize"]), MimeType: raw(r["mime_type"]),
+			Duration: raw(r["duration"]), LastPlayedTime: r.long("last_played_time")}
+	}
+	feeds, err := named(ctx, db, "SELECT id, download_url FROM Feeds")
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range feeds {
+		x.FeedURLs[r.long("id")] = raw(r["download_url"])
+	}
+	chapters, err := named(ctx, db, "SELECT feeditem FROM SimpleChapters")
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range chapters {
+		x.Chaptered[r.long("feeditem")] = true
+	}
+	return x, nil
+}
+
+// raw is a value as SQLite stores it ([]byte copied).
+func raw(v any) any {
+	if b, ok := v.([]byte); ok {
+		return append([]byte{}, b...)
+	}
+	return v
 }
 
 // validateSchema accepts only what AntennaPod writes: the required tables are

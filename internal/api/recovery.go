@@ -31,16 +31,23 @@ func (req *request) recoveryCommon(obj map[string]any) (recoveryID, installID st
 	if !contract.ValidUUID(recoveryID) {
 		return "", "", invalid("recovery_id must be a UUID.")
 	}
+	installID, err = req.recoveryInstall(obj)
+	return recoveryID, installID, err
+}
+
+// recoveryInstall checks the optional install_id (the credential's
+// installation) and returns it.
+func (req *request) recoveryInstall(obj map[string]any) (installID string, err error) {
 	installID = req.principal.cred.InstallID
 	if installID == "" {
-		return "", "", errForbidden
+		return "", errForbidden
 	}
 	if raw, present := obj["install_id"]; present {
 		if id, _ := raw.(string); id != installID {
-			return "", "", fail(http.StatusForbidden, "forbidden", "install_id is not this credential's installation.")
+			return "", fail(http.StatusForbidden, "forbidden", "install_id is not this credential's installation.")
 		}
 	}
-	return recoveryID, installID, nil
+	return installID, nil
 }
 
 func position(v any, n int) ([]int64, bool) {
@@ -66,16 +73,30 @@ func position(v any, n int) ([]int64, bool) {
 	return out, true
 }
 
-// recoveryInventory answers have, need or conflict per entry (PROTOCOL §6.11).
+// recoveryInventory answers have, need or conflict per entry (PROTOCOL
+// §6.11), and in protocol 2 before_floor; a protocol-2 preview answers
+// what each entry is to the archive and joins nothing (§17.14).
 func (req *request) recoveryInventory() (int, any, error) {
 	obj, err := req.readProtocolBody()
 	if err != nil {
 		return 0, nil, err
 	}
-	if err := onlyFields(obj, "recovery_id", "install_id", "entries"); err != nil {
+	if err := req.onlyFields(obj, []string{"recovery_id", "install_id", "entries"}, "preview"); err != nil {
 		return 0, nil, err
 	}
-	recoveryID, installID, err := req.recoveryCommon(obj)
+	preview := false
+	if raw, present := obj["preview"]; present {
+		if preview, _ = raw.(bool); !preview {
+			return 0, nil, invalid("preview is true when present.")
+		}
+	}
+	var recoveryID, installID string
+	if _, named := obj["recovery_id"]; preview && !named {
+		// A preview needs no recovery: open, closed or none.
+		installID, err = req.recoveryInstall(obj)
+	} else {
+		recoveryID, installID, err = req.recoveryCommon(obj)
+	}
 	if err != nil {
 		return 0, nil, err
 	}
@@ -122,7 +143,15 @@ func (req *request) recoveryInventory() (int, any, error) {
 		entries[i] = e
 	}
 	req.detach()
-	results, err := req.s.cfg.Protocol.RecoveryInventory(req.ctx, req.principal.accountID(), installID, recoveryID, entries, req.authorizeSync())
+	if preview {
+		results, err := req.s.cfg.Protocol.RecoveryPreview(req.ctx, req.principal.accountID(), installID, entries, req.authorizeSync())
+		if err != nil {
+			return 0, nil, protocolError(err)
+		}
+		return http.StatusOK, map[string]any{"results": results}, nil
+	}
+	results, err := req.s.cfg.Protocol.RecoveryInventory(req.ctx, req.principal.accountID(), installID, recoveryID, entries, req.authorizeSync(),
+		req.version)
 	if err != nil {
 		return 0, nil, protocolError(err)
 	}
@@ -138,7 +167,7 @@ func (req *request) recoveryUpload() (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	if err := onlyFields(obj, "recovery_id", "install_id", "entries", "secrets"); err != nil {
+	if err := req.onlyFields(obj, []string{"recovery_id", "install_id", "entries", "secrets"}, "final"); err != nil {
 		return 0, nil, err
 	}
 	recoveryID, installID, err := req.recoveryCommon(obj)
@@ -153,7 +182,12 @@ func (req *request) recoveryUpload() (int, any, error) {
 		return 0, nil, fail(http.StatusRequestEntityTooLarge, "payload_too_large", "Too many entries in one upload; send fewer at a time.")
 	}
 	ureq := protocol.RecoveryUploadRequest{AccountID: req.principal.accountID(), InstallID: installID, RecoveryID: recoveryID,
-		Steps: protocol.AllRecoveryEndSteps}
+		Steps: protocol.AllRecoveryEndSteps, Protocol: req.version}
+	if raw, present := obj["final"]; present {
+		if ureq.Final, _ = raw.(bool); !ureq.Final {
+			return 0, nil, invalid("final is true when present.")
+		}
+	}
 	if raw, present := obj["secrets"]; present {
 		if ureq.Secrets, err = parseSecrets(raw); err != nil {
 			return 0, nil, err
@@ -169,7 +203,22 @@ func (req *request) recoveryUpload() (int, any, error) {
 		partObj, hasPart := m["part"].(map[string]any)
 		decision, hasDecision := m["decision"].(map[string]any)
 		receipt, hasReceipt := m["receipt"].(map[string]any)
+		seal, hasSeal := m["seal"].(map[string]any)
+		superseded, hasSuperseded := m["superseded"].(map[string]any)
+		v2 := req.version >= protocol.Version2
 		switch {
+		case v2 && hasSeal && len(m) == 1:
+			// A commit's seal with its members (PROTOCOL §17.14).
+			if contract.Depth(seal) > protocol.MaxFactDepth {
+				return 0, nil, invalid("A seal nests deeper than the advertised bound.")
+			}
+			e.Seal = seal
+		case v2 && hasSuperseded && len(m) == 1:
+			// A superseded receipt version the device holds (PROTOCOL §17.14).
+			if contract.Depth(superseded) > protocol.MaxFactDepth {
+				return 0, nil, invalid("A receipt nests deeper than the advertised bound.")
+			}
+			e.Superseded = superseded
 		case hasDecision && len(m) == 1:
 			if contract.Depth(decision) > protocol.MaxFactDepth {
 				return 0, nil, invalid("A decision nests deeper than the advertised bound.")
@@ -186,6 +235,8 @@ func (req *request) recoveryUpload() (int, any, error) {
 				return 0, nil, protocolError(err)
 			}
 			e.Part, e.Receipt = part, receipt
+		case v2:
+			return 0, nil, invalid("Each entry is {fact, receipt}, {part, receipt}, {decision}, {seal} or {superseded}.")
 		default:
 			return 0, nil, invalid("Each entry is {fact, receipt}, {part, receipt} or {decision}.")
 		}
@@ -220,7 +271,8 @@ func (req *request) recoveryFinish() (int, any, error) {
 		return 0, nil, invalid("complete must be a boolean.")
 	}
 	req.detach()
-	sum, err := req.s.cfg.Protocol.RecoveryFinish(req.ctx, req.principal.accountID(), installID, recoveryID, complete, req.authorizeSync())
+	sum, err := req.s.cfg.Protocol.RecoveryFinish(req.ctx, req.principal.accountID(), installID, recoveryID, complete, req.authorizeSync(),
+		req.version)
 	if err != nil {
 		return 0, nil, protocolError(err)
 	}

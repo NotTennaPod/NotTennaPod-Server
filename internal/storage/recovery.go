@@ -114,7 +114,7 @@ func (a *AccountReader) RecentRecoveries(limit int) ([]Recovery, error) {
 // fact that an original replaced (PROTOCOL §6.11).
 func (a *AccountTx) SupersededReceipt(opID string, epoch, seq, index int64) (bool, error) {
 	var n int
-	err := a.w.tx.QueryRowContext(a.w.ctx, `SELECT COUNT(*) FROM superseded_receipts WHERE account_id = ? AND op_id = ? AND epoch = ? AND seq = ?
+	err := a.w.tx.QueryRowContext(a.w.ctx, `SELECT COUNT(*) FROM `+a.archive("superseded_receipts")+` WHERE account_id = ? AND op_id = ? AND epoch = ? AND seq = ?
 		AND receipt_index = ?`, a.id, opID, epoch, seq, index).Scan(&n)
 	return n > 0, err
 }
@@ -145,7 +145,7 @@ func (a *AccountReader) SupersededByFact() (map[string][][]byte, error) {
 // SupersededReceipts returns the receipts originals replaced for a fact, in
 // receipt order.
 func (a *AccountTx) SupersededReceipts(opID string) ([][]byte, error) {
-	rows, err := a.w.tx.QueryContext(a.w.ctx, `SELECT receipt FROM superseded_receipts WHERE account_id = ? AND op_id = ?
+	rows, err := a.w.tx.QueryContext(a.w.ctx, `SELECT receipt FROM `+a.archive("superseded_receipts")+` WHERE account_id = ? AND op_id = ?
 		ORDER BY epoch, seq, receipt_index`, a.id, opID)
 	if err != nil {
 		return nil, err
@@ -176,8 +176,10 @@ func (a *AccountTx) ReplaceReceipt(f FactRow, now int64) error {
 	if err != nil {
 		return err
 	}
-	if _, err := a.w.tx.ExecContext(a.w.ctx, `INSERT OR IGNORE INTO superseded_receipts (account_id, op_id, epoch, seq, receipt_index, receipt, replaced_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`, a.id, old.OpID, old.Epoch, old.Seq, old.ReceiptIndex, old.Receipt, now); err != nil {
+	if old.Receipt == nil {
+		return ErrCompacted
+	}
+	if _, err := a.insertSuperseded(old.OpID, old.Epoch, old.Seq, old.ReceiptIndex, old.Receipt, now); err != nil {
 		return err
 	}
 	// A fact no receipt admitted before becomes a causal node now: its node
@@ -188,17 +190,49 @@ func (a *AccountTx) ReplaceReceipt(f FactRow, now int64) error {
 	if !wasNode && f.Outcome != "rejected" {
 		nodeEpoch, nodeSeq = f.NodePubEpoch, f.NodePubSeq
 	}
-	return a.execOne(`UPDATE facts SET receipt = ?, outcome = ?, frontier = ?, epoch = ?, seq = ?, receipt_index = ?, node_pub_epoch = ?, node_pub_seq = ?
-		WHERE account_id = ? AND op_id = ?`, f.Receipt, f.Outcome, f.Frontier, f.Epoch, f.Seq, f.ReceiptIndex, nodeEpoch, nodeSeq, a.id, f.OpID)
+	if a.holding() {
+		img := old
+		img.Receipt, img.Outcome, img.Frontier, img.Epoch, img.Seq, img.ReceiptIndex = f.Receipt, f.Outcome, f.Frontier, f.Epoch, f.Seq, f.ReceiptIndex
+		img.NodePubEpoch, img.NodePubSeq = nodeEpoch, nodeSeq
+		return a.putHeldFact(img)
+	}
+	return a.execOne(`UPDATE facts SET receipt = ?, outcome = ?, frontier = ?, epoch = ?, seq = ?, receipt_index = ?, node_pub_epoch = ?, node_pub_seq = ?,
+		receipt_hash = ? WHERE account_id = ? AND op_id = ?`, f.Receipt, f.Outcome, f.Frontier, f.Epoch, f.Seq, f.ReceiptIndex, nodeEpoch, nodeSeq,
+		ReceiptHash(f.Receipt), a.id, f.OpID)
+}
+
+// insertSuperseded keeps a receipt beside its fact's (PROTOCOL §6.11) with
+// its metadata (§17.3): whether it admitted the fact, its normalized time
+// and its receipt_hash, written now and never changed.
+func (a *AccountTx) insertSuperseded(opID string, epoch, seq, index int64, receipt []byte, now int64) (bool, error) {
+	admitted, normalized, err := receiptMetadata(receipt)
+	if err != nil {
+		return false, err
+	}
+	table := "superseded_receipts"
+	if a.holding() {
+		if known, err := a.SupersededReceipt(opID, epoch, seq, index); err != nil || known {
+			return false, err
+		}
+		table = "joined_superseded_receipts"
+	}
+	res, err := a.w.tx.ExecContext(a.w.ctx, `INSERT OR IGNORE INTO `+table+` (account_id, op_id, epoch, seq, receipt_index, receipt, replaced_at,
+		receipt_hash, admitted, normalized_time) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, a.id, opID, epoch, seq, index, receipt, now,
+		ReceiptHash(receipt), admitted, normalized)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 // KeepReceipt keeps a verified receipt of an archived fact whose position is later than the
 // archived one's, when the archived receipt rejected the fact and this one admitted it (a
 // provisional acceptance after a restore): it is kept as superseded, as if it had been archived
 // first and the original had replaced it, so the fact is a node that contributes nothing (PROTOCOL
-// §6.11) whatever the upload order. Any other later receipt is known and not kept
-// (docs/CONTRACT.md). kept reports a receipt the archive did not hold (its commit publishes it); became, a
-// fact that becomes a causal node by it: its node is published by that commit (nodePub).
+// §6.11) whatever the upload order. Any other later receipt is known and not kept by a protocol 1
+// upload (docs/CONTRACT.md). kept reports a receipt the archive did not hold (its commit publishes
+// it); became, a fact that becomes a causal node by it: its node is published by that commit (nodePub).
 func (a *AccountTx) KeepReceipt(opID string, epoch, seq, index int64, receipt []byte, admitted bool, nodePub [2]int64,
 	now int64) (kept, became bool, err error) {
 	f, err := a.Fact(opID)
@@ -208,20 +242,38 @@ func (a *AccountTx) KeepReceipt(opID string, epoch, seq, index int64, receipt []
 	if f.Outcome != "rejected" || !admitted {
 		return false, false, nil
 	}
+	return a.KeepSuperseded(opID, epoch, seq, index, receipt, nodePub, now)
+}
+
+// KeepSuperseded keeps a verified superseded receipt version of an archived
+// fact with its metadata (PROTOCOL §17.3, §17.14 "Upload"), whatever the
+// fact's current receipt's outcome, so a seal that lists either version
+// verifies. kept reports a version the archive did not hold (the fact's own
+// current receipt is held already: nothing is kept); became, a receipt that
+// changes what ProvisionallyAdmitted reads (it admits a fact no receipt
+// admitted before): the fact becomes a causal node, published by nodePub's
+// commit, and only then does the account need a derivation.
+func (a *AccountTx) KeepSuperseded(opID string, epoch, seq, index int64, receipt []byte, nodePub [2]int64, now int64) (kept, became bool, err error) {
+	f, err := a.Fact(opID)
+	if err != nil {
+		return false, false, err
+	}
+	if f.Epoch == epoch && f.Seq == seq && f.ReceiptIndex == index {
+		return false, false, nil
+	}
 	wasNode, err := a.nodeByReceipts(f)
 	if err != nil {
 		return false, false, err
 	}
-	res, err := a.w.tx.ExecContext(a.w.ctx, `INSERT OR IGNORE INTO superseded_receipts (account_id, op_id, epoch, seq, receipt_index, receipt, replaced_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`, a.id, opID, epoch, seq, index, receipt, now)
-	if err != nil {
+	if inserted, err := a.insertSuperseded(opID, epoch, seq, index, receipt, now); err != nil || !inserted {
 		return false, false, err
 	}
-	if n, err := res.RowsAffected(); err != nil || n == 0 {
-		return false, false, err
+	if admitted, _, err := receiptMetadata(receipt); err != nil || wasNode || !admitted {
+		return true, false, err
 	}
-	if wasNode {
-		return true, false, nil
+	if a.holding() {
+		f.NodePubEpoch, f.NodePubSeq = nodePub[0], nodePub[1]
+		return true, true, a.putHeldFact(f)
 	}
 	return true, true, a.execOne(`UPDATE facts SET node_pub_epoch = ?, node_pub_seq = ? WHERE account_id = ? AND op_id = ?`, nodePub[0], nodePub[1],
 		a.id, opID)
@@ -253,8 +305,8 @@ func (a *AccountTx) nodeByReceipts(f FactRow) (bool, error) {
 		return true, nil
 	}
 	var n int
-	err := a.w.tx.QueryRowContext(a.w.ctx, `SELECT COUNT(*) FROM superseded_receipts WHERE account_id = ? AND op_id = ?
-		AND json_extract(CAST(receipt AS TEXT), '$.outcome') != 'rejected'`, a.id, f.OpID).Scan(&n)
+	err := a.w.tx.QueryRowContext(a.w.ctx, `SELECT COUNT(*) FROM `+a.archive("superseded_receipts")+` WHERE account_id = ? AND op_id = ? AND admitted = 1`,
+		a.id, f.OpID).Scan(&n)
 	return n > 0, err
 }
 
@@ -280,7 +332,7 @@ func (a *AccountTx) DeferForeignKeys() error {
 func (a *AccountTx) ArchivedDecision(decisionID string) (DecisionRow, error) {
 	var d DecisionRow
 	err := a.w.tx.QueryRowContext(a.w.ctx, `SELECT decision_id, decision_type, subject, epoch, seq, normalized_time, decision, pub_epoch, pub_seq
-		FROM decisions WHERE account_id = ? AND decision_id = ?`, a.id, decisionID).
+		FROM `+a.ownDecisions()+` WHERE account_id = ? AND decision_id = ?`, a.id, decisionID).
 		Scan(&d.DecisionID, &d.DecisionType, &d.Subject, &d.Epoch, &d.Seq, &d.NormalizedTime, &d.Decision, &d.PubEpoch, &d.PubSeq)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DecisionRow{}, ErrNotFound
@@ -313,9 +365,9 @@ func (w *WriteTx) EvidenceTransition(epoch int64) error {
 // but a superseded provisional receipt admitted (PROTOCOL §6.11), with that
 // receipt's normalized time: they stay causal nodes without effects.
 func (a *AccountTx) ProvisionallyAdmitted() (map[string]int64, error) {
-	rows, err := a.w.tx.QueryContext(a.w.ctx, `SELECT f.op_id, MIN(json_extract(CAST(s.receipt AS TEXT), '$.normalized_time')) FROM facts f
+	rows, err := a.w.tx.QueryContext(a.w.ctx, `SELECT f.op_id, MIN(s.normalized_time) FROM facts f
 		JOIN superseded_receipts s ON s.account_id = f.account_id AND s.op_id = f.op_id
-		WHERE f.account_id = ? AND f.outcome = 'rejected' AND json_extract(CAST(s.receipt AS TEXT), '$.outcome') != 'rejected'
+		WHERE f.account_id = ? AND f.outcome = 'rejected' AND s.admitted = 1
 		GROUP BY f.op_id`, a.id)
 	if err != nil {
 		return nil, err
@@ -342,7 +394,7 @@ func (a *AccountTx) NodeScopes(nodeID string) ([]string, error) {
 // registrations (causal nodes) without any podcast.resolution decision, in
 // receipt order (PROTOCOL §6.11).
 func (a *AccountTx) UnresolvedRegistrations() ([]string, error) {
-	return queryStrings(a.w.ctx, a.w.tx, `SELECT f.op_id FROM facts f
+	return queryStrings(a.w.ctx, a.w.tx, `SELECT f.op_id FROM `+a.archive("facts")+` f
 		JOIN causal_nodes c ON c.account_id = f.account_id AND c.node_id = f.op_id
 		WHERE f.account_id = ?1 AND f.type IN ('podcast.subscribe', 'podcast.register_preview') AND f.outcome != 'rejected'
 		AND NOT EXISTS (SELECT 1 FROM decisions d WHERE d.account_id = ?1 AND d.decision_type = 'podcast.resolution' AND d.subject = f.op_id)
@@ -352,18 +404,36 @@ func (a *AccountTx) UnresolvedRegistrations() ([]string, error) {
 // DecisionsOf returns the account's admitted decisions (causal nodes) of the
 // given types in rank order (epoch, seq, decision_id).
 func (a *AccountTx) DecisionsOf(types ...string) ([]DecisionRow, error) {
+	return decisionsOf(a.w.ctx, a.w.tx, a.id, types)
+}
+
+// DecisionsOf is DecisionsOf in a read snapshot (compaction's import summary,
+// built outside the writer).
+func (a *AccountReader) DecisionsOf(types ...string) ([]DecisionRow, error) {
+	return decisionsOf(a.r.ctx, a.r.tx, a.id, types)
+}
+
+// DecisionCount is the number of the account's admitted decisions of a type.
+func (a *AccountTx) DecisionCount(decisionType string) (int64, error) {
+	var n int64
+	err := a.w.tx.QueryRowContext(a.w.ctx, `SELECT COUNT(*) FROM decisions d JOIN causal_nodes c ON c.account_id = d.account_id AND c.node_id = d.decision_id
+		WHERE d.account_id = ? AND d.decision_type = ?`, a.id, decisionType).Scan(&n)
+	return n, err
+}
+
+func decisionsOf(ctx context.Context, q queryer, account string, types []string) ([]DecisionRow, error) {
 	if len(types) == 0 {
 		return nil, nil
 	}
-	q := `SELECT d.decision_id, d.decision_type, d.subject, d.epoch, d.seq, d.normalized_time, d.decision, d.pub_epoch, d.pub_seq
+	query := `SELECT d.decision_id, d.decision_type, d.subject, d.epoch, d.seq, d.normalized_time, d.decision, d.pub_epoch, d.pub_seq
 		FROM decisions d JOIN causal_nodes c ON c.account_id = d.account_id AND c.node_id = d.decision_id
 		WHERE d.account_id = ? AND d.decision_type IN (?` + strings.Repeat(", ?", len(types)-1) + `)
 		ORDER BY d.epoch, d.seq, d.decision_id`
-	args := []any{a.id}
+	args := []any{account}
 	for _, t := range types {
 		args = append(args, t)
 	}
-	rows, err := a.w.tx.QueryContext(a.w.ctx, q, args...)
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -434,3 +504,13 @@ func (w *WriteTx) Uninterruptible() { w.ctx = context.WithoutCancel(w.ctx) }
 
 // Uninterruptible is WriteTx.Uninterruptible for the account's transaction.
 func (a *AccountTx) Uninterruptible() { a.w.Uninterruptible() }
+
+// RecoveryJoined reports whether the installation has an open recovery
+// session (not finished) that joined entries: its catch-up waits for the
+// account's derivation (PROTOCOL §17.10, §17.11).
+func (a *AccountReader) RecoveryJoined(installID string) (bool, error) {
+	var n int
+	err := a.r.tx.QueryRowContext(a.r.ctx, `SELECT EXISTS (SELECT 1 FROM recoveries WHERE account_id = ? AND install_id = ? AND finished_at IS NULL
+		AND COALESCE(json_extract(counts, '$.joined'), 0) + COALESCE(json_extract(counts, '$.replaced'), 0) > 0)`, a.id, installID).Scan(&n)
+	return n == 1, err
+}

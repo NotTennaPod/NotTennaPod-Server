@@ -1,34 +1,74 @@
 package ops
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/protocol"
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/storage"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/views/viewstest"
 )
 
 // recoveryLibrary is an account of pods podcasts of 2,000 episodes each,
 // subscribed and observed by phone A and 80 % of them marked played, backed
-// up; then a day of A's use the backup lacks: one 450-episode mark-unplayed
-// action in the first podcast and a listening session of 30 checkpoints.
+// up (with its replay base at the head when based); then a day of A's use
+// the backup lacks: one 450-episode mark-unplayed action in the first
+// podcast and a listening session of 30 checkpoints.
 type recoveryLibrary struct {
 	*env
 	a      *device
 	backup string
 	lost   []replicaCommit
 	refs   []map[string]any // the first podcast's episodes
+	all    []map[string]any // every podcast's episodes
 }
 
-func newRecoveryLibrary(t *testing.T, pods int) *recoveryLibrary {
+func newRecoveryLibrary(t *testing.T, pods int, based bool) *recoveryLibrary {
 	t.Helper()
+	l := newLibrary(t, pods)
+	e, a := l.env, l.a
 	const per = 2000
+	if based {
+		l.advanceBase(t, l.headRevision())
+	}
+	l.backup = l.env.backup(t)
+	atBackup := l.headSeq(t)
+	// A day the backup lacks.
+	e.clock += day
+	var marks []map[string]any
+	for _, ref := range l.refs[per*8/10-450 : per*8/10] {
+		marks = append(marks, e.lfact(a, "episode.mark_unplayed", ref, map[string]any{}))
+	}
+	e.push(a, marks...)
+	ref, session := l.refs[per-1], newID()
+	e.clock += minute
+	e.pushOK(t, a, e.lfact(a, "session.start", ref, start(session, 0, true)), "applied")
+	for ordinal := int64(1); ordinal <= 30; ordinal++ {
+		e.clock += minute
+		e.pushOK(t, a, e.lfact(a, "session.checkpoint", ref, checkpoint(session, ordinal, ordinal*minute, minute)), "applied")
+	}
+	l.lost = l.logCommits(t, atBackup)
+	return l
+}
+
+// newLibrary is the recoveryLibrary's library alone (pods podcasts of 2,000
+// episodes, 80 % played), with no backup and no lost day.
+func newLibrary(t *testing.T, pods int) *recoveryLibrary {
+	t.Helper()
+	return newLibraryOf(t, pods, 2000)
+}
+
+// newLibraryOf is newLibrary with per episodes in each podcast.
+func newLibraryOf(t *testing.T, pods, per int) *recoveryLibrary {
+	t.Helper()
 	e := newEnv(t)
 	e.noRebuild = "a measurement of a large library (the recovery tests check the state a rebuild gives)"
 	viewstest.Skip(e.svc.Store) // the read model's own check would count
@@ -82,32 +122,20 @@ func newRecoveryLibrary(t *testing.T, pods int) *recoveryLibrary {
 		if k == 0 {
 			l.refs = refs
 		}
+		l.all = append(l.all, refs...)
 	}
-	l.backup = l.env.backup(t)
-	atBackup := l.headSeq(t)
-	// A day the backup lacks.
-	e.clock += day
-	var marks []map[string]any
-	for _, ref := range l.refs[per*8/10-450 : per*8/10] {
-		marks = append(marks, e.lfact(a, "episode.mark_unplayed", ref, map[string]any{}))
-	}
-	e.push(a, marks...)
-	ref, session := l.refs[per-1], newID()
-	e.clock += minute
-	e.pushOK(t, a, e.lfact(a, "session.start", ref, start(session, 0, true)), "applied")
-	for ordinal := int64(1); ordinal <= 30; ordinal++ {
-		e.clock += minute
-		e.pushOK(t, a, e.lfact(a, "session.checkpoint", ref, checkpoint(session, ordinal, ordinal*minute, minute)), "applied")
-	}
-	l.lost = l.logCommits(t, atBackup)
 	return l
 }
 
 // recover restores the backup, lets the account gain one commit (another
-// device's change), and times A's recovery upload of what it holds of the
-// lost day: every lost commit, whole.
-func (l *recoveryLibrary) recover(t *testing.T) time.Duration {
+// device's change), and runs A's recovery upload of what it holds of the
+// lost day (every lost commit, whole) until the account's derivation has
+// published. It returns how long that took and the longest the server's one
+// writer kept a write waiting meanwhile: a probe writes nothing every 20 ms
+// throughout, as another device's push would.
+func (l *recoveryLibrary) recover(t *testing.T) (took, hold time.Duration) {
 	t.Helper()
+	ctx := context.Background()
 	l.restore(t, l.backup)
 	viewstest.Skip(l.svc.Store) // the restarted store's read-model check would count too
 	w := l.device("W")
@@ -119,20 +147,47 @@ func (l *recoveryLibrary) recover(t *testing.T) time.Duration {
 	if len(list) > protocol.MaxRecoveryEntries {
 		t.Fatalf("%d entries: more than one upload request", len(list))
 	}
+	var longest atomic.Int64
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+			t0 := time.Now()
+			if err := l.svc.Store.Write(ctx, func(*storage.WriteTx) error { return nil }); err != nil {
+				t.Error(err)
+				return
+			}
+			longest.Store(max(longest.Load(), int64(time.Since(t0))))
+		}
+	}()
 	begin := time.Now()
 	resp := r.upload(t, list)
-	elapsed := time.Since(begin)
+	waitFor(t, func() bool {
+		pending, err := l.svc.DerivationPending(ctx, l.account)
+		return err == nil && !pending
+	})
+	took = time.Since(begin)
+	close(stop)
+	<-done
 	if st := statuses(resp); st["joined"] != len(list) || len(st) != 1 {
 		t.Fatalf("the upload: %v", st)
 	}
-	return elapsed
+	return took, time.Duration(longest.Load())
 }
 
-// A recovery's derivation costs what the restored server lacks, never the
-// library's size: the same day's recovery upload takes the same server time,
-// within 1.5×, in a library of 2,000 episodes and in one of 20,000.
+// A recovery never keeps the server's one writer from other devices past
+// the budget a derivation's final attempt has (7.5 s; derivation_budget_test),
+// whatever the library's size and whether it has its replay base yet (the
+// daily job builds it; before then a restored library has none), and it
+// finishes in bounded time: the same lost day recovered in libraries of
+// 2,000 and 20,000 episodes, each with its base backed up and without one.
 // NTP_RECOVERY_BUDGET_PODS sets the larger library's podcasts (10).
-func TestRecoveryCostFollowsWhatWasLost(t *testing.T) {
+func TestRecoveryHoldsTheWriterWithinItsBudget(t *testing.T) {
 	if testing.Short() || raceEnabled {
 		t.Skip("load test (make check runs it without the race detector)")
 	}
@@ -144,16 +199,22 @@ func TestRecoveryCostFollowsWhatWasLost(t *testing.T) {
 		}
 		pods = n
 	}
-	measure := func(pods int) time.Duration {
-		begin := time.Now()
-		l := newRecoveryLibrary(t, pods)
-		built := time.Since(begin)
-		d := l.recover(t)
-		t.Logf("%d episodes: the recovery upload took %v (the library %v to build)", pods*2000, d, built)
-		return d
-	}
-	small, large := measure(1), measure(pods)
-	if large > small*3/2 {
-		t.Errorf("the recovery upload took %v in %d episodes, %v in 2,000: more than 1.5×", large, pods*2000, small)
+	const writerBudget = 7500 * time.Millisecond
+	// About 1.5× the time measured at 20,000 episodes: from the restore
+	// checkpoint with a base (2.3 s; 3.9 s at 2,000), staged from an empty
+	// base without one (43 s, off the writer).
+	finishLimit := map[bool]time.Duration{true: 6 * time.Second, false: 65 * time.Second}
+	for _, based := range []bool{true, false} {
+		for _, n := range []int{1, pods} {
+			l := newRecoveryLibrary(t, n, based)
+			took, hold := l.recover(t)
+			t.Logf("%d episodes, base %v: the recovery took %v; the writer kept a write waiting at most %v", n*2000, based, took, hold)
+			if hold > writerBudget {
+				t.Errorf("%d episodes, base %v: the recovery kept the writer from others for %v; the budget is %v", n*2000, based, hold, writerBudget)
+			}
+			if took > finishLimit[based] {
+				t.Errorf("%d episodes, base %v: the recovery took %v; the limit is %v", n*2000, based, took, finishLimit[based])
+			}
+		}
 	}
 }

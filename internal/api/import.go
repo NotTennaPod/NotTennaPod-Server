@@ -56,12 +56,14 @@ func importError(err error) error {
 	case errors.Is(err, importer.ErrNoSpace):
 		return fail(http.StatusInsufficientStorage, "insufficient_space",
 			"The server does not have enough free disk space for this import. Free some space on the server, then try again.")
+	case errors.Is(err, importer.ErrNotConfirmed):
+		return invalid("Type the account's username to confirm replacing its library.")
 	case errors.Is(err, storage.ErrImportExists):
 		return fail(http.StatusConflict, "import_exists",
-			"This account already has a library import. Only one library can be imported into an account; nothing was changed.")
+			"This account already has a library import in progress or published; nothing was changed.")
 	case errors.Is(err, storage.ErrAccountNotEmpty):
 		return fail(http.StatusConflict, "account_not_empty",
-			"This account already has a library, so an import would overwrite or mix it. Import into a new, empty account instead.")
+			"This account already has a library, so an import would overwrite or mix it. Replace the library instead, or import into a new, empty account.")
 	}
 	return err
 }
@@ -83,6 +85,12 @@ func (req *request) authorize() importer.Authorize {
 func importValue(im storage.Import) map[string]any {
 	v := map[string]any{"import_id": im.ImportID, "kind": im.Kind, "fingerprint": im.Fingerprint, "size": im.Size, "file_name": im.FileName,
 		"status": im.Status, "created_at": im.CreatedAt, "updated_at": im.UpdatedAt}
+	if im.Replaces {
+		v["replace"] = true // PROTOCOL §17.16
+		if im.PreBackup != "" {
+			v["pre_replace_backup"] = im.PreBackup
+		}
+	}
 	if im.Reason != "" {
 		v["reason"] = im.Reason
 	}
@@ -102,11 +110,16 @@ func (req *request) reserveImport() (int, any, error) {
 		Fingerprint string `json:"fingerprint"`
 		Size        int64  `json:"size"`
 		FileName    string `json:"file_name"`
+		Replace     bool   `json:"replace"` // PROTOCOL §17.16
 	}
 	if err := req.decode(&body); err != nil {
 		return 0, nil, err
 	}
-	im, created, err := r.Reserve(req.ctx, req.authorize(), req.principal.accountID(), body.Kind, body.Fingerprint, body.Size, body.FileName)
+	reserve := r.Reserve
+	if body.Replace {
+		reserve = r.ReserveReplace
+	}
+	im, created, err := reserve(req.ctx, req.authorize(), req.principal.accountID(), body.Kind, body.Fingerprint, body.Size, body.FileName)
 	if err != nil {
 		return 0, nil, importError(err)
 	}
@@ -231,15 +244,21 @@ func (req *request) importChunk() (int, any, error) {
 	return http.StatusOK, map[string]any{}, nil
 }
 
+// finishImport ends an import's upload; a replace's names the account's
+// username, typed by the person ({confirm}, PROTOCOL §17.16).
 func (req *request) finishImport() (int, any, error) {
 	r, err := req.importer()
 	if err != nil {
 		return 0, nil, err
 	}
-	if err := req.decodeEmpty(); err != nil {
+	var body struct {
+		Confirm string `json:"confirm"`
+	}
+	if err := req.decodeOptional(&body); err != nil {
 		return 0, nil, err
 	}
-	im, err := r.Finish(req.ctx, req.authorize(), req.principal.accountID(), req.r.PathValue("id"))
+	im, err := r.Finish(req.ctx, req.authorize(), req.principal.accountID(), req.r.PathValue("id"),
+		importer.Confirm{Username: body.Confirm, InstallID: req.principal.cred.InstallID})
 	if err != nil {
 		return 0, nil, importError(err)
 	}

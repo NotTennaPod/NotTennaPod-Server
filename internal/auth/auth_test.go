@@ -6,6 +6,7 @@ package auth
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
@@ -202,10 +203,18 @@ func TestHasherRefusesWorkBeyondTwoRunningAndASmallQueue(t *testing.T) {
 	}
 }
 
+// earlierCredential is a credential as an earlier server issued it.
+func earlierCredential() (string, []byte) {
+	var b [32]byte
+	rand.Read(b[:])
+	secret := TokenPrefix + base64.RawURLEncoding.EncodeToString(b[:])
+	return secret, HashCredential(secret)
+}
+
 func TestCredentials(t *testing.T) {
 	seen := map[string]bool{}
 	for range 200 {
-		secret, hash := NewCredential()
+		secret, hash := earlierCredential()
 		if !strings.HasPrefix(secret, "ntp1_") || len(secret) != len("ntp1_")+43 {
 			t.Fatalf("credential %q is not ntp1_ + 43 base64url characters", secret)
 		}
@@ -225,7 +234,7 @@ func TestCredentials(t *testing.T) {
 		}
 		seen[secret] = true
 	}
-	secret, _ := NewCredential()
+	secret, _ := earlierCredential()
 	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 	last := strings.IndexByte(alphabet, secret[len(secret)-1])
 	payload := secret[5:]

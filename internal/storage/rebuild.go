@@ -22,7 +22,7 @@ var rebuildCleared = []string{
 	"author_positions", "fact_authors", "author_lineage",
 	"identity_occurrences", "identity_aliases", "identity_disputes", "identity_releases", "identity_release_additions", "episode_merges",
 	"podcast_merges", "catalog_items", "generation_population", "generation_joins", "episodes", "generations", "podcast_aliases", "podcasts",
-	"causal_nodes",
+	"cut_uncovered", "causal_nodes",
 }
 
 // rebuildSaved are the account tables a rebuild keeps although clearing
@@ -44,9 +44,11 @@ var rebuildSaved = []string{"records", "decisions", "feed_responses", "refresh_s
 // archive and its superseded receipts, secrets, imports, recoveries and their upload jobs, and
 // the read model's capture clock and stamps (a rebuild raises the clock's
 // generation, which never goes back: SuspendViewCapture).
-var rebuildKept = []string{"accounts", "account_logs", "log_commits", "account_logins", "installations", "auth_tokens",
+var rebuildKept = []string{"accounts", "account_logs", "log_commits", "account_logins", "installations", "auth_tokens", "ended_credentials", "credential_floors",
 	"transport_slots", "push_parts", "recovery_frames", "recovery_jobs", "facts", "superseded_receipts", "secrets", "imports", "recoveries",
-	"view_clock", "view_changes"}
+	"view_clock", "view_changes", "id_keys", "catalog_values", "no_media_evidence", "compaction_state", "compaction_runs", "node_compaction",
+	"base_position", "base_waiting", "base_reads", "base_consumed", "base_advance", "commit_index", "derivations", "recovery_periods", "seals", "daily_history",
+	"joined_facts", "joined_decisions", "joined_superseded_receipts", "record_changes"}
 
 // FactPosition is an archived fact's receipt position (PROTOCOL §6.10): (epoch, seq,
 // index, op_id) is admission order. Index is -1 for a receipt without one.
@@ -139,7 +141,9 @@ func (a *AccountTx) ClearDerived() error {
 	// scans the whole copy, and a library of thousands of episodes takes
 	// hours to rebuild.
 	for _, q := range []string{`CREATE INDEX temp.rebuild_records_key ON rebuild_records (entity, entity_id, field_group)`,
-		`CREATE INDEX temp.rebuild_decisions_key ON rebuild_decisions (decision_id)`} {
+		`CREATE INDEX temp.rebuild_decisions_key ON rebuild_decisions (decision_id)`,
+		`CREATE INDEX temp.rebuild_decisions_subject ON rebuild_decisions (decision_type, subject, epoch, seq, decision_id)`,
+		`CREATE INDEX temp.rebuild_decisions_position ON rebuild_decisions (epoch, seq)`} {
 		if _, err := a.w.tx.ExecContext(a.w.ctx, q); err != nil {
 			return err
 		}
@@ -154,13 +158,19 @@ func (a *AccountTx) ClearDerived() error {
 			return fmt.Errorf("storage: clearing %s: %w", table, err)
 		}
 	}
+	a.decisionArchive = "temp.rebuild_decisions"
 	return nil
 }
 
 // RestoreDecision restores an archived decision's row as ClearDerived copied
 // it, every column included (its causal node must exist again).
 func (a *AccountTx) RestoreDecision(decisionID string) error {
-	res, err := a.w.tx.ExecContext(a.w.ctx, `INSERT INTO main.decisions SELECT * FROM temp.rebuild_decisions WHERE decision_id = ?`, decisionID)
+	q, args := `INSERT INTO main.decisions SELECT * FROM temp.rebuild_decisions WHERE decision_id = ?`, []any{decisionID}
+	if a.IsBase() {
+		// A replay base's archive is its main file's.
+		q, args = `INSERT INTO main.decisions SELECT * FROM `+a.archive("decisions")+` WHERE account_id = ? AND decision_id = ?`, []any{a.id, decisionID}
+	}
+	res, err := a.w.tx.ExecContext(a.w.ctx, q, args...)
 	if err != nil {
 		return err
 	}
@@ -234,7 +244,8 @@ func (a *AccountTx) RecordChanges() (changed, removed []RecordRow, err error) {
 func (a *AccountTx) DropRebuildCopies() error { return a.dropRebuildCopies() }
 
 func (a *AccountTx) dropRebuildCopies() error {
-	for _, table := range append(slices.Clone(rebuildSaved), "rewound") {
+	a.decisionArchive = ""
+	for _, table := range rebuildSaved {
 		if _, err := a.w.tx.ExecContext(a.w.ctx, `DROP TABLE IF EXISTS temp.rebuild_`+table); err != nil {
 			return err
 		}

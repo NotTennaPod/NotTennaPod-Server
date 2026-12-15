@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
 )
 
 // Seams for the read model's tests, which no server code calls (a source
@@ -14,6 +15,10 @@ import (
 // its own frozen copies of the readers' queries and never shares SQL with
 // the code it checks.
 func RawReadForTesting(r *ReadTx) (context.Context, *sql.Tx) { return r.ctx, r.tx }
+
+// RawWriteForTesting gives a test the write transaction itself, to put a
+// database into a state only an earlier release or damage makes.
+func RawWriteForTesting(w *WriteTx) (context.Context, *sql.Tx) { return w.ctx, w.tx }
 
 // UnregisterEpisodeForTesting removes an episode's registration, a change
 // to the read model's inputs that only bulk rewrites make in the server;
@@ -54,4 +59,26 @@ func (s *Store) VerifyReadForTesting(ctx context.Context, fn func(*ReadTx) error
 	}
 	defer tx.Rollback()
 	return fn(&ReadTx{ctx: ctx, tx: tx})
+}
+
+// MarkCompactedForTesting opens the account's compaction state, as its
+// first compaction's run record does (PROTOCOL §17.1), without compacting
+// anything: the floor guard's tests set F with the base alone.
+func (a *AccountTx) MarkCompactedForTesting(now int64) error {
+	_, err := a.w.tx.ExecContext(a.w.ctx, `INSERT INTO compaction_state (account_id, first_at) VALUES (?, ?) ON CONFLICT (account_id) DO NOTHING`, a.id, now)
+	return err
+}
+
+// MigratedSchemaForTesting runs the same migrations as a staged restore,
+// before a server ID, incarnation, keys or any account exists. Closing
+// the last connection checkpoints the database before it is copied.
+func MigratedSchemaForTesting(dir string) ([]byte, error) {
+	s, err := open(context.Background(), config{dataDir: dir, mode: modeRaw})
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Close(); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(s.dbPath)
 }

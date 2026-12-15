@@ -168,8 +168,10 @@ func buildEpisode(id string, recs map[string]RawRecord, registered bool, cat *st
 	} else if n, ok := Int(occ["publication_time"]); ok {
 		e.PubDate = n
 	}
-	if n, ok := Int(d["measured_duration"]["duration_ms"]); ok && n > 0 {
-		e.Duration = n
+	// R-duration (PROTOCOL §11.7, §8.8): a measured duration whenever its
+	// record exists, zero included, as Android shows the exported file.
+	if _, measured := recs["measured_duration"]; measured {
+		e.Duration, _ = Int(d["measured_duration"]["duration_ms"])
 	}
 	switch d["play_state"]["play_state"] {
 	case "new":
@@ -476,6 +478,7 @@ func BuildVersion(acct *storage.AccountReader, account string) (*Version, error)
 	if v.months, err = ms.tree(monthSpec); err != nil {
 		return nil, err
 	}
+	v.prepareListening()
 	return v, nil
 }
 

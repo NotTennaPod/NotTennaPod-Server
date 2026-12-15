@@ -30,7 +30,12 @@ type Plan struct {
 	NotCarried []SettingsEntry
 	// AutoDownloadOff holds the imported source items a person stopped from
 	// downloading automatically (FeedItems.auto_download), also not imported.
+	// With an applied export table, only episode rows count: its unit rows
+	// are the export's own (PROTOCOL §11.5).
 	AutoDownloadOff map[int64]bool
+	// ExportTable is what became of a NotTennaPod export's table (PROTOCOL
+	// §11.7); nil for a file without one.
+	ExportTable *ExportTableStatus
 }
 
 // SettingsEntry names an imported feed's changed device-only settings.
@@ -93,6 +98,9 @@ func FromAndroid(lib *androiddb.Library, importID string, now int64) (Plan, erro
 		}
 		return feedHasUserState(f)
 	}
+	// A NotTennaPod export's table decides the episodes when it verifies
+	// (PROTOCOL §11.5, §11.7).
+	table, tableStatus := verifyExportTable(lib.Export)
 	type group struct{ feeds []androiddb.Feed }
 	var groups []*group
 	byURL := map[string]*group{}
@@ -120,6 +128,15 @@ func FromAndroid(lib *androiddb.Library, importID string, now int64) (Plan, erro
 		}
 		g.feeds = append(g.feeds, f)
 	}
+	if table != nil {
+		for _, g := range groups {
+			if tableDuplicates(table, g.feeds) {
+				table, tableStatus = nil, &ExportTableStatus{Status: "ignored", Reason: TableInvalid}
+				break
+			}
+		}
+	}
+	plan.ExportTable = tableStatus
 	for _, g := range groups {
 		creating := g.feeds[0]
 		props := creating
@@ -138,8 +155,20 @@ func FromAndroid(lib *androiddb.Library, importID string, now int64) (Plan, erro
 		for i, f := range g.feeds {
 			ids[i] = f.ID
 			for _, e := range f.Episodes {
-				rows = append(rows, row(feedType, e, queueIndex, keys))
-				if !e.AutoDownload {
+				r := row(feedType, e, queueIndex, keys)
+				unit := false
+				if t := table[e.ID]; t != nil {
+					if t.unit {
+						r.UnitOf, unit = t.episode, true
+					} else {
+						r.Table = tableEpisode(t)
+						if lib.Export.Items[e.ID].HasSimpleChapters > 0 && r.Item.Fields["chapters"] == nil {
+							r.Item.Fields["chapters"] = []any{} // the flag set without rows: an empty list
+						}
+					}
+				}
+				rows = append(rows, r)
+				if !e.AutoDownload && !unit {
 					plan.AutoDownloadOff[e.ID] = true
 				}
 			}
@@ -154,7 +183,8 @@ func FromAndroid(lib *androiddb.Library, importID string, now int64) (Plan, erro
 		feedURL := ops.StripUserinfo(creating.URL)
 		p := ops.ImportPodcast{ImportID: importID, SourceFeeds: ids, URL: feedURL, Title: feedTitle(creating), KeepUpdated: props.KeepUpdated,
 			NewEpisodes: newEpisodesAction(props.NewEpisodesAction), State: subscriptionState(props.State), Rows: rows, Time: now,
-			Feed: ops.ImportFeedFields(feedOf(creating, feedType))} // with or without items (PROTOCOL §11.5 "feed metadata")
+			Feed:  ops.ImportFeedFields(feedOf(creating, feedType)), // with or without items (PROTOCOL §11.5 "feed metadata")
+			Table: table != nil}
 		credsFrom := []androiddb.Feed{props}
 		credsFrom = append(credsFrom, g.feeds...)
 		for _, f := range credsFrom {

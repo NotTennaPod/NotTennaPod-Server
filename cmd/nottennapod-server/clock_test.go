@@ -285,6 +285,7 @@ type phone struct {
 	attached, cursor                   string
 	watermark, seq                     int64
 	last                               string
+	clock                              time.Duration // the phone's clock, ahead of the system's (rollback_test.go)
 }
 
 // phone sets the server up, signs a phone in and attaches it.
@@ -452,4 +453,24 @@ func readRecords(t *testing.T, data, account string) map[string]string {
 		t.Fatal(err)
 	}
 	return out
+}
+
+// The service page reads the account gate by the server's clock, as the
+// daily job does: with the clock moved 40 days on, devices last seen at the
+// real time are 40 days old and hold nothing back.
+func TestServicePageGateReadsTheServersClock(t *testing.T) {
+	captureLog(t)
+	data := filepath.Join(t.TempDir(), "data")
+	srv := startServe(t, data, "--backup-time", "off")
+	p := srv.phone(t) // the phone and the browser, seen now at protocol 1
+	page := srv.get(t, "/v1/admin/service", "", p.session)
+	if !strings.Contains(fmt.Sprint(page["compaction"]), "Waiting for: ") {
+		t.Fatalf("devices seen now do not hold the gate: %v", page["compaction"])
+	}
+	srv.stop(t)
+	srv = startServe(t, data, "--backup-time", "off", "--dev-clock-offset", "960h")
+	page = srv.get(t, "/v1/admin/service", "", webSession(t, srv))
+	if strings.Contains(fmt.Sprint(page["compaction"]), "Waiting for: ") {
+		t.Fatalf("with the clock 40 days on, devices last seen 40 days ago hold the gate: %v", page["compaction"])
+	}
 }

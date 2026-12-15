@@ -252,12 +252,12 @@ func TestBackupsAreSigned(t *testing.T) {
 	}
 	id, _ := s.ServerID(ctx)
 	keyByID := map[string][]byte{s.receiptKeys[0].ID: s.receiptKeys[0].Secret}
-	data, _ := os.ReadFile(info.Path)
+	data, _ := os.ReadFile(BackupMainFile(info.Path))
 	tr, err := readTrailerV2(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tr.ServerID != id || tr.KeyID != s.receiptKeys[0].ID || tr.Size >= info.Size {
+	if tr.ServerID != id || tr.KeyID != s.receiptKeys[0].ID || tr.Size >= int64(len(data)) {
 		t.Fatalf("trailer %+v", tr)
 	}
 	if _, err := authenticate(ctx, bytes.NewReader(data), tr, keyByID, id); err != nil {
@@ -304,9 +304,9 @@ func TestBackupsAreSigned(t *testing.T) {
 	}
 }
 
-// A backup folder open to others is made private, and a
-// backup file replaced between verification and publication is never
-// published as a verified backup.
+// A backup folder open to others is made private, and a backup replaced
+// between verification and publication is never published as a verified
+// backup.
 func TestReplacedBackupFileIsNotPublished(t *testing.T) {
 	s := openTest(t, config{dataDir: t.TempDir()})
 	dir := t.TempDir()
@@ -317,7 +317,7 @@ func TestReplacedBackupFileIsNotPublished(t *testing.T) {
 		if len(temps) != 1 {
 			t.Fatalf("temps %v", temps)
 		}
-		os.Remove(temps[0])
+		os.RemoveAll(temps[0])
 		if err := os.WriteFile(temps[0], []byte("attacker-controlled replacement"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -359,8 +359,8 @@ func TestRestoreVerifiesTheSignedHistory(t *testing.T) {
 		if !mac {
 			receipt = []byte(`{"key_id":"k1","mac":"invalid","outcome":"applied","normalized_time":999}`)
 		}
-		return fmt.Sprintf(`INSERT INTO superseded_receipts (account_id, op_id, epoch, seq, receipt_index, receipt, replaced_at)
-			VALUES ('%s', 'op-1', %d, %d, %d, X'%x', 0)`, alice, epoch, seq, index, receipt)
+		return fmt.Sprintf(`INSERT INTO superseded_receipts (account_id, op_id, epoch, seq, receipt_index, receipt, replaced_at, admitted)
+			VALUES ('%s', 'op-1', %d, %d, %d, X'%x', 0, 1)`, alice, epoch, seq, index, receipt)
 	}
 	for _, tc := range []struct{ name, sql, want string }{
 		{"an invalid superseded receipt", superseded(false, 9, 9, 0), "superseded receipt of op-1"},
@@ -409,12 +409,13 @@ func TestStartRefusesFilesWithAnotherName(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Close()
-	os.Chmod(info.Path, 0o644)
+	main := BackupMainFile(info.Path)
+	os.Chmod(main, 0o644)
 	alias := filepath.Join(t.TempDir(), "backup-alias")
-	if err := os.Link(info.Path, alias); err != nil {
+	if err := os.Link(main, alias); err != nil {
 		t.Fatal(err)
 	}
-	if s, err := Open(ctx, d); !errors.Is(err, private.ErrLinked) || !strings.Contains(err.Error(), filepath.Base(info.Path)) {
+	if s, err := Open(ctx, d); !errors.Is(err, private.ErrLinked) || !strings.Contains(err.Error(), filepath.Base(main)) {
 		if err == nil {
 			s.Close()
 		}
@@ -426,7 +427,7 @@ func TestStartRefusesFilesWithAnotherName(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Close()
-	if fi, _ := os.Stat(info.Path); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(main); fi.Mode().Perm() != 0o600 {
 		t.Fatalf("the loose backup is %04o", fi.Mode().Perm())
 	}
 }

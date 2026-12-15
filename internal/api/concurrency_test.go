@@ -27,6 +27,7 @@ func delayed(e *env, method, path, body string, credential opt, interfere func()
 	r.RemoteAddr = loopbackPeer
 	r.Header.Set("Content-Type", "application/json")
 	credential(r)
+	e.jar(r)
 	w := httptest.NewRecorder()
 	done := make(chan struct{})
 	go func() { defer close(done); e.srv.ServeHTTP(w, r) }()

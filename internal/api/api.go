@@ -24,6 +24,8 @@ import (
 
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/auth"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/backupsched"
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/export"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/feed"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/httpgzip"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/importer"
@@ -49,6 +51,7 @@ type Config struct {
 	Views     *views.Spool       // the read API's list views (PROTOCOL §12); nil disables the read API
 	Fetcher   *feed.Fetcher      // the feed preview's fetcher; default feed.NewFetcher()
 	Media     *media.Service     // the media relay and compatibility path (PROTOCOL §13); nil disables them
+	Exports   *export.Jobs       // the library export (PROTOCOL §11.7); nil disables it
 
 	// Service reports the server's state for the service page (PROTOCOL §14); nil disables it.
 	Service func(ctx context.Context) (any, error)
@@ -86,7 +89,7 @@ const (
 	// every session issued now has a cookie of its own (sessionCookieName).
 	legacySessionCookie = "ntp_session"
 	sessionCookiePrefix = "ntp_s_"
-	sessionLifetime     = 30 * 24 * time.Hour
+	sessionLifetime     = storage.WebSessionLifetime
 	touchInterval       = time.Minute
 	sessionExtend       = time.Hour
 )
@@ -193,6 +196,7 @@ type apiError struct {
 	code       string
 	message    string
 	retryAfter time.Duration
+	extra      map[string]any // members an error carries besides its code and message (export_busy's export)
 }
 
 func (e *apiError) Error() string { return e.code + ": " + e.message }
@@ -265,14 +269,22 @@ func writeEncoded(w http.ResponseWriter, r *http.Request, status int, b encodedB
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var e *apiError
 	if !errors.As(err, &e) {
-		if errors.Is(err, auth.ErrBusy) {
+		switch {
+		case errors.Is(err, auth.ErrBusy):
 			e = errBusy
-		} else {
+		case errors.Is(err, storage.ErrImportHolds):
+			// An import holds the account (PROTOCOL §11.5, §17.16).
+			e = fail(http.StatusServiceUnavailable, "server_busy", "This account's library is being imported; sync continues when it finishes.")
+			e.retryAfter = 30 * time.Second
+		default:
 			e = fail(http.StatusServiceUnavailable, "server_busy", "The server could not complete the request; try again.")
 			e.retryAfter = 5 * time.Second
 		}
 	}
 	body := map[string]any{"error": e.code, "message": e.message}
+	for k, v := range e.extra {
+		body[k] = v
+	}
 	if e.retryAfter > 0 {
 		secs := int64((e.retryAfter + time.Second - 1) / time.Second)
 		body["retry_after"] = secs
@@ -308,6 +320,7 @@ const (
 
 type request struct {
 	s         *Server
+	version   int // the protocol version the request carries (PROTOCOL §10.2, §17.1)
 	endpoint  endpoint
 	w         http.ResponseWriter
 	r         *http.Request
@@ -342,7 +355,7 @@ func (s *Server) route(path string, endpoints ...endpoint) {
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request, e endpoint) {
-	req := &request{s: s, w: w, r: r, ctx: r.Context(), origin: s.browserOrigin(r), endpoint: e}
+	req := &request{s: s, w: w, r: r, ctx: r.Context(), origin: s.browserOrigin(r), endpoint: e, version: requestVersion(r)}
 	status, body, err := req.run(e)
 	if err != nil {
 		writeError(w, r, err)
@@ -357,7 +370,56 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, e endpoint) {
 	if body == nil {
 		body = map[string]any{}
 	}
+	if e.auth == authRead && req.version >= protocol.Version2 {
+		req.stampView(body)
+	}
 	writeJSON(w, r, status, body)
+}
+
+// stampView adds the sync stamp to a protocol-2 read-API response at the
+// account's current head (PROTOCOL §17.8): a top-level sync_stamp beside
+// the view. A view names its head, which the server chose; GET
+// /v1/read/frontier answers for the cursor the browser sent, which also
+// acknowledges the installation's stamp. A stamp is an addition the
+// response stands without, so a failure to issue one leaves the response
+// as it is.
+func (req *request) stampView(body any) {
+	m, ok := body.(map[string]any)
+	if !ok || req.s.cfg.Protocol == nil || req.principal == nil || req.principal.cred.Installation == nil {
+		return
+	}
+	text, _ := m["cursor"].(string)
+	presented := true
+	if head, ok := m["head"].(map[string]any); ok {
+		text, _ = head["cursor"].(string)
+		presented = false
+	}
+	c, err := contract.DecodeCursor(text)
+	if text == "" || err != nil {
+		return
+	}
+	var sent *contract.Cursor
+	if presented {
+		sent = &c
+	}
+	stamp, err := req.s.cfg.Protocol.ViewStamp(req.ctx, req.principal.accountID(), req.principal.cred.Installation.InstallID, c, sent)
+	if err != nil {
+		slog.Warn("read: the view's sync stamp was not issued", "error", err)
+		return
+	}
+	if stamp != nil {
+		m["sync_stamp"] = stamp
+	}
+}
+
+// requestVersion is the protocol version a request carries in
+// NotTennaPod-Protocol: 1 without it, and never above the server's own.
+func requestVersion(r *http.Request) int {
+	v, err := strconv.Atoi(r.Header.Get("NotTennaPod-Protocol"))
+	if err != nil || v < protocol.Version1 {
+		return protocol.Version1
+	}
+	return min(v, protocol.MaxVersion)
 }
 
 // detach makes the rest of a sync write independent of its client: a push
@@ -404,11 +466,22 @@ func (req *request) run(e endpoint) (int, any, error) {
 			return 0, nil, err
 		}
 	}
+	if req.version < protocol.Version2 && (e.auth == authSync || e.auth == authRead) {
+		// A protocol-1 request to a compacted account (PROTOCOL §17.1).
+		if err := req.s.cfg.Store.Read(req.ctx, func(r *storage.ReadTx) error {
+			return protocol.VersionGate(r.Account(req.principal.accountID()), req.version)
+		}); err != nil {
+			return 0, nil, protocolError(err)
+		}
+	}
 	return e.handle(req)
 }
 
 // decodeEmpty accepts an empty body or exactly an empty JSON object.
-func (req *request) decodeEmpty() error {
+func (req *request) decodeEmpty() error { return req.decodeOptional(&struct{}{}) }
+
+// decodeOptional is decode for a body that may be empty (v left as it is).
+func (req *request) decodeOptional(v any) error {
 	data, err := io.ReadAll(req.r.Body)
 	if err != nil {
 		var tooBig *http.MaxBytesError
@@ -420,11 +493,10 @@ func (req *request) decodeEmpty() error {
 	if len(strings.TrimSpace(string(data))) == 0 {
 		return nil
 	}
-	var body struct{}
 	dec := json.NewDecoder(strings.NewReader(string(data)))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&body); err != nil {
-		return invalid("This request takes no parameters.")
+	if err := dec.Decode(v); err != nil {
+		return invalid("The request body is not valid: " + err.Error())
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return invalid("Unexpected data after the request body.")

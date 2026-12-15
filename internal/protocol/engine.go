@@ -235,6 +235,9 @@ func (c *ApplyContext) rankAdmission(e *projection.Effect, ranks map[string]*pro
 
 // recompute folds a scope and publishes the records it determines.
 func (c *ApplyContext) recompute(scope string) (map[string]projection.Status, error) {
+	if c.commit != nil && c.commit.sink != nil {
+		c.commit.sink(scope)
+	}
 	switch {
 	case strings.HasPrefix(scope, "episode:"):
 		parts := strings.SplitN(strings.TrimPrefix(scope, "episode:"), ":", 3)
@@ -582,6 +585,9 @@ func (c *ApplyContext) recomputePodcast(podcast string) (map[string]projection.S
 
 // publish stores a record if it changed and adds it to the commit.
 func (c *ApplyContext) publish(entity, id, group string, value map[string]any, provenance []string) error {
+	if c.commit != nil && c.commit.published != nil {
+		c.commit.published(entity, id, group)
+	}
 	v, err := canonicalString(value)
 	if err != nil {
 		return err

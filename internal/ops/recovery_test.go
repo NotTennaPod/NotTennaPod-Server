@@ -162,8 +162,13 @@ func (e *env) restore(t *testing.T, backup string) {
 // reopen opens the data directory again (a server restart).
 func (e *env) reopen(t *testing.T) {
 	t.Helper()
+	e.reopenAt(t, e.svc.Store.Dir())
+}
+
+// reopenAt starts the server on the data directory at dir.
+func (e *env) reopenAt(t *testing.T, dir string) {
+	t.Helper()
 	ctx := context.Background()
-	dir := e.svc.Store.Dir()
 	store, err := storage.Open(ctx, dir, e.storeOpts...)
 	if err != nil {
 		t.Fatal(err)
@@ -237,7 +242,7 @@ func (r *recovery) upload(t *testing.T, list []protocol.RecoveryEntry) *protocol
 
 func (r *recovery) finish(t *testing.T, complete bool) protocol.RecoverySummary {
 	t.Helper()
-	sum, err := r.e.svc.RecoveryFinish(context.Background(), r.e.account, r.d.inst.InstallID, r.id, complete, r.authorize)
+	sum, err := r.e.svc.RecoveryFinish(context.Background(), r.e.account, r.d.inst.InstallID, r.id, complete, r.authorize, protocol.Version1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1012,9 +1017,9 @@ func TestScenario42NothingSilentlyDropped(t *testing.T) {
 
 // ---- the staging fallback (PROTOCOL §6.11)
 
-// With every rebuild staged (threshold 1), a recovery and the rebuild
-// invariant run in a copy of the database and are published; the result is
-// the in-place one.
+// With every derivation staged (threshold 1), a recovery's derivation runs
+// in a staging file (from an empty base: the account has no replay base)
+// and is published; the result is the full in-place replay's.
 func TestRecoveryStaged(t *testing.T) {
 	l := newListenEnv(t)
 	l.svc.StagingThreshold = 1
@@ -1030,20 +1035,25 @@ func TestRecoveryStaged(t *testing.T) {
 	want := l.records()
 	lost := l.logCommits(t, atBackup)
 	l.restore(t, backup)
+	l.dropRestoreCheckpoint(t) // the upload derives staged, from the base
 	d2 := l.successor(t, d)
 	r, _ := l.startRecovery(t, d2, nil)
+	_, _, empty := protocol.StagedDerivations()
 	if st := statuses(r.upload(t, entries(lost))); st["joined"] != len(entries(lost)) {
 		t.Fatalf("staged upload: %v", st)
+	}
+	if _, _, after := protocol.StagedDerivations(); after != empty+1 {
+		t.Fatalf("%d staged derivations from an empty base; want 1", after-empty)
 	}
 	sameRecords(t, want, l.records())
 	if err := l.svc.Store.VerifyChain(context.Background(), l.account); err != nil {
 		t.Fatal(err)
 	}
 	report, err := l.svc.Rebuild(context.Background(), l.account)
-	if err != nil || !report.Staged || report.Committed {
-		t.Fatalf("staged rebuild: %v %+v", err, report)
+	if err != nil || report.Committed {
+		t.Fatalf("the full rebuild after the staged derivation: %v %+v", err, report)
 	}
-	// A rebuild running elsewhere makes recovery requests and pushes wait.
+	// A derivation running elsewhere makes an upload's joining wait.
 	done, ok := l.svc.ClaimRebuildForTest(l.account)
 	if !ok {
 		t.Fatal("claim")

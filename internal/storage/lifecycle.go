@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/private"
 )
 
 // Startup detection, the restore transition and the auth revision
@@ -30,9 +31,9 @@ func (s *Store) startup(ctx context.Context) error {
 		return err
 	}
 	s.headsLive.Store(true)
-	// An account restored and not written since can recover from its
-	// restored state (rewind.go).
-	return s.openRewindWindows(ctx)
+	// What each account holds back for good (heldback.go): a push that
+	// creates what one waits for derives the account again.
+	return s.Write(ctx, func(w *WriteTx) error { return w.noteHeldBackAll() })
 }
 
 func (s *Store) detect(ctx context.Context) error {
@@ -104,8 +105,16 @@ func (s *Store) detect(ctx context.Context) error {
 		}); err != nil {
 			return err
 		}
+		// The restore checkpoint: the database as the transition left it,
+		// before anything else writes (PROTOCOL §17.15).
+		if _, err := s.writer.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+			return err
+		}
+		if err := keepRestoreCheckpoint(s.dir, filepath.Join(s.dir, s.dbName), t.epoch, t.libraries, private.SyncDir); err != nil {
+			return err
+		}
 		// A detected restore has no pre-restore database (PROTOCOL §11.3).
-		if t != nil && t.loss.All {
+		if t != nil && t.plan.mode == credDeleteAll {
 			slog.Warn("kept the logins of the restored database; every device and browser signs in again")
 		} else {
 			slog.Warn("kept the logins and sign-ins of the restored database; only devices and browsers signed out since it was made sign in again")
@@ -160,28 +169,95 @@ func (s *Store) newIncarnation(ctx context.Context, f dbFacts) error {
 
 // transition is a restore transition made in a write transaction.
 type transition struct {
-	reason       string
-	epoch        int64
-	incarnation  string
-	authRevision int64
-	loss         accessLoss // the credentials it removes
-	removed      int64      // how many it removed
+	reason      string
+	epoch       int64
+	incarnation string
+	plan        credentialPlan      // what it does with the credentials
+	removed     int64               // how many credentials it removed
+	libraries   []CheckpointLibrary // each library's head and settled state before it
+}
+
+// credentialMode is what a transition does with the credentials (PROTOCOL
+// §17.15).
+type credentialMode int
+
+const (
+	// credKeep: no access removal can have been rolled back (the database's
+	// auth revision is the highest recorded). Every credential stays,
+	// except web sessions whose row has expired.
+	credKeep credentialMode = iota
+	// credJournal: the journal covers every access removal the database
+	// lacks. Those removals are applied again and recorded (ended
+	// credentials, revocations, account floors); everything else stays.
+	credJournal
+	// credCarry: the restore command carries the credentials from the
+	// pre-restore database, which reflects every removal.
+	credCarry
+	// credDeleteAll: nothing shows which removals were lost (no metadata,
+	// a journal that does not reach back, or one that removed everything).
+	// A new credential.key is written, then every credential deleted.
+	credDeleteAll
+)
+
+// credentialPlan is a transition's credential rule and the auth revision
+// and credential floor it leaves in the database.
+type credentialPlan struct {
+	mode     credentialMode
+	loss     accessLoss // credJournal: the entries applied
+	revision int64      // the database's auth revision afterwards
+	floor    int64      // the credential floor afterwards
+}
+
+// raises reports a plan whose revision is new: written in two phases
+// (PROTOCOL §11.3), since it removes access.
+func (p credentialPlan) raises() bool { return p.mode == credJournal || p.mode == credDeleteAll }
+
+// planCredentials chooses the rule for a database at auth revision rB under
+// the metadata st (nil or without a server ID: none), the restore command
+// carrying the pre-restore database's credentials when carry. R is the
+// highest revision known: the metadata's, committed or pending, and known
+// (the restore command's pre-restore database). Carrying or
+// keeping sets the revision and the floor to max(rB, R); deleting every
+// credential sets both one above; applying the journal sets the revision one
+// above and the floor to rB, which every credential issued since the copy
+// was made claims at least (the journal names those its removals ended).
+func planCredentials(st *restoreState, rB, known int64, carry bool) credentialPlan {
+	r := known
+	if st != nil {
+		r = max(r, st.AuthRevision, st.PendingAuthRevision)
+	}
+	top := max(rB, r)
+	switch {
+	case carry:
+		return credentialPlan{mode: credCarry, revision: top, floor: top}
+	case st == nil || st.ServerID == "":
+		return credentialPlan{mode: credDeleteAll, revision: top + 1, floor: top + 1}
+	case rB >= r:
+		return credentialPlan{mode: credKeep, revision: top, floor: top}
+	}
+	loss := lostAccess(st, rB)
+	for _, e := range loss.Entries {
+		loss.All = loss.All || e.All
+	}
+	if loss.All {
+		return credentialPlan{mode: credDeleteAll, revision: top + 1, floor: top + 1}
+	}
+	return credentialPlan{mode: credJournal, loss: loss, revision: top + 1, floor: rB}
 }
 
 // RestoreTransition moves the whole server to a new timeline inside this write
 // transaction (PROTOCOL §11.3): startup runs it for a detected
 // restore, and PROTOCOL §6.11 runs it when receipt evidence proves a lost
 // timeline. The new epoch E is persisted as the high-water mark first; then
-// every account moves to E (head seq and digest unchanged), every device token
-// and web session is deleted, the old timeline's push-part assemblies go, the
-// backup marker is cleared, a new incarnation is written, unfinished imports
-// fail, and the auth revision rises above both the database's and the
-// metadata's. Device tokens and web sessions stay unless an access removal
-// may be lost: those the access-removal journal names for a database at an
-// older auth revision go, and every one when the metadata cannot show which
-// (PROTOCOL §11.3). After the commit the old timeline's snapshot views are
-// deleted and the metadata takes the new incarnation, auth revision and
-// heads. Calling it twice in one transaction has no further effect.
+// every account moves to E (head seq and digest unchanged), the old
+// timeline's push-part assemblies go, the backup marker is cleared, a new
+// incarnation is written and unfinished imports fail. The credentials follow
+// planCredentials (PROTOCOL §17.15): kept when no access removal can be
+// lost, the journal's later removals applied again when it covers them, and
+// otherwise every one deleted after a new credential.key is written. After
+// the commit the old timeline's snapshot views are deleted and the metadata
+// takes the new incarnation, auth revision and heads. Calling it twice in one
+// transaction has no further effect.
 func (w *WriteTx) RestoreTransition(reason string) error {
 	m := w.store.meta
 	if m == nil {
@@ -198,47 +274,86 @@ func (w *WriteTx) RestoreTransition(reason string) error {
 	if err := m.update("transition-begin", func(st *restoreState) {
 		if st.ServerID == "" {
 			// No metadata: nothing shows which credentials are still valid.
+			t.plan = planCredentials(nil, f.authRevision, 0, false)
 			st.ServerID = f.serverID
-			t.loss = accessLoss{All: true}
 		} else {
-			t.loss = lostAccess(st, f.authRevision)
+			t.plan = planCredentials(st, f.authRevision, 0, false)
 		}
 		t.epoch = max(st.EpochHighWater, f.maxEpoch, w.evidenceEpoch) + 1
-		t.authRevision = max(f.authRevision, st.AuthRevision, st.PendingAuthRevision) + 1
-		st.EpochHighWater, st.NextIncarnation, st.PendingAuthRevision = t.epoch, t.incarnation, t.authRevision
-		addToJournal(st, t.authRevision, signOutEntries(t.loss))
+		st.EpochHighWater, st.NextIncarnation = t.epoch, t.incarnation
+		if t.plan.raises() {
+			st.PendingAuthRevision = t.plan.revision
+			addToJournal(st, t.plan.revision, signOutEntries(t.plan))
+		}
 	}); err != nil {
 		return err
 	}
+	if t.libraries, err = w.transitionLibraries(); err != nil {
+		return err
+	}
 	w.transition = t
-	removed, err := w.applyTransition(t.epoch, t.incarnation, t.authRevision, t.loss)
+	if t.plan.mode == credDeleteAll {
+		// Before any credential goes: none issued before can verify again,
+		// whatever revision it claims (PROTOCOL §17.15).
+		if err := w.store.rotateCredentialKey(); err != nil {
+			return err
+		}
+	}
+	removed, err := w.applyTransition(t.epoch, t.incarnation, t.plan)
 	t.removed = removed
 	return err
 }
 
-// signOutEntries is what a transition that removes loss journals: every
-// credential when it removes every one; otherwise nothing (it removes only
-// what the journal already lists).
-func signOutEntries(loss accessLoss) []authEntry {
-	if loss.All {
-		return []authEntry{{All: true}}
+// signOutEntries is what a transition journals: every credential when it
+// deletes every one; otherwise nothing (it removes only what the journal
+// already lists).
+func signOutEntries(p credentialPlan) []authEntry {
+	if p.mode == credDeleteAll {
+		return []authEntry{{All: true, Cause: "restore"}}
 	}
 	return nil
 }
 
 // applyTransition is the database side of the transition, shared with the
-// restore procedure's staged database (PROTOCOL §11.3 step 2). It removes
-// the credentials of loss and returns how many.
-func (w *WriteTx) applyTransition(epoch int64, incarnation string, authRevision int64, loss accessLoss) (int64, error) {
+// restore procedure's staged database (PROTOCOL §11.3 step 2). It applies
+// the plan's credential rule, except carrying, which the restore procedure
+// does itself, and returns how many credentials it removed.
+func (w *WriteTx) applyTransition(epoch int64, incarnation string, plan credentialPlan) (int64, error) {
 	ctx, tx := w.ctx, w.tx
+	// The span the restore lost counts as running (PROTOCOL §17.8), from the
+	// backup's time, before its marker goes.
+	if err := w.recordRestoredSpan(); err != nil {
+		return 0, fmt.Errorf("storage: restore transition: %w", err)
+	}
+	// Every account's recovery opens (PROTOCOL §17.14, "Closure").
+	if err := w.openRecoveries(epoch); err != nil {
+		return 0, fmt.Errorf("storage: restore transition: %w", err)
+	}
 	// The head seq and digest stay: the first commit of E chains from the
 	// restored head's digest (contract PROTOCOL §11.3).
 	if _, err := tx.ExecContext(ctx, `UPDATE account_logs SET epoch = ?`, epoch); err != nil {
 		return 0, fmt.Errorf("storage: restore transition: %w", err)
 	}
-	removed, err := w.removeLostAccess(loss)
+	var removed int64
+	var err error
+	switch plan.mode {
+	case credDeleteAll:
+		removed, err = w.removeLostAccess(accessLoss{All: true})
+	case credJournal:
+		removed, err = w.removeLostAccess(plan.loss)
+	}
 	if err != nil {
 		return 0, fmt.Errorf("storage: restore transition: %w", err)
+	}
+	if plan.mode != credDeleteAll {
+		// A kept web session whose row has expired goes; its claims refuse it
+		// from now on anyway (PROTOCOL §17.15).
+		res, err := tx.ExecContext(ctx, `DELETE FROM auth_tokens WHERE kind = 'web' AND expires_at IS NOT NULL AND expires_at <= ?`, w.nowMillis())
+		if err != nil {
+			return 0, fmt.Errorf("storage: restore transition: %w", err)
+		}
+		n, _ := res.RowsAffected()
+		removed += n
 	}
 	for _, q := range []string{
 		`DELETE FROM push_parts`,
@@ -261,7 +376,10 @@ func (w *WriteTx) applyTransition(epoch int64, incarnation string, authRevision 
 	if err := w.FailUnfinishedImports(); err != nil {
 		return 0, err
 	}
-	return removed, setMeta(ctx, tx, metaAuthRevision, strconv.FormatInt(authRevision, 10))
+	if err := w.setCredentialFloor(plan.floor); err != nil {
+		return 0, err
+	}
+	return removed, setMeta(ctx, tx, metaAuthRevision, strconv.FormatInt(plan.revision, 10))
 }
 
 // removeViews deletes every published snapshot view: after a transition they
@@ -293,9 +411,11 @@ func (w *WriteTx) markAuthChange(e authEntry) {
 // this removal or one that covers it (the whole account, or the whole
 // installation for one of its kinds).
 func (w *WriteTx) markAuthChangeOnce(e authEntry) {
-	for _, have := range w.authEntries {
+	for i, have := range w.authEntries {
 		if have.All || (have.Account == e.Account && have.Hash == "" &&
 			(have.Install == "" || (have.Install == e.Install && (have.Kind == "" || have.Kind == e.Kind)))) {
+			// The covering entry names the credentials this one ended too.
+			w.authEntries[i].Ended = append(w.authEntries[i].Ended, e.Ended...)
 			w.authChange = true
 			return
 		}
@@ -306,7 +426,11 @@ func (w *WriteTx) markAuthChangeOnce(e authEntry) {
 // raiseAuthRevision is the first phase of an auth revision raise, run just
 // before the commit: the metadata records the pending revision with its
 // journal entries (and forgets the heads of accounts this transaction
-// deletes), then the transaction writes it.
+// deletes), then the transaction writes it. The same write records every
+// earlier commit's heads (posted before this transaction got the writer),
+// so an earlier transaction whose own record is still to come is answered
+// with its head recorded, and its record cannot put back a head this one
+// deletes.
 func (w *WriteTx) raiseAuthRevision() error {
 	m := w.store.meta
 	if !w.authChange || w.transition != nil || m == nil {
@@ -317,15 +441,14 @@ func (w *WriteTx) raiseAuthRevision() error {
 		return err
 	}
 	var r int64
-	// Fenced at this transaction: a heads write of an earlier one, finishing
-	// after this, cannot put back a head this one deletes.
-	if err := m.updateFencing("auth-pending", w.gen, func(st *restoreState) {
+	if err := m.updateHeads("auth-pending", func(st *restoreState) bool {
 		r = max(f.authRevision, st.AuthRevision, st.PendingAuthRevision) + 1
 		st.PendingAuthRevision = r
 		addToJournal(st, r, w.authEntries)
 		for _, id := range w.deleted {
 			delete(st.Heads, id)
 		}
+		return true
 	}); err != nil {
 		return err
 	}
@@ -346,20 +469,23 @@ func (w *WriteTx) finish() {
 	if t := w.transition; t != nil {
 		removeViews(s.dir)
 		id := s.dbIdentity
-		err := s.meta.updateHeads("transition-final", w.gen, w.heads, func(st *restoreState) bool {
+		err := s.meta.updateHeads("transition-final", func(st *restoreState) bool {
 			if st.NextIncarnation == t.incarnation {
 				st.NextIncarnation = ""
 			}
 			st.Incarnation, st.DBFile = t.incarnation, &id
-			st.AuthRevision = max(st.AuthRevision, t.authRevision)
-			if st.PendingAuthRevision == t.authRevision {
+			st.AuthRevision = max(st.AuthRevision, t.plan.revision)
+			if st.PendingAuthRevision == t.plan.revision {
 				st.PendingAuthRevision = 0
 			}
 			return true
 		})
 		logFinishError(err)
-		signedOut := "only those signed out since the database was made"
-		if t.loss.All {
+		signedOut := "none"
+		switch t.plan.mode {
+		case credJournal:
+			signedOut = "only those signed out since the database was made"
+		case credDeleteAll:
 			signedOut = "every device and browser"
 		}
 		slog.Warn("the database was restored or rolled back: every account moved to a new epoch",
@@ -367,7 +493,7 @@ func (w *WriteTx) finish() {
 		return
 	}
 	if r := w.raised; r != 0 {
-		logFinishError(s.meta.updateHeads("auth-final", w.gen, w.heads, func(st *restoreState) bool {
+		logFinishError(s.meta.updateHeads("auth-final", func(st *restoreState) bool {
 			st.AuthRevision = max(st.AuthRevision, r)
 			if st.PendingAuthRevision == r {
 				st.PendingAuthRevision = 0
@@ -376,7 +502,7 @@ func (w *WriteTx) finish() {
 		}))
 		return
 	}
-	logFinishError(s.meta.updateHeads("heads", w.gen, w.heads, nil))
+	logFinishError(s.meta.updateHeads("heads", nil))
 }
 
 // revert undoes the first phase of a raise or transition whose transaction
@@ -393,11 +519,13 @@ func (w *WriteTx) revert() {
 			st.PendingAuthRevision, changed = 0, true
 			changed = dropFromJournal(st, w.raised) || changed
 		}
-		if t := w.transition; t != nil {
-			if st.PendingAuthRevision == t.authRevision {
+		if t := w.transition; t != nil && t.plan.raises() {
+			if st.PendingAuthRevision == t.plan.revision {
 				st.PendingAuthRevision, changed = 0, true
-				changed = dropFromJournal(st, t.authRevision) || changed
+				changed = dropFromJournal(st, t.plan.revision) || changed
 			}
+		}
+		if t := w.transition; t != nil {
 			if st.NextIncarnation == t.incarnation {
 				st.NextIncarnation, changed = "", true
 			}

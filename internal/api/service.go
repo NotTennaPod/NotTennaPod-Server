@@ -11,6 +11,32 @@ func (s *Server) serviceRoutes() {
 		return
 	}
 	s.route("/v1/admin/service", endpoint{method: http.MethodGet, auth: authAdmin, handle: (*request).service})
+	s.route("/v1/admin/recovery/end", endpoint{method: http.MethodPost, auth: authAdmin, handle: (*request).endRecovery})
+}
+
+// POST /v1/admin/recovery/end {account_id} (PROTOCOL §17.14, "Closure"):
+// the owner ends an account's recovery after a restore from the service
+// page, at any time; the recovery floor moves again once no derivation is
+// pending, and the restore checkpoint goes with the last open recovery. 404
+// when the account has no open recovery.
+func (req *request) endRecovery() (int, any, error) {
+	var body struct {
+		AccountID string `json:"account_id"`
+	}
+	if err := req.decode(&body); err != nil {
+		return 0, nil, err
+	}
+	if err := req.checkCaller(); err != nil {
+		return 0, nil, err
+	}
+	ended, err := req.s.cfg.Store.EndRecovery(req.ctx, body.AccountID)
+	if err != nil {
+		return 0, nil, err
+	}
+	if !ended {
+		return 0, nil, errNotFound
+	}
+	return http.StatusOK, map[string]any{"account_id": body.AccountID, "ended": true}, nil
 }
 
 func (req *request) service() (int, any, error) {

@@ -28,6 +28,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
@@ -171,9 +172,10 @@ type Version struct {
 	// Statistics: every unit by (podcast, its own last played), A = played
 	// ms, B = the marked value; played ms by (podcast, UTC month) and by
 	// month over the shown podcasts.
-	stats     ptree.Tree[statKey, statValue]
-	podMonths ptree.Tree[podMonthKey, int64]
-	months    ptree.Tree[int, int64]
+	stats           ptree.Tree[statKey, statValue]
+	latestListening func() *EpisodeItem
+	podMonths       ptree.Tree[podMonthKey, int64]
+	months          ptree.Tree[int, int64]
 }
 
 // ---- tree keys and specs
@@ -450,6 +452,40 @@ func (v *Version) PlayedBetween(podcast string, from, to int64) (played, marked 
 	lo := v.stats.PrefixAgg(statKey{podcast: podcast, last: from})
 	hi := v.stats.PrefixAgg(statKey{podcast: podcast, last: to})
 	return hi.A - lo.A, hi.B - lo.B
+}
+
+// LatestListening returns the most recently listened-to episode across shown
+// podcasts, including listens no longer in History or the queue.
+func (v *Version) LatestListening() *EpisodeItem { return v.latestListening() }
+
+// Compute only for versions whose summary is read, once even for concurrent
+// readers. The statistics index orders each podcast by time then episode ID.
+// Part zero is the episode itself. Extra imported units have their own dates.
+func (v *Version) prepareListening() {
+	v.latestListening = sync.OnceValue(func() *EpisodeItem {
+		var best statKey
+		for id := range v.podcasts.All() {
+			it := v.stats.SeekRev(statKey{podcast: id, last: stats.Forever})
+			for {
+				k, _, ok := it.Next()
+				if !ok || k.podcast != id || k.last <= 0 {
+					break
+				}
+				if k.part != 0 {
+					continue
+				}
+				if k.last > best.last || k.last == best.last && k.id > best.id {
+					best = k
+				}
+				break
+			}
+		}
+		if best.last == 0 {
+			return nil
+		}
+		e, _ := v.Episode(best.id)
+		return e
+	})
 }
 
 // OldestPlayed is a podcast's earliest positive last played (0 when none).

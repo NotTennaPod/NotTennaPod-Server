@@ -415,11 +415,12 @@ func appendTrailer(out *os.File, t trailerV2) error {
 	return err
 }
 
-// removeTemps removes the files in dir whose names start with prefix.
+// removeTemps removes the files and folders in dir whose names start with
+// prefix.
 func removeTemps(dir, prefix string) {
 	matches, _ := filepath.Glob(filepath.Join(dir, globEscape(prefix)+"*"))
 	for _, m := range matches {
-		os.Remove(m)
+		os.RemoveAll(m)
 	}
 }
 

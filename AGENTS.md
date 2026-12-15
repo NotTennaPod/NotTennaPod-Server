@@ -26,16 +26,18 @@ These are of the utmost importance, in every change:
 
 ## How to build and test
 
-Go 1.26 or later (the module's `go` line) and Python 3.
+Use Go 1.26 or later and Python 3. See [TESTING](docs/TESTING.md) for the selections and shared-machine runner.
 
 ```sh
-make build    # .work/bin/nottennapod-server
-make short    # the fundamentals: the contract checks, the data-safety core, vet, the read model's short sequences
-make medium   # everything at its default size, the race run included (about 2 hours)
-make full     # everything, with the long race run and the long and power-user sizes
+make change                  # compare the working tree with HEAD
+make change SINCE=<base>     # include commits since the base, plus local changes
+make core                    # independent contract and fixed data-safety checks
+make release SINCE=<ref>     # checks affected since the last shipped release
 ```
 
-A change runs the tests of what it touches and of every consumer of that behaviour, including the web and iOS suites; SHORT, MEDIUM and FULL run only when asked. [TESTING](docs/TESTING.md) gives the selections. `make contract` runs the contract's Python reference alone.
+See a new regression fail before the fix. Run the change check on the tree to be merged. It builds, checks formatting and vets, then checks the touched packages and races their concurrent tests at [change sizes](docs/TESTING.md#what-a-change-runs). Data and shared rules add the core. Sync and read-model changes add short histories. Docker inputs run `make docker`. At merge repeat only overlapping or conflicted areas. Release follows Go imports through the clients of each changed package, including test binaries, and runs the deeper checks. Check the consuming web and iOS suites when APIs, pins or vectors change.
+
+After a late failure fix its cause, replay the failed test with the printed `make rerun` command and run the fix's change check. A pass alone does not explain a failure under load. Run `medium`, `full`, `long` and whole-package race sweeps only on request, never on a schedule.
 
 A test checks behaviour that matters (data, accounts, the protocol and its vectors, Android's formats and meaning, what the clients show, performance a household notices), never comments, formatting, source bytes, private names, internal call order or log text. When a test fails because it checks the wrong thing, narrow it to its real obligation or remove it; never change the product to satisfy it.
 

@@ -9,6 +9,7 @@ import (
 
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/storage"
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/views/viewstest"
 )
 
 // noteHandler is the test operation type `test.note`.
@@ -36,7 +37,7 @@ type flowEnv struct {
 func newFlowEnv(t *testing.T) *flowEnv {
 	t.Helper()
 	ctx := context.Background()
-	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "data"))
+	store, err := storage.Open(ctx, viewstest.NewDataDir(t))
 	if err != nil {
 		t.Fatal(err)
 	}

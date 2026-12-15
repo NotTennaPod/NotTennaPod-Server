@@ -104,6 +104,9 @@ func flushDirty(b *commitBuilder, template ApplyContext) error {
 // current OpID as origin (merges and occurrence mappings move contributions
 // without contributing).
 func (c *ApplyContext) MarkDirty(scope string) {
+	if c.commit.sink != nil {
+		c.commit.sink(scope)
+	}
 	if c.commit.dirty == nil {
 		c.commit.dirty = map[string]string{}
 	}

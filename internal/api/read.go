@@ -491,12 +491,16 @@ func (req *request) summary(lib *views.Library, insts []storage.Installation, im
 			queue[k] = r.Field(k)
 		}
 	}
-	return http.StatusOK, map[string]any{
+	summary := map[string]any{
 		"head": head, "counters": lib.Counters(), "account_id": req.principal.accountID(),
 		"policies":      map[string]any{"new_episodes_action": discovery, "queue": queue},
 		"records":       account,
 		"installations": devices, "import": importStatus,
-	}, nil
+	}
+	if e := lib.V.LatestListening(); e != nil {
+		summary["latest_listening"] = map[string]any{"episode_id": e.ID, "last_played": e.LastPlayed}
+	}
+	return http.StatusOK, summary, nil
 }
 
 func (req *request) readSubscriptions() (int, any, error) {

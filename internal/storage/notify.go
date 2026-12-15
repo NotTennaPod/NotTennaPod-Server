@@ -15,6 +15,7 @@ type notifier struct {
 	subs     map[string]map[chan struct{}]bool
 	gens     map[chan struct{}]bool // generation listeners (SubscribeGenerations)
 	identity []func(accounts []string, all bool)
+	deleted  []func(accounts []string)
 }
 
 // OnIdentityChange registers f, called after each commit that changed
@@ -47,6 +48,32 @@ func (s *Store) identityChanged(w *WriteTx) {
 	n.mu.Unlock()
 	for _, f := range hooks {
 		f(accounts, all)
+	}
+}
+
+// OnAccountsDeleted registers f, called after each commit that deleted
+// accounts, with their IDs. Like the identity hooks, f runs before Write
+// returns, so the deletion is ordered after everything f removed; the
+// deletion waits for f, so f must not write or wait for the store, a read
+// included.
+func (s *Store) OnAccountsDeleted(f func(accounts []string)) {
+	n := &s.notes
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.deleted = append(n.deleted, f)
+}
+
+// accountsDeleted calls the deletion hooks for a committed transaction.
+func (s *Store) accountsDeleted(w *WriteTx) {
+	if len(w.deleted) == 0 {
+		return
+	}
+	n := &s.notes
+	n.mu.Lock()
+	hooks := slices.Clone(n.deleted)
+	n.mu.Unlock()
+	for _, f := range hooks {
+		f(slices.Clone(w.deleted))
 	}
 }
 

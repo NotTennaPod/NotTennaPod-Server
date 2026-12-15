@@ -19,6 +19,7 @@ import (
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/api"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/backupsched"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/clock"
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/export"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/feed"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/httpserver"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/importer"
@@ -45,6 +46,8 @@ const usage = `Usage:
       put lost keys back from the key bundle while the server is stopped
   nottennapod-server restore --data-dir D --from BACKUP --keys FILE [--passphrase-file F]
       restore a backup while the server is stopped
+  nottennapod-server compact-file --data-dir D
+      shrink the database file to its live size while the server is stopped (once, after the first compaction)
   nottennapod-server --version
 `
 
@@ -86,6 +89,8 @@ func run(ctx context.Context, args []string, stdin *os.File, stdout, stderr io.W
 			return 2
 		case "restore":
 			return restore(ctx, rest, stdin, stdout, stderr)
+		case "compact-file":
+			return compactFile(ctx, rest, stdout, stderr)
 		case "version":
 			return printVersion(stdout)
 		case "help":
@@ -137,6 +142,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 	backupTime := fs.String("backup-time", "03:30", "the daily backup's local time (±15 min), or off; the last 30 are kept in <backup-dir>/daily")
 	webDir := fs.String("web-dir", "", "serve the web app from this build directory instead of the embedded one (development)")
 	loopbackFeeds := fs.Bool("dev-allow-loopback-feeds", false, "development and tests only: let the server fetch feeds and media from this machine (127.0.0.1)")
+	compaction := fs.String("compaction", "on", "on, or off: no compaction runs and no history is removed (PROTOCOL §17.4)")
 	clockOffset := fs.Duration("dev-clock-offset", 0, "development and tests only: move the server's wall clock by this much (e.g. 72h, -72h): "+
 		"receive times, so time normalization, the refresh and backup schedules, and the times it records; never timers, retries or time-outs")
 	ffmpegPath := fs.String("ffmpeg", "", "the ffmpeg binary for browser media compatibility (default: ffmpeg on PATH)")
@@ -150,32 +156,50 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	// The server's one wall clock (PROTOCOL §16): what it accepts,
 	// normalizes, schedules and records by. Monotonic time stays the system's.
+	if *compaction != "on" && *compaction != "off" {
+		fmt.Fprintf(stderr, "nottennapod-server: --compaction is on or off, not %q\n", *compaction)
+		return 2
+	}
 	wall := clock.Offset(*clockOffset)
 	if *clockOffset != 0 {
 		slog.Warn("the server's clock is moved (--dev-clock-offset): for development and tests only", "offset", *clockOffset,
 			"server_time", wall.Now().UTC().Format(time.RFC3339))
 	}
-	store, err := storage.Open(ctx, *dataDir, storage.WithClock(wall.Now))
+	store, err := storage.Open(ctx, *dataDir, storage.WithClock(wall.Now), backupsched.PreMigration(*dataDir, *backupDir, backupsched.Guard{}))
 	if err != nil {
 		slog.Error("cannot open the data directory", "dir", *dataDir, "error", err)
 		return 1
 	}
 	defer store.Close()
+	// The server's running record (PROTOCOL §17.8) and the closing of
+	// recoveries that have run their time (§17.14): at start and every 5
+	// minutes, until the server stops.
+	go store.KeepAlive(ctx)
 	var backups *backupsched.Scheduler
+	var sync *protocol.Service
 	// Daily backups (PROTOCOL §14): a verified copy at a quiet hour,
-	// missed days coalesced, the last 30 kept.
+	// missed days coalesced, the last 30 kept; after each, the daily job:
+	// the replay bases move and the accounts compact (PROTOCOL §17.4,
+	// §17.13, §17.17). Started once the service exists.
 	if *backupTime != "off" {
 		at, err := parseClock(*backupTime)
 		if err != nil {
 			slog.Error("invalid --backup-time", "error", err)
 			return 2
 		}
-		backups = backupsched.New(store, backupsched.Config{BackupDir: *backupDir, At: at, AtSet: true, Clock: wall})
-		if err := backups.Start(ctx); err != nil {
-			slog.Error("cannot start the daily backups", "error", err)
-			return 1
+		dir := *backupDir
+		if dir == "" {
+			dir = backupsched.DefaultDir(store.Dir())
 		}
-		defer backups.Stop()
+		backups = backupsched.New(store, backupsched.Config{BackupDir: *backupDir, At: at, AtSet: true, Clock: wall,
+			AfterDaily: func(ctx context.Context) {
+				job := ops.DailyJob{Svc: sync, FirstCompactionBackup: func(ctx context.Context) (storage.BackupInfo, error) {
+					return backupsched.Manual(ctx, store, dir, backupsched.Guard{Kind: storage.BackupFirstCompaction})
+				}}
+				if _, err := job.Run(ctx, backups.Manifests(ctx, store)); err != nil {
+					slog.Warn("history: the daily job failed", "error", err)
+				}
+			}})
 	}
 	if store.KeysExportedAt() == 0 {
 		slog.Warn(noRecoveryKeyWarning)
@@ -197,7 +221,14 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	registry := protocol.NewRegistry()
 	ops.Register(registry)
-	sync := &protocol.Service{Store: store, Registry: registry, Now: wall.Now, Views: views, Box: box}
+	sync = &protocol.Service{Store: store, Registry: registry, Now: wall.Now, Views: views, Box: box, CompactionOff: *compaction == "off"}
+	if backups != nil {
+		if err := backups.Start(ctx); err != nil {
+			slog.Error("cannot start the daily backups", "error", err)
+			return 1
+		}
+		defer backups.Stop()
+	}
 	views.Sweep(sync.CurrentLineage(ctx)) // before serving: drop expired and stale-lineage views
 	go sync.SweepViews(ctx, 10*time.Minute)
 	// The server's own feed refresh (PROTOCOL §9.4): stopped before the
@@ -210,8 +241,11 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 	// Library imports (PROTOCOL §11.5): staged in <data-dir>/imports, resumed
 	// at start, stopped before the store closes. A published import counts its
 	// podcasts' first refresh from the refresher's ended attempts.
-	imports := &importer.Runner{Store: store, Service: sync, Dir: filepath.Join(store.Dir(), "imports"),
+	imports := &importer.Runner{Store: store, Service: sync, Dir: filepath.Join(store.Dir(), "imports"), BackupDir: *backupDir,
 		OpenStaging: importer.StagingOpener(store)}
+	if backups != nil {
+		imports.Anchor = backups.RequestAnchor
+	}
 	refresher := refresh.New(sync, refresh.Config{Interval: *refreshInterval, Fetcher: fetcher, Clock: wall,
 		AfterAttempt: imports.AfterAttempt})
 	imports.Cohort = refresh.Cohort
@@ -248,9 +282,17 @@ func serve(ctx context.Context, args []string, stderr io.Writer) int {
 	defer mediaSvc.Close()
 	// The service page (PROTOCOL §14) reports what this run serves.
 	info := &serviceInfo{store: store, backups: backups, backupDir: *backupDir, refresher: refresher, imports: imports, started: time.Now(), listen: *address,
-		https: *tlsCert != ""}
+		https: *tlsCert != "", compactionOff: *compaction == "off"}
+	// Library exports (PROTOCOL §11.7): files in <data-dir>/exports, emptied
+	// at start; builds stopped before the store closes.
+	exports := &export.Jobs{Store: store, Dir: filepath.Join(store.Dir(), "exports"), Open: sync.OpenSecret, Now: wall.Now}
+	if err := exports.Start(ctx); err != nil {
+		slog.Error("cannot prepare library exports", "error", err)
+		return 1
+	}
+	defer exports.Stop()
 	handler, err := api.New(api.Config{Store: store, PublicURL: *publicURL, Setup: setup, Protocol: sync, Refresher: refresher, Service: info.report, Now: wall.Now,
-		BackupDir: *backupDir, Imports: imports, Views: readViews, Fetcher: fetcher, Media: mediaSvc})
+		BackupDir: *backupDir, Imports: imports, Views: readViews, Fetcher: fetcher, Media: mediaSvc, Exports: exports})
 	if err != nil {
 		slog.Error("invalid configuration", "error", err)
 		return 1
@@ -340,7 +382,7 @@ func openStopped(ctx context.Context, dataDir string, stderr io.Writer) (*storag
 		fmt.Fprintf(stderr, "nottennapod-server: %s holds no NotTennaPod server database\n", dataDir)
 		return nil, false
 	}
-	store, err := storage.Open(ctx, dataDir)
+	store, err := storage.Open(ctx, dataDir, backupsched.PreMigration(dataDir, "", backupGuard))
 	if errors.Is(err, storage.ErrLocked) {
 		fmt.Fprintf(stderr, "nottennapod-server: the server is running on %s; stop it first (a running server makes backups from the admin page)\n", dataDir)
 		return nil, false
@@ -450,7 +492,7 @@ func installKeys(ctx context.Context, args []string, stdin *os.File, stdout, std
 func restore(ctx context.Context, args []string, stdin *os.File, stdout, stderr io.Writer) int {
 	fs := newFlags("restore", stderr)
 	dataDir := fs.String("data-dir", defaultDataDir(), "data directory")
-	from := fs.String("from", "", "backup file to restore")
+	from := fs.String("from", "", "backup folder (or a single-file backup from before protocol 2) to restore")
 	keysFile := fs.String("keys", "", "key bundle file (from keys export)")
 	passFile := fs.String("passphrase-file", "", "read the passphrase from this file instead of the terminal")
 	if err := fs.Parse(args); err != nil {
@@ -479,6 +521,35 @@ func restore(ctx context.Context, args []string, stdin *os.File, stdout, stderr 
 		fmt.Fprintf(stderr, "nottennapod-server: %v\n", err)
 		return 1
 	}
+	return 0
+}
+
+// compactFile shrinks the database file to its live size with the server
+// stopped (PROTOCOL §17.17, "The file shrink").
+func compactFile(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fs := newFlags("compact-file", stderr)
+	dataDir := fs.String("data-dir", defaultDataDir(), "data directory")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprint(stderr, "nottennapod-server compact-file: unexpected arguments\n\n"+usage)
+		return 2
+	}
+	if _, err := os.Stat(filepath.Join(*dataDir, "nottennapod.db")); err != nil {
+		fmt.Fprintf(stderr, "nottennapod-server: %s holds no NotTennaPod server database\n", *dataDir)
+		return 1
+	}
+	rep, err := storage.CompactFile(ctx, *dataDir, backupsched.PreMigration(*dataDir, "", backupGuard))
+	switch {
+	case errors.Is(err, storage.ErrLocked):
+		fmt.Fprintf(stderr, "nottennapod-server: the server is running on %s; stop it first\n", *dataDir)
+		return 1
+	case err != nil:
+		fmt.Fprintf(stderr, "nottennapod-server: compact-file failed: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "The database file went from %d MB to %d MB (%d MB live).\n", rep.Before>>20, rep.After>>20, rep.Live>>20)
 	return 0
 }
 

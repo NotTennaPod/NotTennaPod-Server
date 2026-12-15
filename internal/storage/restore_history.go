@@ -61,7 +61,7 @@ func verifyHistory(ctx context.Context, q rowQuerier, keyByID map[string][]byte)
 }
 
 func verifyFactPositions(ctx context.Context, q rowQuerier) error {
-	rows, err := q.QueryContext(ctx, `SELECT account_id, op_id, receipt, epoch, seq, receipt_index FROM facts`)
+	rows, err := q.QueryContext(ctx, `SELECT account_id, op_id, receipt, epoch, seq, receipt_index FROM facts WHERE receipt IS NOT NULL`)
 	if err != nil {
 		return err
 	}
@@ -83,7 +83,7 @@ func verifyFactPositions(ctx context.Context, q rowQuerier) error {
 
 func verifySuperseded(ctx context.Context, q rowQuerier, keyByID map[string][]byte) error {
 	rows, err := q.QueryContext(ctx, `SELECT s.account_id, s.op_id, s.epoch, s.seq, s.receipt_index, s.receipt, f.content_hash
-		FROM superseded_receipts s LEFT JOIN facts f ON f.account_id = s.account_id AND f.op_id = s.op_id`)
+		FROM superseded_receipts s LEFT JOIN facts f ON f.account_id = s.account_id AND f.op_id = s.op_id WHERE s.receipt IS NOT NULL`)
 	if err != nil {
 		return err
 	}
@@ -110,7 +110,8 @@ func verifySuperseded(ctx context.Context, q rowQuerier, keyByID map[string][]by
 }
 
 func verifyDecisionRows(ctx context.Context, q rowQuerier) error {
-	rows, err := q.QueryContext(ctx, `SELECT account_id, decision_id, decision_type, subject, epoch, seq, normalized_time, decision FROM decisions`)
+	rows, err := q.QueryContext(ctx, `SELECT account_id, decision_id, decision_type, subject, epoch, seq, normalized_time, decision FROM decisions
+		WHERE decision IS NOT NULL`)
 	if err != nil {
 		return err
 	}
@@ -160,6 +161,10 @@ func verifyLogs(ctx context.Context, q rowQuerier) error {
 	if err := heads.Err(); err != nil {
 		return err
 	}
+	floors, err := logFloors(ctx, q)
+	if err != nil {
+		return err
+	}
 	rows, err := q.QueryContext(ctx, `SELECT account_id, seq, epoch, digest, commit_json FROM log_commits ORDER BY account_id, seq`)
 	if err != nil {
 		return err
@@ -179,6 +184,9 @@ func verifyLogs(ctx context.Context, q rowQuerier) error {
 		prev, ok := got[id]
 		if !ok {
 			prev = head{digest: contract.GenesisDigest}
+			if f, ok := floors[id]; ok {
+				prev = head{seq: f.seq, digest: f.digest} // a log cut at its floor (PROTOCOL §17.5)
+			}
 		}
 		if seq != prev.seq+1 {
 			return broken(id, seq, fmt.Sprintf("it follows seq %d", prev.seq))
@@ -209,6 +217,9 @@ func verifyLogs(ctx context.Context, q rowQuerier) error {
 		g, ok := got[id]
 		if !ok {
 			g = head{digest: contract.GenesisDigest}
+			if f, ok := floors[id]; ok {
+				g = head{seq: f.seq, digest: f.digest}
+			}
 		}
 		if g.seq != h.seq || !bytes.Equal(g.digest, h.digest) {
 			return fmt.Errorf("the log of account %s does not end at its head (seq %d)", id, h.seq)

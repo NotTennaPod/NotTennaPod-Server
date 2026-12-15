@@ -50,7 +50,8 @@ func (e *env) reopen(opts ...func(*Config)) {
 	e.t.Cleanup(func() { store.Close() })
 	e.store = store
 	cfg := Config{Store: store, Hasher: auth.NewHasher(fastParams), Limiter: auth.NewLimiter(e.clock.Now), Setup: &SetupState{},
-		Now: e.clock.Now, afterPasswordVerify: e.afterVerify.run, beforeIssue: e.beforeIssue.run}
+		Now: e.clock.Now, afterPasswordVerify: e.afterVerify.run, beforeIssue: e.beforeIssue.run,
+		afterSessionRead: e.afterSessionRead.run, beforeSignOut: e.beforeSignOut.run}
 	for _, o := range opts {
 		o(&cfg)
 	}
@@ -69,7 +70,7 @@ func TestAdministratorBackup(t *testing.T) {
 	release := make(chan struct{})
 	// The first backup is held where it checks the free space: only a
 	// backup that has started, holding the store's backup lock, checks it.
-	e := newEnv(t, func(c *Config) {
+	e := newFreshEnv(t, func(c *Config) {
 		c.freeBytes = func(string) (int64, error) {
 			select {
 			case running <- struct{}{}:
@@ -87,14 +88,14 @@ func TestAdministratorBackup(t *testing.T) {
 	taken, _ := r.body["taken_at"].(float64)
 	dir := filepath.Join(e.dir, "backups")
 	fi, err := os.Stat(filepath.Join(dir, file))
-	if err != nil || fi.Size() != int64(size) || fi.Mode().Perm() != 0o600 || taken < float64(time.Now().Add(-time.Minute).UnixMilli()) {
+	if err != nil || !fi.IsDir() || size <= 0 || fi.Mode().Perm() != 0o700 || taken < float64(time.Now().Add(-time.Minute).UnixMilli()) {
 		t.Fatalf("backup %s: %v %v (size %v, taken %v)", r.raw, fi, err, size, taken)
 	}
 	if di, _ := os.Stat(dir); di.Mode().Perm() != 0o700 {
 		t.Fatalf("backup directory mode %v", di.Mode().Perm())
 	}
-	if !strings.HasSuffix(file, ".db.gz") {
-		t.Errorf("the backup is %s, not compressed", file)
+	if !storage.IsBackupFolder(filepath.Join(dir, file)) {
+		t.Errorf("the backup %s is not a backup folder", file)
 	}
 	if err := e.store.VerifyBackup(context.Background(), filepath.Join(dir, file), nil); err != nil {
 		t.Fatal(err)
@@ -119,7 +120,7 @@ func TestAdministratorBackup(t *testing.T) {
 func TestClientsAfterARestore(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	e := newEnv(t, withSyncBox(t))
+	e := newFreshEnv(t, withSyncBox(t))
 	admin, _ := e.setupAdmin("root", "root-password-1")
 	aliceID := e.createAccount(admin, "alice", "alice-password-1", false)
 	e.createAccount(admin, "bob", "bob-password-1", false)
@@ -209,7 +210,7 @@ func TestAdminBackupGuardedAndCompressed(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
 	free := int64(512 << 20)
-	e := newEnv(t, func(c *Config) {
+	e := newFreshEnv(t, func(c *Config) {
 		c.freeBytes = func(string) (int64, error) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -241,7 +242,7 @@ func TestAdminBackupGuardedAndCompressed(t *testing.T) {
 	mu.Unlock()
 	r = e.adminDo(admin, http.MethodPost, "/v1/admin/backup", nil).must(http.StatusOK)
 	file := r.str("file")
-	if !strings.HasSuffix(file, ".db.gz") {
+	if !storage.IsBackupFolder(filepath.Join(dir, file)) {
 		t.Fatalf("the backup is %s", file)
 	}
 	if err := e.store.VerifyBackup(context.Background(), filepath.Join(dir, file), nil); err != nil {

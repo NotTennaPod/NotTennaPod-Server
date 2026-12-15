@@ -169,6 +169,13 @@ func (f *fixture) push(m *member, typ string, targets []any, payload map[string]
 // pushWith is push with secrets beside the fact.
 func (f *fixture) pushWith(m *member, typ string, targets []any, payload map[string]any, secrets ...protocol.Secret) string {
 	f.t.Helper()
+	return f.pushStale(m, nil, "applied", typ, targets, payload, secrets...)
+}
+
+// pushStale is pushWith under a push's consent, expecting the outcome want.
+func (f *fixture) pushStale(m *member, stale *protocol.StaleConsent, want, typ string, targets []any, payload map[string]any,
+	secrets ...protocol.Secret) string {
+	f.t.Helper()
 	m.author++
 	op := f.newID()
 	deps := []any{}
@@ -199,17 +206,25 @@ func (f *fixture) pushWith(m *member, typ string, targets []any, payload map[str
 		f.t.Fatal(err)
 	}
 	m.seq++
+	if stale != nil {
+		stale.Through = m.seq
+	}
 	inst := m.inst
 	resp, err := f.svc.Push(ctx, protocol.PushRequest{AccountID: m.id, Cursor: cursor, InstallID: inst.InstallID, AckedInstallSeq: m.seq - 1,
-		Operations: []protocol.PushOp{{InstallSeq: m.seq, Fact: parsed}}, Secrets: secrets}, func(tx *storage.WriteTx) (*storage.Installation, error) {
-		i, err := tx.Account(m.id).Installation(inst.InstallID)
-		return &i, err
-	})
+		Operations: []protocol.PushOp{{InstallSeq: m.seq, Fact: parsed}}, Secrets: secrets, Stale: stale},
+		func(tx *storage.WriteTx) (*storage.Installation, error) {
+			i, err := tx.Account(m.id).Installation(inst.InstallID)
+			return &i, err
+		})
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	if o, _ := resp.Results[0].Receipt["outcome"].(string); o != "applied" {
-		f.t.Fatalf("%s: %+v", typ, resp.Results[0])
+	o, _ := resp.Results[0].Receipt["outcome"].(string)
+	if r, ok := resp.Results[0].Receipt["reason"].(string); ok {
+		o += "/" + r
+	}
+	if o != want {
+		f.t.Fatalf("%s: %+v, want %s", typ, resp.Results[0], want)
 	}
 	return op
 }
@@ -289,6 +304,61 @@ func TestTheWitnessPassesAStoppedServersData(t *testing.T) {
 		t.Errorf("the witness changed the data directory:\nbefore\n%s\nafter\n%s", before, after)
 	}
 	Check(t, f.dir) // and passes as the make target runs it
+}
+
+// A compacted account needs its replay base as well as the main
+// database. The witness must use the stopped server's base without
+// changing it, and still reject the account if the base really is gone.
+func TestWitnessRebuildsACompactedAccount(t *testing.T) {
+	f, store := openFixture(t, filepath.Join(t.TempDir(), "data"))
+	ctx := context.Background()
+	head, err := store.Head(ctx, f.alice.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.AdvanceBase(ctx, f.alice.id, storage.Revision{Epoch: head.Epoch, Seq: head.Seq}); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := ops.Compact(ctx, f.svc, f.alice.id, ops.CompactOptions{
+		F: [2]int64{head.Epoch, head.Seq}, LogFloor: head.Seq, Horizon: 1,
+	})
+	if err != nil || rep.Folded == 0 {
+		t.Fatalf("compaction: %+v, %v", rep, err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before := fingerprint(t, f.dir)
+	if res := Verify(t, f.dir); len(res.Problems) != 0 {
+		t.Fatalf("compacted library: %s", problems(res))
+	}
+	if fingerprint(t, f.dir) != before {
+		t.Fatal("witness changed the stopped server's files")
+	}
+	if err := os.Remove(store.BasePath(f.alice.id, head.LogID)); err != nil {
+		t.Fatal(err)
+	}
+	res := Verify(t, f.dir)
+	if len(res.Problems) != 1 || res.Problems[0].Account != f.alice.id || res.Problems[0].Check != CheckRebuild {
+		t.Fatalf("missing base: %s", problems(res))
+	}
+}
+
+// A change discarded under consent (Use the server's library, PROTOCOL
+// §17.7), and one after it depending on it, pass the witness: the rebuild
+// replays the discarded change as its receipt rejected it.
+func TestTheWitnessPassesAfterADiscard(t *testing.T) {
+	f, store := openFixture(t, filepath.Join(t.TempDir(), "data"))
+	one := f.episode(f.alice, "one")
+	f.pushStale(f.alice, &protocol.StaleConsent{Decision: "discard"}, "rejected/discarded", "favorite.set", target(one),
+		map[string]any{"episode": one, "on": false})
+	f.push(f.alice, "episode.mark_played", target(one), map[string]any{"episode": one, "reset_position": false})
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if res := Verify(t, f.dir); len(res.Problems) > 0 {
+		t.Fatalf("problems after a discard:\n%s", problems(res))
+	}
 }
 
 // A tampered digest in the middle of one account's log is reported for that

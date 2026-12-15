@@ -113,6 +113,13 @@ type recoveryJobs struct {
 	ctx      context.Context // the server's lifetime
 	wg       sync.WaitGroup
 	accounts map[string]*accountJobs
+	retrying map[string]bool // accounts whose pending derivations a background runner derives
+	// fallback starts an account's pending protocol-2 derivation when no
+	// upload with final came (startDerivation); deriving is each running
+	// derivation's progress.
+	fallback      map[string]*time.Timer
+	fallbackAfter time.Duration
+	deriving      map[string]*derivationProgress
 
 	// Test seams (SetRecoveryJobHooksForTest).
 	hook          func(point string) error
@@ -121,8 +128,8 @@ type recoveryJobs struct {
 
 // accountJobs are an account's jobs: those the running derivation joins,
 // and those waiting for the next one, in arrival order; and the uploads
-// being evaluated at once (recoveryUploadCheap), each of which may hold the
-// account's rebuild claim.
+// being evaluated at once (recoveryUploadCheap), any of which may turn out
+// to join and be queued.
 type accountJobs struct {
 	running, queued []*recoveryJob
 	active          bool          // a runner goroutine serves the account
@@ -133,9 +140,9 @@ type accountJobs struct {
 }
 
 // ours reports whether the account's own recovery work may hold its rebuild
-// claim: a runner, a job, or an upload being evaluated at once; mu is held.
+// claim: a runner or a job; mu is held.
 func (a *accountJobs) ours() bool {
-	return a.active || a.checking > 0 || len(a.queued) > 0 || len(a.running) > 0
+	return a.active || len(a.queued) > 0 || len(a.running) > 0
 }
 
 // settle wakes a runner waiting for rows being written or evaluations; mu is
@@ -184,8 +191,16 @@ func (r *recoveryJobs) seams() (func(string) error, time.Duration, time.Duration
 var jobsByStore sync.Map // *storage.Store → *recoveryJobs
 
 func (s *Service) recoveryJobs() *recoveryJobs {
-	v, _ := jobsByStore.LoadOrStore(s.Store, &recoveryJobs{ctx: context.Background(), accounts: map[string]*accountJobs{}})
+	v, _ := jobsByStore.LoadOrStore(s.Store, &recoveryJobs{ctx: context.Background(), accounts: map[string]*accountJobs{}, retrying: map[string]bool{},
+		fallback: map[string]*time.Timer{}, deriving: map[string]*derivationProgress{}})
 	return v.(*recoveryJobs)
+}
+
+// lifetime is the server's lifetime context.
+func (r *recoveryJobs) lifetime() context.Context {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.ctx
 }
 
 // account returns the account's jobs, created when absent; mu is held.
@@ -222,9 +237,10 @@ func (r *recoveryJobs) unqueue(a *accountJobs, j *recoveryJob) {
 }
 
 // release forgets the account's jobs once none is left, no runner serves
-// them and no upload is being evaluated; mu is held.
+// them and no upload is being evaluated (one that joins is queued on this
+// entry); mu is held.
 func (r *recoveryJobs) release(a *accountJobs, accountID string) {
-	if a.ours() || r.accounts[accountID] != a {
+	if a.ours() || a.checking > 0 || r.accounts[accountID] != a {
 		return
 	}
 	delete(r.accounts, accountID)
@@ -266,32 +282,27 @@ func (s *Service) SubmitRecoveryUpload(ctx context.Context, req RecoveryUploadRe
 		return s.awaitRecoveryJob(ctx, j, authorize, false)
 	}
 	// An upload that joins nothing (a repeat, a frame's part) is answered at
-	// once from the archive as it is now: it never waits for a derivation of
-	// the account, so a repeat after a job ended is never lost to another.
-	// While the account's runner serves it, the upload waits for the next
-	// derivation, as any upload then: no evaluation starts, so none holds the
-	// rebuild claim when the runner derives (it waits for those in flight).
-	if !a.active {
-		a.checking++
+	// once from the archive as it is now, also while a derivation of the
+	// account runs (PROTOCOL §17.14): it never waits for one, so a repeat
+	// after a job ended is never lost to another.
+	a.checking++
+	reg.mu.Unlock()
+	resp, err := s.recoveryUploadCheap(ctx, stored, authorize)
+	reg.mu.Lock()
+	a.checking--
+	a.settle()
+	if !errors.Is(err, errWouldJoin) {
+		reg.release(a, req.AccountID)
 		reg.mu.Unlock()
-		resp, err := s.recoveryUploadCheap(ctx, stored, authorize)
-		reg.mu.Lock()
-		a.checking--
-		a.settle()
-		if !errors.Is(err, errWouldJoin) && !errors.Is(err, errRebuildClaimed) {
-			reg.release(a, req.AccountID)
-			reg.mu.Unlock()
-			return resp, err
-		}
-		if j := a.find(req.RecoveryID, key); j != nil {
-			reg.mu.Unlock()
-			return s.awaitRecoveryJob(ctx, j, authorize, false)
-		}
+		return resp, err
 	}
-	// A rebuild claim held by the account's own recovery work (another
-	// upload's evaluation, a job, its runner) is a derivation this upload
-	// joins the next of; only a rebuild of the account that is none of these
-	// is busy.
+	if j := a.find(req.RecoveryID, key); j != nil {
+		reg.mu.Unlock()
+		return s.awaitRecoveryJob(ctx, j, authorize, false)
+	}
+	// A rebuild claim held by the account's own recovery work (a job, its
+	// runner) is a derivation this upload joins the next of; only a rebuild
+	// of the account that is none of these is busy.
 	if !a.ours() {
 		if err := s.busy(req.AccountID); err != nil {
 			reg.release(a, req.AccountID)
@@ -397,11 +408,10 @@ func (s *Service) recoveryWait() time.Duration {
 // queued when it starts, until none is left: each job ends published,
 // refused, out of attempts, or stopped with the server (its row stays; the
 // next start resumes it). Before each derivation it waits for the uploads
-// being evaluated at once that started before it served the account (one
-// may hold the rebuild claim, and may join), and, up to RecoveryUploadWait,
-// for the rows being written of jobs already queued: an upload that arrived
-// during the last derivation waited for the writer it held, and joins the
-// next one with the others.
+// being evaluated at once (one that joins is queued, and joins this
+// derivation) and for the rows being written of jobs already queued, up to
+// RecoveryUploadWait: an upload that arrived during the last derivation
+// waited for the writer it held, and joins the next one with the others.
 func (s *Service) runAccountJobs(reg *recoveryJobs, a *accountJobs, accountID string) {
 	defer reg.wg.Done()
 	for {
@@ -411,7 +421,7 @@ func (s *Service) runAccountJobs(reg *recoveryJobs, a *accountJobs, accountID st
 		deadline := time.Now().Add(wait)
 		for ctx.Err() == nil {
 			left := time.Until(deadline)
-			if a.checking == 0 && (a.storing == 0 || left <= 0) {
+			if a.checking == 0 && a.storing == 0 || left <= 0 {
 				break
 			}
 			settled := a.settled
@@ -555,6 +565,13 @@ func (s *Service) recoveryJobAttempts(ctx context.Context, jobs []*recoveryJob) 
 				s.dropRecoveryJob(ctx, j)
 				end(j, nil, err)
 				continue
+			case errors.Is(err, storage.ErrCompacted):
+				// A compacted account the derivation cannot read: another
+				// attempt reads the same, so the job ends with that error.
+				slog.Warn("recovery: an upload job cannot derive a compacted account", "account", j.accountID, "error", err)
+				s.dropRecoveryJob(ctx, j)
+				end(j, nil, err)
+				continue
 			}
 			slog.Warn("recovery: an upload job's attempt failed; trying again", "account", j.accountID, "attempt", j.attempts, "error", p.err)
 			again = append(again, j)
@@ -573,8 +590,7 @@ func (s *Service) recoveryJobAttempts(ctx context.Context, jobs []*recoveryJob) 
 }
 
 // recoveryUploads derives the account once for upload requests of several
-// installations (recoveryUploadsInPlace), and sets each request's answer:
-// from the restored state when the account has a rewind window, otherwise
+// installations (recoveryUploadsInPlace), and sets each request's answer,
 // staged or in place as one request is (recoveryUpload). A joint derivation
 // that cannot finish (a request proving a lost timeline, a refusal at a
 // staged publication) runs the requests one by one instead.
@@ -608,46 +624,15 @@ func (s *Service) recoveryUploads(ctx context.Context, parts []*uploadPart) {
 		all(errRebuildClaimed)
 		return
 	}
-	err = s.recoveryUploadsInPlace(ctx, parts, keys, false, true)
-	if errors.Is(err, errNotRewound) {
-		copies := make([]*uploadPart, len(parts))
-		for i, p := range parts {
-			copies[i] = &uploadPart{req: p.req, authorize: p.authorize}
-		}
-		check := func(tx *storage.WriteTx) error {
-			for i, c := range copies {
-				if c.err != nil {
-					continue
-				}
-				if err := authorized(tx, c.authorize, c.req.InstallID); err != nil {
-					return err
-				}
-				if err := parts[i].job.publish(tx); err != nil {
-					return err
-				}
-			}
-			return nil
-		}
-		var staged bool
-		staged, _, err = s.staged(ctx, accountID, check, func(ss *Service) error {
-			return ss.recoveryUploadsInPlace(ctx, copies, keys, false, false)
-		})
-		switch {
-		case staged && err == nil:
-			for i, c := range copies {
-				parts[i].resp, parts[i].err = c.resp, c.err
-			}
-			return
-		case !staged && err == nil:
-			err = s.recoveryUploadsInPlace(ctx, parts, keys, false, false)
-		}
-	}
+	// Joined live: derived in place, or staged after the join commits
+	// (PROTOCOL §17.14).
+	err = s.recoveryUploadsInPlace(ctx, parts, keys, false)
 	var pe *Error
 	switch {
 	case err == nil:
-	case errors.Is(err, errRebuildClaimed), jobStopped(ctx, err):
+	case errors.Is(err, errRebuildClaimed), jobStopped(ctx, err), errors.Is(err, storage.ErrCompacted):
 		all(err)
-	case errors.As(err, &pe), errors.Is(err, errStagedEvidence), errors.Is(err, errNotRewound):
+	case errors.As(err, &pe):
 		one()
 	default:
 		all(err) // transient: the derivation is tried again
@@ -693,27 +678,10 @@ func (h *uploadHooks) publish(tx *storage.WriteTx) error {
 	return tx.Account(h.job.accountID).DeleteRecoveryJob(h.job.recoveryID, h.job.key)
 }
 
-func (h *uploadHooks) transitioned(acct *storage.AccountTx, fence timelineFence) error {
-	if h == nil {
-		return nil
-	}
-	if err := acct.SetRecoveryJobFence(h.job.recoveryID, h.job.key, fence.version, fence.epoch); err != nil {
-		return err
-	}
-	return h.s.jobPoint("transition")
-}
-
-func (h *uploadHooks) afterTransition(fence timelineFence) error {
-	if h == nil {
-		return nil
-	}
-	h.job.fence = &fence
-	return h.s.jobPoint("transitioned")
-}
-
 // StartRecoveryJobs runs recovery jobs in ctx, the server's lifetime, and
 // resumes the stored ones (queued or running when the server last stopped):
-// each account's in one derivation. A row whose request cannot be opened is
+// each account's in one derivation; and it runs every derivation left
+// pending. A row whose request cannot be opened is
 // removed: its device sends the upload again. The returned function waits
 // for every job to stop; cancel ctx first.
 func (s *Service) StartRecoveryJobs(ctx context.Context) (func(), error) {
@@ -744,6 +712,16 @@ func (s *Service) StartRecoveryJobs(ctx context.Context) (func(), error) {
 		slog.Info("recovery: resuming an upload job", "account", row.AccountID, "attempts", row.Attempts)
 		s.enqueue(reg, reg.account(row.AccountID), j)
 		reg.mu.Unlock()
+	}
+	// A derivation pending when the server stopped (its joins committed,
+	// its publication not) runs again from its checkpoint (PROTOCOL §17.14).
+	pending, err := s.Store.PendingDerivations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range pending {
+		slog.Info("recovery: resuming a pending derivation", "account", id)
+		s.retryDerivations(id)
 	}
 	return reg.wg.Wait, nil
 }
@@ -776,17 +754,22 @@ type jobRequest struct {
 	Entries    []jobEntry       `json:"entries"`
 	Secrets    []Secret         `json:"secrets,omitempty"`
 	Steps      RecoveryEndSteps `json:"steps"`
+	Protocol   int              `json:"protocol,omitempty"`
+	Final      bool             `json:"final,omitempty"`
 }
 
 type jobEntry struct {
-	Fact     json.RawMessage `json:"fact,omitempty"`
-	Part     *Part           `json:"part,omitempty"`
-	Receipt  json.RawMessage `json:"receipt,omitempty"`
-	Decision json.RawMessage `json:"decision,omitempty"`
+	Fact       json.RawMessage `json:"fact,omitempty"`
+	Part       *Part           `json:"part,omitempty"`
+	Receipt    json.RawMessage `json:"receipt,omitempty"`
+	Decision   json.RawMessage `json:"decision,omitempty"`
+	Seal       json.RawMessage `json:"seal,omitempty"`
+	Superseded json.RawMessage `json:"superseded,omitempty"`
 }
 
 func encodeRecoveryJob(req RecoveryUploadRequest) ([]byte, string, error) {
-	doc := jobRequest{RecoveryID: req.RecoveryID, InstallID: req.InstallID, Secrets: req.Secrets, Steps: req.Steps, Entries: []jobEntry{}}
+	doc := jobRequest{RecoveryID: req.RecoveryID, InstallID: req.InstallID, Secrets: req.Secrets, Steps: req.Steps, Entries: []jobEntry{},
+		Protocol: req.Protocol, Final: req.Final}
 	canonical := func(v map[string]any) (json.RawMessage, error) {
 		if v == nil {
 			return nil, nil
@@ -806,6 +789,12 @@ func encodeRecoveryJob(req RecoveryUploadRequest) ([]byte, string, error) {
 		if je.Decision, err = canonical(e.Decision); err != nil {
 			return nil, "", protoErr(400, "invalid_request", "A decision is not valid protocol JSON.")
 		}
+		if je.Seal, err = canonical(e.Seal); err != nil {
+			return nil, "", protoErr(400, "invalid_request", "A seal is not valid protocol JSON.")
+		}
+		if je.Superseded, err = canonical(e.Superseded); err != nil {
+			return nil, "", protoErr(400, "invalid_request", "A superseded receipt is not valid protocol JSON.")
+		}
 		doc.Entries = append(doc.Entries, je)
 	}
 	data, err := json.Marshal(doc)
@@ -822,7 +811,7 @@ func decodeRecoveryJob(data []byte, accountID string) (RecoveryUploadRequest, er
 		return RecoveryUploadRequest{}, err
 	}
 	req := RecoveryUploadRequest{AccountID: accountID, InstallID: doc.InstallID, RecoveryID: doc.RecoveryID, Secrets: doc.Secrets,
-		Steps: doc.Steps}
+		Steps: doc.Steps, Protocol: doc.Protocol, Final: doc.Final}
 	object := func(raw json.RawMessage) (map[string]any, error) {
 		if raw == nil {
 			return nil, nil
@@ -851,6 +840,12 @@ func decodeRecoveryJob(data []byte, accountID string) (RecoveryUploadRequest, er
 			return RecoveryUploadRequest{}, err
 		}
 		if e.Decision, err = object(je.Decision); err != nil {
+			return RecoveryUploadRequest{}, err
+		}
+		if e.Seal, err = object(je.Seal); err != nil {
+			return RecoveryUploadRequest{}, err
+		}
+		if e.Superseded, err = object(je.Superseded); err != nil {
 			return RecoveryUploadRequest{}, err
 		}
 		req.Entries = append(req.Entries, e)
@@ -886,9 +881,9 @@ var ErrCrashForTest = errors.New("protocol: a test crashed the recovery job")
 
 // SetRecoveryJobHooksForTest sets a hook called at a job's named points
 // ("store" before a submitted job's row is written, "stopped" when an
-// account's runner ends with the server, "attempt" before each attempt, "open" when a recovery snapshot holds the
-// account live (holdLive), before its transaction, "cheap" when an upload evaluated at once
-// holds the account's rebuild claim, before its transaction, "transition"
+// account's runner ends with the server, "attempt" before each attempt, "open" when a recovery snapshot opens a
+// recovery, before its transaction, "inventory" and "finish" likewise for an inventory and a finish, "cheap" when an upload is evaluated at once,
+// before its transaction, "transition"
 // inside its own transition's
 // transaction, "transitioned" after that transaction, "publish" inside the
 // publishing transaction), how long an upload request waits for its job, and
@@ -935,4 +930,20 @@ func (s *Service) jobPoint(name string) error {
 		return hook(name)
 	}
 	return nil
+}
+
+// RecoveryUploadsTogetherForTest runs upload requests of several
+// installations as one joint derivation, as the account's job runner
+// batches them, and returns each request's answer.
+func (s *Service) RecoveryUploadsTogetherForTest(ctx context.Context, reqs []RecoveryUploadRequest, authorize []Authorize) ([]*RecoveryUploadResponse, []error) {
+	parts := make([]*uploadPart, len(reqs))
+	for i := range reqs {
+		parts[i] = &uploadPart{req: reqs[i], authorize: authorize[i]}
+	}
+	s.recoveryUploads(ctx, parts)
+	resps, errs := make([]*RecoveryUploadResponse, len(parts)), make([]error, len(parts))
+	for i, p := range parts {
+		resps[i], errs[i] = p.resp, p.err
+	}
+	return resps, errs
 }

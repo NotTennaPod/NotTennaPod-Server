@@ -263,6 +263,7 @@ R_CAPABILITY = "capability_not_declared"
 # author ("No refusal"), so the engine never reports it any more.
 R_POSITION_TAKEN = "author_position_taken"
 R_IMPOSSIBLE_HISTORY = "impossible_author_history"
+R_DISCARDED = "discarded"  # PROTOCOL §17.7: Use the server's library
 R_NOT_SUBSCRIBED = "not_subscribed"  # archive/restore of a live preview
 # PROTOCOL §8.
 R_FOREIGN_SESSION = "foreign_session"
@@ -361,6 +362,28 @@ class RuleInputError(ValueError):
 
 class _Invalid(Exception):
     """Payload (or type-specific target) schema violation: rejected / invalid_payload."""
+
+
+class PrunedBodyRead(Exception):
+    """A replay read a body that `prune_bodies` deleted (PROTOCOL §17.14: a derivation that
+    would read a deleted body fails and changes nothing)."""
+
+
+class _Pruned(dict):
+    """A deleted body (recovery_rules' `prune_bodies`): every read of it fails, so a replay
+    that needs it is caught instead of reading what the server no longer holds."""
+
+    def __init__(self, ident):
+        dict.__init__(self)
+        self.ident = ident
+
+    def _fail(self, *args, **kw):
+        raise PrunedBodyRead("the body of %s was pruned" % self.ident)
+
+    __getitem__ = get = __contains__ = __iter__ = __len__ = keys = items = values = _fail
+
+    def __deepcopy__(self, memo):
+        return _Pruned(self.ident)
 
 
 # ---------------------------------------------------------------------------
@@ -1975,6 +1998,9 @@ class Engine(object):
         # held positions, derived authors' parents, applied forks (op -> {"author": F,
         # "wire": author, "head": head}) and each fork author's binding fork.
         self.narrivals = 0
+        # PROTOCOL §17.7: the published horizon (compaction_rules vectors): a live
+        # fact below it without consent is late and is not admitted.
+        self.horizon = 0
         self.rkeys = set()
         self.max_rkey = None
         self.coords = {}
@@ -2115,6 +2141,20 @@ class Engine(object):
         self.imports = {}
         self.import_queued = set()
         self.diagnostics = []
+        # PROTOCOL §17.13 (recovery_rules vectors): the replay base at F (None: none), the
+        # backups taken (outside the server: a restore keeps them), each recovery upload
+        # entry's answer in upload order, and the account's commits (epoch, seq) in order.
+        # With `floor_off` (the uncompacted twin) advances and prunes are ignored.
+        self.base = None
+        self.backups = {}
+        self.answers = []
+        self.commits = []
+        self.floor_off = False
+        self.floor_case = False
+        self._walk_at = {}
+        # The facts the last derivation joined anyway (their causal past incomplete): a live
+        # fact that one of them depends on derives the account again (PROTOCOL §17.14).
+        self.joined_anyway = set()
 
     # -- causal order --------------------------------------------------------
 
@@ -2153,6 +2193,17 @@ class Engine(object):
             stack.extend(self.node_edges.get(x, ()))
         return seen
 
+    def _resolved_frontier(self, fact):
+        """A fact's dependencies' resolved causal frontier (PROTOCOL §6.4): each node itself,
+        each archived rejected fact's frontier."""
+        frontier = set()
+        for d in fact["dependencies"]:
+            if d in self.prio:
+                frontier.add(d)
+            elif d in self.facts and not self.facts[d]["admitted"]:
+                frontier.update(self.facts[d]["frontier"])
+        return sorted(frontier, key=_bkey)
+
     # -- acceptance ------------------------------------------------------------
 
     def accept(self, arrival, chooser=None):
@@ -2161,10 +2212,34 @@ class Engine(object):
         them in the arrival's `decisions`); without it they are read from `decisions`."""
         if not isinstance(arrival, dict):
             raise RuleInputError("arrival is not an object")
+        if "compact" in arrival:
+            self._compact(arrival)
+            return
+        control = [k for k in ("backup", "restore", "advance", "prune_bodies") if k in arrival]
+        if control:
+            # recovery_rules (docs/CONTRACT.md): these take no position and commit nothing.
+            k = control[0]
+            if len(arrival) != 1:
+                raise RuleInputError("a %s arrival has only %r" % (k, k))
+            self.floor_case = True
+            if k == "backup":
+                self._backup(arrival[k])
+            elif k == "restore":
+                self._restore(arrival[k])
+            elif not isinstance(arrival[k], dict) or set(arrival[k]) != {"advance": {"floor"}, "prune_bodies": {"through"}}[k]:
+                raise RuleInputError("%s has the member %s" % (k, {"advance": "floor", "prune_bodies": "through"}[k]))
+            elif self.floor_off:
+                pass  # the uncompacted twin: no base, nothing pruned
+            elif k == "advance":
+                self._advance(arrival[k]["floor"])
+            else:
+                self._prune(arrival[k]["through"])
+            return
         self.narrivals += 1
         self.pub_dirty = True
         try:
             self._accept_one(arrival, chooser)
+            self.commits.append((self.epoch, self.narrivals))
         except RuleInputError:
             # Input the server would never have accepted is no arrival of the case (a
             # vector never holds it): it takes no position, so later default receipts and
@@ -2179,7 +2254,24 @@ class Engine(object):
                 self._alias_dirty = False
                 self._place_all()
 
+    def _compact(self, arrival):
+        """`{"compact": {horizon, floor}}` (compaction_rules): PROTOCOL §17.4 changes
+        no fold and commits nothing (it takes no position); it publishes the horizon."""
+        cp = arrival["compact"]
+        if set(arrival) != {"compact"} or not isinstance(cp, dict) or set(cp) != {"horizon", "floor"}:
+            raise RuleInputError("a compact arrival is {compact: {horizon, floor}}")
+        if not isinstance(cp["horizon"], int) or not (isinstance(cp["floor"], list) and len(cp["floor"]) == 2):
+            raise RuleInputError("compact has an integer horizon and a floor [epoch, seq]")
+        self.horizon = max(self.horizon, cp["horizon"])
+
     def _accept_one(self, arrival, chooser):
+        if "fact" in arrival and not arrival.get("recovery", False):
+            stale = arrival.get("stale")
+            if stale not in (None, "merge", "discard"):
+                raise RuleInputError("stale is merge or discard")
+            if stale is None and isinstance(arrival.get("normalized_time"), int) and arrival["normalized_time"] < self.horizon:
+                # Late without consent: answered late, nothing consumed or admitted.
+                return
         kinds = [k for k in ("fact", "decision", "fetch_start", "fetch", "recovery_end") if k in arrival]
         if len(kinds) != 1:
             raise RuleInputError("an arrival is exactly one of a fact, a decision, a fetch start, a fetch or a "
@@ -2243,7 +2335,11 @@ class Engine(object):
         for v, what in ((rt, "receive_time"), (nt, "normalized_time")):
             if not isinstance(v, int) or isinstance(v, bool) or abs(v) > c.MAX_SAFE_INTEGER:
                 raise RuleInputError("%s is not a safe integer" % what)
-        if not isinstance(edges, list) or not all(isinstance(e, str) for e in edges):
+        if edges is None and recovery and self.rebuild_mode:
+            # recovery_rules: an admitted recovered fact whose edges the replay resolves
+            # when it runs it (its dependencies' resolved frontier then).
+            pass
+        elif not isinstance(edges, list) or not all(isinstance(e, str) for e in edges):
             raise RuleInputError("edges must be an array of node IDs")
         if not isinstance(caps, list) or not all(isinstance(x, str) for x in caps):
             raise RuleInputError("capabilities must be an array of strings")
@@ -2279,6 +2375,8 @@ class Engine(object):
             # made the fact a node with descendants: it stays a node (at its provisional time
             # and edges), holds its chain position at the original receipt and contributes
             # nothing.
+            if edges is None:
+                edges = self._resolved_frontier(fact)
             self.facts[op] = {"hash": h, "fact": fact, "admitted": True, "frontier": sorted(set(edges), key=_bkey),
                               "rkey": rkey}
             moved = self._place(op, rkey)
@@ -2300,6 +2398,24 @@ class Engine(object):
             if fixed is not None:
                 raise RuleInputError("the receipt of %s says it was admitted, but its envelope is invalid" % op)
             self._reject(op, h, fact, env_err, [], arrival, rkey)
+            return
+        if arrival.get("stale") == "discard" and not recovery and fixed is None:
+            # PROTOCOL §17.7 (Use the server's library): a new fact pushed under discard
+            # consent is archived rejected, reason discarded, with its resolved
+            # dependencies as its frontier, so the facts that depend on it are admitted.
+            # A transport duplicate (above) keeps its original outcome instead.
+            frontier = set()
+            for d in fact["dependencies"]:
+                if d in self.prio:
+                    frontier.add(d)
+                elif d in self.facts and not self.facts[d]["admitted"]:
+                    frontier.update(self.facts[d]["frontier"])
+                else:
+                    raise RuleInputError("dependency %s is unknown: dependency_missing, never accepted" % d)
+            prev = fact.get("previous_op_id")
+            if prev is not None and prev not in self.facts and prev not in self.prio:
+                raise RuleInputError("previous_op_id %s is unknown: dependency_missing" % prev)
+            self._reject(op, h, fact, R_DISCARDED, sorted(frontier, key=_bkey), arrival, rkey)
             return
         typ = fact["type"]
         if typ not in OPERATION_CAPABILITY or fact["type_version"] != 1:
@@ -2378,19 +2494,23 @@ class Engine(object):
                 raise RuleInputError("fact %s would be rejected (%s), but its receipt says it was admitted" % (op, reason))
             self._reject(op, h, fact, reason, frontier, arrival, rkey)
             return
-        if complete:
+        if edges is None:
+            # Resolved now (recovery_rules); the receipt's normalized time stands.
+            pass
+        elif complete:
             if sorted(set(edges), key=_bkey) != frontier or len(edges) != len(set(edges)):
                 raise RuleInputError("edges %s differ from the resolved frontier %s" % (edges, frontier))
         else:
             if sorted(set(edges), key=_bkey) != edges or not all(e in self.prio for e in edges):
                 raise RuleInputError("a recovered fact's edges must be sorted known causal nodes")
             frontier = list(edges)
-        try:
-            want_nt = c.normalize_time(fact["client_time"], rt, [self.node_time[e] for e in frontier])
-        except c.ContractError as e:
-            raise RuleInputError("time normalization: %s" % e)
-        if nt != want_nt:
-            raise RuleInputError("normalized_time %d differs from admission's %d" % (nt, want_nt))
+        if edges is not None:
+            try:
+                want_nt = c.normalize_time(fact["client_time"], rt, [self.node_time[e] for e in frontier])
+            except c.ContractError as e:
+                raise RuleInputError("time normalization: %s" % e)
+            if nt != want_nt:
+                raise RuleInputError("normalized_time %d differs from admission's %d" % (nt, want_nt))
         self.facts[op] = {"hash": h, "fact": fact, "admitted": True, "frontier": frontier, "rkey": rkey}
         self.author_positions[(fact["author_id"], fact["author_seq"])] = op
         moved = self._place(op, rkey)
@@ -4720,19 +4840,31 @@ class Engine(object):
         if info is None or op in self.ar_facts:
             return  # refused before archiving, or a transport duplicate or conflict
         node = op in self.prio
-        self.ar_facts[op] = {"arrival": self._strip_arrival(arrival), "pos": info["rkey"][:3],
+        self.ar_facts[op] = {"arrival": self._strip_arrival(arrival), "pos": info["rkey"][:3], "pub": tuple(info["rkey"][:2]),
                              "outcome": copy.deepcopy(self.outcomes.get(op)), "node": node, "hash": info["hash"],
-                             "recovered": False, "superseded": set(), "values": copy.deepcopy(self.recorded.get(op))}
+                             "recovered": False, "superseded": set(), "values": copy.deepcopy(self.recorded.get(op)),
+                             "type": arrival["fact"].get("type"), "author_id": arrival["fact"].get("author_id")}
         if node:
             self.ar_nodes[op] = self.node_time[op]
+            self._note_admitting(self.ar_facts[op], arrival)
         else:
             self.ar_rejected[op] = list(info["frontier"])
+        for j in self.joined_anyway:
+            f = self.ar_facts[j]["arrival"]["fact"]
+            if op in f["dependencies"] or op == f.get("previous_op_id"):
+                # A held-back entry's dependency arrived: the account is derived again, so the
+                # entry runs at its place in the archive's replay.
+                self.dirty = True
+                break
 
-    def _archive_decision(self, obj):
+    def _archive_decision(self, obj, pub=None):
+        """Archives a decision, published at its own commit or, recovered, at `pub`."""
         did = obj["decision_id"]
         self.ar_dec[did] = {"obj": copy.deepcopy(obj), "type": obj["decision_type"], "subject": obj["subject"],
                             "result": copy.deepcopy(obj["result"]),
-                            "pos": (obj["epoch"], obj["seq"], obj.get("index", self._BIG)), "id": did}
+                            "pos": (obj["epoch"], obj["seq"], obj.get("index", self._BIG)), "id": did,
+                            "pub": pub if pub is not None else (obj["epoch"], obj["seq"]),
+                            "canon": c.canonical(obj)}
         if obj["decision_type"] != ALIAS:
             # A podcast.resolution is a causal node off the frontier, which later facts may
             # name (docs/CONTRACT.md "Recovery"); an alias is never named.
@@ -4753,11 +4885,12 @@ class Engine(object):
         else:
             nt = max(self._ctx["receive_time"], self.node_time[op])
         e = {"obj": None, "type": dtype, "subject": subject, "result": dict(result), "pos": pos, "id": None,
-             "op": op, "nt": nt}
+             "op": op, "nt": nt, "pub": tuple(pos[:2])}
         if did is None:
             self.ar_dec[("implicit", dtype, subject, pos)] = e
             return
         e["obj"], e["id"] = self.decision_object(e, did), did
+        e["canon"] = c.canonical(e["obj"])
         self.ar_dec[did] = e
         self.ar_nodes[did] = nt
 
@@ -4816,17 +4949,31 @@ class Engine(object):
         # PROTOCOL §6.11: a conflict changes nothing; it is listed (diagnostics, not records).
         self.transport.append((ident, why))
 
+    def _answer(self, ident, status, reason=None):
+        """A recovery upload entry's answer (recovery_rules' `expected.answers`)."""
+        a = {"id": ident, "answer": status}
+        if reason is not None:
+            a["reason"] = reason
+        self.answers.append(a)
+
+    def _at_or_before_floor(self, pos):
+        """PROTOCOL §17.13: a receipt position or decision rank at or before the base's F."""
+        return self.base is not None and tuple(pos[:2]) <= tuple(self.base["at"])
+
     def _accept_recovered_fact(self, arrival):
         """PROTOCOL §6.11: a recovered fact. Known (the same receipt, an earlier one, or a known
         superseded one), a conflict (other content, or the ID of a decision), the
-        replacement of a later provisional receipt (PROTOCOL §6.11), or new."""
+        replacement of a later provisional receipt (PROTOCOL §6.11), or new. With a replay
+        base, the floor guard (PROTOCOL §17.13) refuses one that would add a receipt at or
+        before F (a) or change the receipts of a fact whose receipt is at or before F (b),
+        reading positions and outcomes only."""
         fact = arrival["fact"]
         rt, nt, edges = arrival["receive_time"], arrival["normalized_time"], arrival["edges"]
         for v, what in ((rt, "receive_time"), (nt, "normalized_time")):
             if not _is_plain_int(v) or abs(v) > c.MAX_SAFE_INTEGER:
                 raise RuleInputError("%s is not a safe integer" % what)
-        if not isinstance(edges, list) or not all(isinstance(e, str) for e in edges):
-            raise RuleInputError("edges must be an array of node IDs")
+        if edges is not None and (not isinstance(edges, list) or not all(isinstance(e, str) for e in edges)):
+            raise RuleInputError("edges must be an array of node IDs (or null: resolved by the replay)")
         if not isinstance(arrival["capabilities"], list) or not all(isinstance(x, str) for x in arrival["capabilities"]):
             raise RuleInputError("capabilities must be an array of strings")
         if not isinstance(fact, dict):
@@ -4838,6 +4985,7 @@ class Engine(object):
         h = c.content_hash(fact)
         if op in self.ar_dec:
             self._conflict(op, "conflict")
+            self._answer(op, "conflict")
             return
         pos, fixed = self._receipt(arrival, True, op)
         explicit = "receipt" in arrival
@@ -4845,13 +4993,23 @@ class Engine(object):
         if e is not None:
             if e["hash"] != h:
                 self._conflict(op, "conflict")
+                self._answer(op, "conflict")
                 return
             if pos[:3] == e["pos"] or pos[:3] in e["superseded"]:
                 self.transport.append((op, "known"))
+                self._answer(op, "known")
                 return
             if pos > e["pos"] + (_bkey(op),):
                 self._keep_later_receipt(e, op, arrival, pos, fixed, explicit)
                 return
+        if self._at_or_before_floor(pos) or (e is not None and self._at_or_before_floor(e["pos"])):
+            # Guard (a): a new receipt at or before F; guard (b): the replacement of the
+            # receipt of a fact whose receipt is at or before F. Nothing changes, and the
+            # entry is no evidence of a lost timeline.
+            self._answer(op, "before_floor", "floor")
+            return
+        if edges is None and fixed is not None and fixed["outcome"] == REJECTED:
+            raise RuleInputError("a recovered rejected fact's edges are its receipt's frontier")
         fixed = self._check_recovered_fact(arrival, fixed)
         if explicit:
             self._epoch_evidence(pos[0])
@@ -4860,17 +5018,27 @@ class Engine(object):
             # PROTOCOL §6.11: the original replaces the provisional receipt, which is kept.
             e["superseded"].add(e["pos"])
             e["pos"], e["outcome"], e["recovered"] = pos[:3], fixed, True
+            e["pub"] = (self.epoch, self.narrivals)  # published again by this commit
             e["values"] = copy.deepcopy((arrival.get("receipt") or {}).get("values"))
             if rejected and e["node"]:
+                # A node without effects, at the earliest normalized time of the receipts
+                # that admitted it, whatever their upload order.
                 e["node_only"] = True
+                self._earliest_admitting(e, op)
             else:
                 e["arrival"], e["node"] = self._strip_arrival(arrival), not rejected
                 e.pop("node_only", None)
             self.transport.append((op, "replaced"))
+            self._answer(op, "replaced")
         else:
-            e = self.ar_facts[op] = {"arrival": self._strip_arrival(arrival), "pos": pos[:3], "outcome": fixed,
+            e = self.ar_facts[op] = {"arrival": self._strip_arrival(arrival), "pos": pos[:3], "pub": (self.epoch, self.narrivals),
+                                     "outcome": fixed,
                                      "node": not rejected, "hash": h, "recovered": True, "superseded": set(),
-                                     "values": copy.deepcopy((arrival.get("receipt") or {}).get("values"))}
+                                     "values": copy.deepcopy((arrival.get("receipt") or {}).get("values")),
+                                     "type": fact.get("type"), "author_id": fact.get("author_id")}
+            self._answer(op, "joined")
+        if not rejected:
+            self._note_admitting(e, arrival)
         if e["node"]:
             if not e.get("node_only"):
                 self.ar_nodes[op] = nt
@@ -4885,35 +5053,68 @@ class Engine(object):
         is a rejection and this later one admitted the fact (a provisional acceptance
         after a restore): then it is kept as a superseded receipt and the fact is a node
         that contributes nothing, exactly as when the provisional receipt came first
-        and the original rejection replaced it (PROTOCOL §6.11)."""
-        if e["node"]:
+        and the original rejection replaced it (PROTOCOL §6.11). The node takes the
+        earliest normalized time of its admitting receipts, whatever their upload order.
+        Answered `known` either way (the archive holds the fact). The floor guard (b)
+        refuses one it would keep for a fact whose receipt is at or before F."""
+        if e["node"] and not e.get("node_only"):
             self.transport.append((op, "known"))
+            self._answer(op, "known")
             return
-        fixed = self._check_recovered_fact(arrival, fixed)
         if fixed is not None and fixed["outcome"] == REJECTED:
             self.transport.append((op, "known"))
+            self._answer(op, "known")
             return
+        if self._at_or_before_floor(e["pos"]) or self._at_or_before_floor(pos):
+            self._answer(op, "before_floor", "floor")
+            return
+        fixed = self._check_recovered_fact(arrival, fixed)
         if explicit:
             self._epoch_evidence(pos[0])
         e["superseded"].add(pos[:3])
-        e["arrival"], e["node"], e["node_only"] = self._strip_arrival(arrival), True, True
-        self.ar_nodes[op] = arrival["normalized_time"]
+        self._note_admitting(e, arrival)
+        if self._earliest_admitting(e, op):
+            self.dirty = True
+        e["node"], e["node_only"] = True, True
         self.ar_rejected.pop(op, None)
         self.transport.append((op, "joined"))
-        self.dirty = True
+        self._answer(op, "known")
+
+    def _note_admitting(self, e, arrival):
+        """Keeps the earliest admitting receipt of an archived fact (its normalized time and
+        edges; the body is the fact's), which a node without effects takes."""
+        a = e.get("admitting")
+        if a is None or arrival["normalized_time"] < a["normalized_time"]:
+            e["admitting"] = dict((k, copy.deepcopy(arrival[k]))
+                                  for k in ("receive_time", "normalized_time", "edges", "capabilities") if k in arrival)
+
+    def _earliest_admitting(self, e, op):
+        """A node without effects takes its earliest admitting receipt (PROTOCOL §6.11; the
+        server's ProvisionalTime). Returns whether its node changed."""
+        a = e["admitting"]
+        if e["node"] and e["arrival"]["normalized_time"] == a["normalized_time"] and e["arrival"]["edges"] == a["edges"]:
+            return False
+        arrival = dict(copy.deepcopy(a), fact=e["arrival"]["fact"])
+        e["arrival"] = arrival
+        self.ar_nodes[op] = a["normalized_time"]
+        return True
 
     def _check_recovered_fact(self, arrival, fixed):
         """The checks a recovered fact passes against the archive (the rebuild applies the
         rest): a rejected one's edges are known nodes and its normalized time its receive
         time; an admitted one's edges are its resolved frontier (or, before a dependency
-        that is not a node yet, known nodes) and its normalized time admission's. Returns
-        the receipt's outcome (an invalid envelope is a rejection)."""
+        that is not a node yet, known nodes) and its normalized time admission's. An
+        admitted one's `edges` may be null (recovery_rules): the replay resolves them when it
+        runs the fact, and its receipt's normalized time stands. Returns the receipt's
+        outcome (an invalid envelope is a rejection)."""
         fact = arrival["fact"]
         rt, nt, edges = arrival["receive_time"], arrival["normalized_time"], arrival["edges"]
         env_err = envelope_reason(fact)
         if env_err is not None and fixed is None:
             fixed = _outcome(REJECTED, env_err)
         if fixed is not None and fixed["outcome"] == REJECTED:
+            if edges is None:
+                raise RuleInputError("a recovered rejected fact's edges are its receipt's frontier")
             if sorted(set(edges), key=_bkey) != edges or not all(x in self.ar_nodes for x in edges):
                 raise RuleInputError("a recovered rejected fact's edges are its receipt's frontier of known nodes")
             if nt != rt:
@@ -4924,6 +5125,8 @@ class Engine(object):
         if fact["type"] not in OPERATION_CAPABILITY or fact["type_version"] != 1:
             raise RuleInputError("%s v%s is unknown: version_unsupported, never accepted"
                                  % (fact["type"], fact["type_version"]))
+        if edges is None:
+            return fixed
         frontier, complete = set(), True
         for d in fact["dependencies"]:
             if d in self.ar_nodes:
@@ -4965,15 +5168,25 @@ class Engine(object):
             raise RuleInputError("decision_id is not a UUID")
         if did in self.ar_facts:
             self._conflict(did, "conflict")
+            self._answer(did, "conflict")
             return
         if did in self.ar_dec:
-            if c.canonical(self.ar_dec[did]["obj"]) != c.canonical(obj):
+            if self.ar_dec[did]["canon"] != c.canonical(obj):
                 self._conflict(did, "conflict")
+                self._answer(did, "conflict")
             else:
                 self.transport.append((did, "known"))
+                self._answer(did, "known")
             return
         if obj["decision_type"] not in DECISION_TYPES or obj["decision_version"] != 1:
             raise RuleInputError("unknown decision %s v%s" % (obj["decision_type"], obj["decision_version"]))
+        for k in ("normalized_time", "epoch", "seq") + (("index",) if "index" in obj else ()):
+            if not _is_plain_int(obj[k]) or abs(obj[k]) > c.MAX_SAFE_INTEGER:
+                raise RuleInputError("%s is not a safe integer" % k)
+        why = self._refuses_decision(obj)
+        if why is not None:
+            self._answer(did, "before_floor", why)
+            return
         deps = obj["dependencies"]
         if (not isinstance(deps, list) or not all(isinstance(d, str) for d in deps)
                 or any(_bkey(a) >= _bkey(b) for a, b in zip(deps, deps[1:]))):
@@ -4981,9 +5194,6 @@ class Engine(object):
         for d in deps:
             if d not in self.ar_nodes:
                 raise RuleInputError("dependency %s is unknown: dependency_missing" % d)
-        for k in ("normalized_time", "epoch", "seq") + (("index",) if "index" in obj else ()):
-            if not _is_plain_int(obj[k]) or abs(obj[k]) > c.MAX_SAFE_INTEGER:
-                raise RuleInputError("%s is not a safe integer" % k)
         # No check of its normalized time against its dependencies': a dependency may
         # hold a receipt the decision's server never saw, at a later time (re-pushed live
         # on a restored timeline whose positions precede the original's: an undetected
@@ -4998,7 +5208,7 @@ class Engine(object):
         if t == IMPORT_EPISODE and _unmodelled_import(obj):
             raise RuleInputError("an imported statistics baseline is not modelled by this reference")
         if t == RESOLUTION:
-            if sf is None or not sf["node"] or sf["arrival"]["fact"]["type"] not in ("podcast.subscribe",
+            if sf is None or not sf["node"] or sf["type"] not in ("podcast.subscribe",
                                                                                      "podcast.register_preview"):
                 raise RuleInputError("a resolution's subject is an admitted subscribe or preview registration")
         elif t == ALIAS:
@@ -5019,9 +5229,10 @@ class Engine(object):
                 raise RuleInputError("an admission depends on what found the episode")
             pid = obj["result"]["proposal_id"]
             if pid is not None:
+                # The proposal's type and author are archive metadata: its body may be
+                # pruned (prune_bodies).
                 pf = self.ar_facts.get(pid)
-                f = pf["arrival"]["fact"] if pf is not None and pf["node"] else None
-                if f is None or f["type"] != PROPOSE or f["author_id"] != obj["result"]["source"]:
+                if pf is None or not pf["node"] or pf["type"] != PROPOSE or pf["author_id"] != obj["result"]["source"]:
                     raise RuleInputError("a device admission names an admitted proposal, by its source")
         elif t not in CATALOG_DECISIONS + IMPORT_DECISIONS + (LAYOUT,):
             if subj not in deps or ((sf is None or not sf["node"]) and subj not in self.ar_nodes):
@@ -5034,7 +5245,8 @@ class Engine(object):
                                    or not all(isinstance(x, dict) for x in supply)):
             raise RuleInputError("decisions must be an array of objects (and only without a chooser)")
         self._epoch_evidence(obj["epoch"])
-        self._archive_decision(obj)
+        self._archive_decision(obj, pub=(self.epoch, self.narrivals))
+        self._answer(did, "joined")
         self.dirty = True
         if t in UNIFIED_BY:
             self._ensure()
@@ -5078,7 +5290,7 @@ class Engine(object):
             resolved = set(e["subject"] for e in self.ar_dec.values() if e["type"] == RESOLUTION)
             pending = sorted((op for op, e in self.ar_facts.items()
                               if e["node"] and not e.get("node_only") and op not in resolved
-                              and e["arrival"]["fact"]["type"] in ("podcast.subscribe", "podcast.register_preview")),
+                              and e["type"] in ("podcast.subscribe", "podcast.register_preview")),
                              key=lambda op: self.ar_facts[op]["pos"] + (_bkey(op),))
             for op in pending:
                 parsed = parse_payload(self.ar_facts[op]["arrival"]["fact"], self.account_id)
@@ -5102,7 +5314,25 @@ class Engine(object):
         """Derived state from the archive (see above). A non-effective resolution that
         created or opened something still creates it (identity: never split, PROTOCOL §6.11), without
         its subscription's effect: in the effective resolution's own podcast, its
-        generation joins the effective one's; elsewhere a unification merge joins it."""
+        generation joins the effective one's; elsewhere a unification merge joins it. With a
+        replay base (PROTOCOL §17.13) the replay continues from it over the entries after F."""
+        if self.base is not None:
+            self._rebuild_from_base()
+            return
+        eff, extra = self._effective_resolutions()
+        inner = self._replay_engine(eff)
+        items = self._replay_items(inner, extra)
+        # PROTOCOL §17.13 readiness: an archived rejected fact is a ready dependency only once
+        # the walk has run it (reached its receipt), never earlier.
+        self._rebuild_ran = set()
+        waiting = []
+        self._walk(inner, items, waiting)
+        self._end_of_archive(inner, waiting)
+        self._adopt(inner)
+
+    def _effective_resolutions(self):
+        """Each registration's effective resolution (the smallest rank), and the
+        non-effective ones that created or opened something else."""
         groups = {}
         for e in self.ar_dec.values():
             if e["type"] == RESOLUTION:
@@ -5116,32 +5346,59 @@ class Engine(object):
                 if r["mode"] in ("created", "opened") and (r["podcast_id"], r.get("generation_id")) != (
                         eff[op]["podcast_id"], eff[op].get("generation_id")):
                     extra.append(o)
-        outcomes = dict((op, e["outcome"]) for op, e in self.ar_facts.items() if e["outcome"] is not None)
-        inner = Engine(self.account_id, self.namespace, fixed_resolutions=eff, replay=True, fixed_outcomes=outcomes,
-                       rebuild=True)
+        return eff, extra
+
+    def _outcomes(self):
+        return dict((op, e["outcome"]) for op, e in self.ar_facts.items() if e["outcome"] is not None)
+
+    def _replay_engine(self, eff):
+        return Engine(self.account_id, self.namespace, fixed_resolutions=eff, replay=True,
+                      fixed_outcomes=self._outcomes(), rebuild=True)
+
+    def _replay_items(self, inner, extra, after=None, through=None):
+        """The archive's entries as replay items in receipt order: with `after` only those
+        after it, with `through` only those at or before it ((epoch, seq) each). An entry
+        outside the range is never read beyond its position, type and ID. The occurrence
+        mappings a fact's own acceptance made are the fact's (inner.pre_admit)."""
+
+        def inside(pos):
+            return (after is None or tuple(pos[:2]) > tuple(after)) and (through is None or tuple(pos[:2]) <= tuple(through))
+
         items = []
         for op, e in self.ar_facts.items():
-            items.append((e["pos"] + (_bkey(op),), "fact", op))
+            if inside(e["pos"]):
+                items.append((e["pos"] + (_bkey(op),), "fact", op))
+        inner.pre_admit = {}
         for k, e in self.ar_dec.items():
             if e["type"] == RESOLUTION and e["id"] is not None:
                 # A recorded or recovered resolution is a causal node again (its effect comes
                 # from fixed_resolutions, at its registration).
-                items.append((e["pos"] + (_bkey(e["id"]),), "resolution", k))
+                if inside(e["pos"]):
+                    items.append((e["pos"] + (_bkey(e["id"]),), "resolution", k))
                 continue
             if e["type"] in SUBSCRIPTION_DECISIONS:
                 continue
-            deps = e["obj"]["dependencies"]
-            f = self.ar_facts.get(deps[0]) if len(deps) == 1 else None
-            if e["type"] == MAPPING and f is not None and f["pos"][:2] == e["pos"][:2] and f["node"]:
-                inner.pre_admit.setdefault(deps[0], []).append(e["obj"])
-                continue
-            items.append((e["pos"] + (_bkey(e["id"]),), "decision", k))
+            if e["type"] == MAPPING:
+                # Identity decisions keep their bodies (prune_bodies).
+                deps = e["obj"]["dependencies"]
+                f = self.ar_facts.get(deps[0]) if len(deps) == 1 else None
+                if f is not None and f["pos"][:2] == e["pos"][:2] and f["node"]:
+                    inner.pre_admit.setdefault(deps[0], []).append(e["obj"])
+                    continue
+            if inside(e["pos"]):
+                items.append((e["pos"] + (_bkey(e["id"]),), "decision", k))
         for objs in inner.pre_admit.values():
             objs.sort(key=lambda o: (o.get("index", self._BIG), _bkey(o["decision_id"])))
         for o in extra:
-            items.append((o["pos"] + (self._IMPLICIT if o["id"] is None else _bkey(o["id"]),), "identity", o))
+            if inside(o["pos"]):
+                items.append((o["pos"] + (self._IMPLICIT if o["id"] is None else _bkey(o["id"]),), "identity", o))
         items.sort(key=lambda x: x[0])
-        waiting = []
+        return items
+
+    def _walk(self, inner, items, waiting):
+        """The replay's walk (PROTOCOL §17.13): each item in turn, then every waiting entry
+        that is ready, rechecked after each run. `_walk_at` records the walk's position
+        when each entry ran."""
         for it in items:
             waiting.append(it)
             progress = True
@@ -5150,18 +5407,53 @@ class Engine(object):
                 for w in waiting:
                     if self._rebuild_ready(inner, w):
                         waiting.remove(w)
+                        self._walk_at[self._item_id(w)] = tuple(it[0][:2])
                         self._rebuild_run(inner, w)
                         progress = True
                         break
+
+    @staticmethod
+    def _item_id(item):
+        if item[1] == "identity":
+            o = item[2]
+            return o["id"] if o["id"] is not None else ("implicit", o["type"], o["subject"], o["pos"])
+        return item[2]
+
+    def _end_of_archive(self, inner, waiting):
+        self.joined_anyway = set()
         for w in waiting:
             # CHOICE: a fact whose prerequisites never arrived is joined anyway (a
             # subscription naming a podcast not known contributes nothing); a decision
-            # stays pending until what it names arrives.
+            # stays pending until what it names arrives. An admitted fact whose receipt
+            # replaced another, with a dependency (or previous fact) the archive does not
+            # hold, is held back (PROTOCOL §6.11: an original admitting receipt replaced a
+            # rejection without it): it takes no effect and is no node until the dependency
+            # arrives, whose push derives the account again. What depends on that fact is
+            # joined anyway, as the server's held-back index has it (an entry waiting on a
+            # held-back fact runs once that fact is joined).
             if w[1] == "fact":
+                self.joined_anyway.add(w[2])
+                if self._held_back(inner, w[2]):
+                    continue
                 self._rebuild_run(inner, w)
-        keep = ("ar_facts", "ar_dec", "ar_nodes", "ar_rejected", "outcomes", "live_values", "created", "transport",
-                "narrivals", "epoch", "high_water", "status_live", "status_logged", "stored", "fetch_pending", "_ctx", "archiving")
-        saved = dict((k, self.__dict__[k]) for k in keep)
+
+    def _held_back(self, inner, op):
+        e = self.ar_facts[op]
+        if not e["node"] or e.get("node_only") or not e["superseded"]:
+            return False
+        f = e["arrival"]["fact"]
+        deps = list(f["dependencies"])
+        if isinstance(f.get("previous_op_id"), str):
+            deps.append(f["previous_op_id"])
+        return any(d not in inner.prio and d not in self.ar_facts and d not in self.ar_dec for d in deps)
+
+    _OUTER = ("ar_facts", "ar_dec", "ar_nodes", "ar_rejected", "outcomes", "live_values", "created", "transport",
+              "narrivals", "epoch", "high_water", "status_live", "status_logged", "stored", "fetch_pending", "_ctx",
+              "archiving", "base", "backups", "answers", "commits", "floor_off", "floor_case", "_walk_at",
+              "joined_anyway")
+
+    def _adopt(self, inner):
+        saved = dict((k, self.__dict__[k]) for k in self._OUTER if k in self.__dict__)
         rids = self.refresh_ids
         self.__dict__.clear()
         self.__dict__.update(inner.__dict__)
@@ -5174,13 +5466,234 @@ class Engine(object):
         self.dirty = False
         self.pub_dirty = True
 
+    # -- PROTOCOL §17.13: the replay base at F (recovery_rules vectors) ---------------
+    #
+    # The base is the replay's state after every entry at or before F, before the end of
+    # the archive: the replay engine, the entries still waiting, the facts the walk has
+    # reached, the read set and the consumed marks. A derivation continues it over the
+    # entries after F; an advance continues it to F_new. Floor guards (a)-(c) refuse the
+    # joins that would change what it read.
+
+    def _rebuild_from_base(self):
+        b = self.base
+        eff, extra = self._effective_resolutions()
+        inner = copy.deepcopy(b["inner"])
+        inner.fixed_resolutions = eff
+        inner.fixed_outcomes = self._outcomes()
+        items = self._replay_items(inner, extra, after=b["at"])
+        self._rebuild_ran = set(b["ran"])
+        waiting = list(b["waiting"])
+        self._walk(inner, items, waiting)
+        self._end_of_archive(inner, waiting)
+        self._adopt(inner)
+
+    def _registration(self, op):
+        e = self.ar_facts.get(op)
+        return (e is not None and e["node"] and not e.get("node_only")
+                and e["type"] in ("podcast.subscribe", "podcast.register_preview"))
+
+    def _subject_group(self, dtype, subject):
+        return sorted((e for e in self.ar_dec.values() if e["type"] == dtype and e["subject"] == subject),
+                      key=self._ar_rank)
+
+    def _advance_once(self, b, target):
+        """One attempt of an advance from base b (None: the first build) to target. Returns
+        (the new base, the walk position of the earliest reader of a missing resolution
+        or alias that ran, or None)."""
+        eff, extra = self._effective_resolutions()
+        if b is None:
+            inner, ran, waiting, reads, consumed, after = self._replay_engine(eff), set(), [], {}, {}, None
+        else:
+            inner = copy.deepcopy(b["inner"])
+            inner.fixed_resolutions = eff
+            inner.fixed_outcomes = self._outcomes()
+            ran, waiting, after = set(b["ran"]), list(b["waiting"]), b["at"]
+            reads = dict((k, v) for k, v in b["reads"].items() if k[0] == "subject")
+            consumed = dict(b["consumed"])
+        carried = [w for w in waiting]
+        items = self._replay_items(inner, extra, after=after, through=target)
+        self._rebuild_ran = ran
+        self._walk(inner, items, waiting)
+        # The read set (PROTOCOL §17.13): what the entries this advance walked read beyond F.
+        hold = None
+        for it in carried + items:
+            if it[1] != "fact" or not self._registration(it[2]):
+                continue
+            op = it[2]
+            e = self.ar_facts[op]
+            did_run = op in self._rebuild_ran and it not in waiting
+            if not did_run and not (self._edges_ready(inner, e) and self._dependencies_ready(inner, e["arrival"]["fact"])):
+                continue  # waiting for its causal past: it has not read its resolution yet
+            res = self._subject_group(RESOLUTION, op)
+            subjects = [(RESOLUTION, op, res)]
+            if did_run and res and res[0]["result"]["mode"] == "created":
+                url = parse_payload(e["arrival"]["fact"], self.account_id)["feed_url"]
+                key = "alias:" + c.normalize_url(url)
+                subjects.append((ALIAS, key, self._subject_group(ALIAS, key)))
+            for dtype, subject, group in subjects:
+                if not group:
+                    if did_run:
+                        at = self._walk_at[op]
+                        hold = at if hold is None or at < hold else hold
+                    continue
+                d = group[0]
+                if tuple(d["pos"][:2]) <= tuple(target):
+                    continue
+                reads[("subject", dtype, subject, op)] = {"value": d["id"] or "*", "rank": self._ar_rank(d)}
+                deps = [d["op"]] if d["id"] is None else d["obj"]["dependencies"]
+                if did_run and op in deps:
+                    consumed[d["id"] or ("implicit", dtype, subject, d["pos"])] = tuple(d["pos"][:2])
+        for w in waiting:
+            for dep, value in self._waiting_reads(inner, w):
+                reads[("dep", dep, None, self._item_id(w))] = {"value": value}
+        reads = dict((k, v) for k, v in reads.items() if k[0] == "dep" or v["rank"][:2] > tuple(target))
+        consumed = dict((k, p) for k, p in consumed.items() if p > tuple(target))
+        nb = {"at": tuple(target), "inner": inner, "waiting": waiting, "ran": set(self._rebuild_ran), "reads": reads,
+              "consumed": consumed}
+        return nb, hold
+
+    def _edges_ready(self, inner, e):
+        return e["arrival"]["edges"] is None or all(x in inner.prio for x in e["arrival"]["edges"])
+
+    def _waiting_reads(self, inner, item):
+        """A waiting entry's `dep` rows: each dependency that is not ready, `absent` when the
+        archive does not hold it, else `not_reached`."""
+        if item[1] == "fact":
+            f = self.ar_facts[item[2]]["arrival"]["fact"]
+            deps = list(f.get("dependencies") or [])
+            if isinstance(f.get("previous_op_id"), str):
+                deps.append(f["previous_op_id"])
+        elif item[1] in ("decision", "resolution"):
+            deps = list(self.ar_dec[item[2]]["obj"]["dependencies"])
+        else:
+            return []
+        out = []
+        for d in sorted(set(deps), key=_bkey):
+            if d in inner.prio:
+                continue
+            de = self.ar_facts.get(d)
+            if (de is not None and not de["node"] and d in self._rebuild_ran
+                    and all(x in inner.prio for x in self.ar_rejected.get(d, ()))):
+                continue
+            held = de is not None or (d in self.ar_dec and self.ar_dec[d]["id"] is not None)
+            out.append((d, "not_reached" if held else "absent"))
+        return out
+
+    def _advance(self, floor):
+        """`{"advance": {"floor": [epoch, seq]}}`: the base moves to that commit, or to the
+        last commit before the earliest commit at which an entry ran reading that a
+        registration's resolution or alias does not exist (PROTOCOL §17.13, "Moving the base
+        forward", step 2)."""
+        if not (isinstance(floor, list) and len(floor) == 2 and all(_is_plain_int(x) for x in floor)):
+            raise RuleInputError("advance has a floor [epoch, seq]")
+        target = tuple(floor)
+        if target > (self.epoch, self.narrivals) or (target != (0, 0) and target not in self.commits):
+            raise RuleInputError("the floor %s is not a commit of the account's chain" % (target,))
+        b = self.base
+        if b is not None and target < b["at"]:
+            raise RuleInputError("F never moves back")
+        self._ensure()
+        saved_ran = getattr(self, "_rebuild_ran", set())
+        try:
+            while b is None or target > b["at"]:
+                nb, hold = self._advance_once(b, target)
+                if hold is None:
+                    self.base = nb
+                    return
+                before = [x for x in self.commits if x < hold]
+                target = max(before) if before else (0, 0)
+        finally:
+            self._rebuild_ran = saved_ran
+
+    def _refuses_decision(self, obj):
+        """Floor guards (a) and (c) for a decision the archive does not hold: "floor" for a
+        rank at or before F, "prefix_read" for one that would change a recorded subject
+        read (it ranks before the effective decision a prefix entry read). None: joined."""
+        if self.base is None:
+            return None
+        if (obj["epoch"], obj["seq"]) <= self.base["at"]:
+            return "floor"
+        rank = (obj["epoch"], obj["seq"], _bkey(obj["decision_id"]))
+        for k, r in self.base["reads"].items():
+            if k[0] == "subject" and k[1] == obj["decision_type"] and k[2] == obj["subject"] and rank < r["rank"]:
+                return "prefix_read"
+        return None
+
+    def _prune(self, through):
+        """`{"prune_bodies": {"through": [epoch, seq]}}`: every body published at or before
+        `through` (never beyond the base) is deleted, except those compaction keeps
+        (PROTOCOL §17.3): registrations, identity, subscription and podcast.moved decisions,
+        import manifests, and the entries the base still waits for. An entry is published by
+        the commit that archived it, or that replaced its receipt (a recovered one: after
+        its receipt position). A replay that reads one fails (PrunedBodyRead)."""
+        if not (isinstance(through, list) and len(through) == 2 and all(_is_plain_int(x) for x in through)):
+            raise RuleInputError("prune_bodies has through [epoch, seq]")
+        if self.floor_off:
+            return
+        if self.base is None or tuple(through) > self.base["at"]:
+            raise RuleInputError("bodies are pruned only at or before the base")
+        waiting = set(self._item_id(w) for w in self.base["waiting"])
+        for op, e in self.ar_facts.items():
+            if (e["pub"] <= tuple(through) and op not in waiting
+                    and e["type"] not in ("podcast.subscribe", "podcast.register_preview")):
+                e["arrival"]["fact"] = _Pruned(op)
+        for k, e in self.ar_dec.items():
+            if (e["id"] is not None and e["pub"] <= tuple(through) and k not in waiting
+                    and e["type"] not in IDENTITY_DECISIONS + SUBSCRIPTION_DECISIONS + (MOVED, IMPORT_MANIFEST)):
+                e["obj"] = _Pruned(k)
+
+    def _backup(self, name):
+        if not isinstance(name, str) or name in self.backups:
+            raise RuleInputError("a backup has a new name")
+        self.backups[name] = copy.deepcopy(dict((k, v) for k, v in self.__dict__.items()
+                                                if k not in ("backups", "answers")))
+
+    def _restore(self, name):
+        """The restore of a backup (PROTOCOL §11.3): the server takes the backup's whole state
+        (archive, derived state and replay base) at a new epoch above every epoch it used."""
+        if name not in self.backups:
+            raise RuleInputError("restore of an unknown backup %r" % (name,))
+        high = max(self.high_water, self.epoch)
+        backups, answers = self.backups, self.answers
+        snap = copy.deepcopy(backups[name])
+        self.__dict__.clear()
+        self.__dict__.update(snap)
+        self.backups, self.answers = backups, answers
+        self.epoch = self.high_water = max(high, self.high_water, self.epoch) + 1
+        self.pub_dirty = True
+
+    def floor_result(self):
+        """recovery_rules' outputs: every upload entry's answer, the archive, and the base."""
+        facts = {}
+        for op, e in self.ar_facts.items():
+            o = e["outcome"] if e["outcome"] is not None else self.outcomes.get(op)
+            facts[op] = {"position": list(e["pos"]), "outcome": o["outcome"] if o else None,
+                         "superseded": sorted(list(x) for x in e["superseded"])}
+        out = {"answers": copy.deepcopy(self.answers),
+               "archive": {"facts": facts, "decisions": sorted(k for k, e in self.ar_dec.items() if e["id"] is not None)}}
+        if self.base is not None:
+            b = self.base
+            reads = []
+            for k, v in b["reads"].items():
+                if k[0] == "dep":
+                    reads.append(["dep", k[1], k[3], v["value"]])
+                else:
+                    reads.append(["subject", k[1], k[2], k[3], "none" if v["value"] == "none" else "decision"])
+            out["base"] = {"at": list(b["at"]),
+                           "waiting": [self._item_id(w) for w in b["waiting"]],
+                           "reads": sorted(reads),
+                           "consumed": sorted(list(p) for p in b["consumed"].values())}
+        return out
+
     def _rebuild_ready(self, inner, item):
         kind = item[1]
         if kind == "fact":
             e = self.ar_facts[item[2]]
-            if not all(x in inner.prio for x in e["arrival"]["edges"]):
+            if not self._edges_ready(inner, e):
                 return False
             f = e["arrival"]["fact"]
+            if e["node"] and not self._dependencies_ready(inner, f):
+                return False
             if e["node"] and not e.get("node_only") and f["type"] in ("podcast.subscribe", "podcast.register_preview"):
                 r = inner.fixed_resolutions.get(item[2])
                 if r is not None and r["mode"] != "created":
@@ -5211,8 +5724,29 @@ class Engine(object):
                 return False
         return True
 
+    def _dependencies_ready(self, inner, f):
+        """PROTOCOL §17.13 readiness: every dependency of an admitted fact (its `dependencies`
+        together with its `previous_op_id`, also when the first omits the second) is a derived
+        node, or an archived rejected fact the walk has reached (run, holding its chain
+        position) whose frontier is derived. An absent dependency, or an admitted one not
+        derived yet, is not ready."""
+        deps = list(f.get("dependencies") or [])
+        if isinstance(f.get("previous_op_id"), str):
+            deps.append(f["previous_op_id"])
+        for d in deps:
+            if d in inner.prio:
+                continue
+            de = self.ar_facts.get(d)
+            if de is None or de["node"] or d not in self._rebuild_ran:
+                return False
+            if not all(x in inner.prio for x in self.ar_rejected.get(d, ())):
+                return False
+        return True
+
     def _rebuild_run(self, inner, item):
         kind = item[1]
+        if kind == "fact":
+            self._rebuild_ran.add(item[2])
         if kind == "resolution":
             obj = self.ar_dec[item[2]]["obj"]
             inner._insert_node(obj["decision_id"], obj["normalized_time"], obj["dependencies"], frontier=False)
@@ -7871,8 +8405,10 @@ class Engine(object):
         return out
 
 
-def run_case(case, fixed_resolutions=None, fixed_aliases=None, fixed_episodes=None):
-    """Runs a `rules` case's arrivals; returns {resolutions, outcomes, decisions, records}."""
+def run_case(case, fixed_resolutions=None, fixed_aliases=None, fixed_episodes=None, floor_off=False):
+    """Runs a `rules` case's arrivals; returns {resolutions, outcomes, decisions, records}, and for
+    a recovery_rules case (one with backups, restores, advances or prunes) its answers, archive
+    and base (floor_result). With `floor_off`, advances and prunes are ignored (the twin)."""
     if not isinstance(case, dict):
         raise RuleInputError("case is not an object")
     for k in ("account_id", "namespace", "arrivals"):
@@ -7881,6 +8417,10 @@ def run_case(case, fixed_resolutions=None, fixed_aliases=None, fixed_episodes=No
     if not isinstance(case["arrivals"], list):
         raise RuleInputError("arrivals is not an array")
     eng = Engine(case["account_id"], case["namespace"], fixed_resolutions, fixed_aliases, fixed_episodes)
+    eng.floor_off = floor_off
     for a in case["arrivals"]:
         eng.accept(a)
-    return eng.result()
+    out = eng.result()
+    if eng.floor_case:
+        out.update(eng.floor_result())
+    return out

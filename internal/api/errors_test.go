@@ -8,8 +8,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-
-	"github.com/NotTennaPod/NotTennaPod-Server/internal/auth"
 )
 
 func TestMissingUnknownOrMisusedCredentialsAre401(t *testing.T) {
@@ -19,7 +17,7 @@ func TestMissingUnknownOrMisusedCredentialsAre401(t *testing.T) {
 	e.createAccount(admin, "alice", "alice-password-1", false)
 	tok := e.token("alice", "alice-password-1", newID(), newID())
 	s := e.session("alice", "alice-password-1")
-	unknown, _ := auth.NewCredential()
+	unknown, _ := earlierCredential()
 	for name, o := range map[string]opt{
 		"none":                 func(*http.Request) {},
 		"malformed bearer":     bearer("abc"),

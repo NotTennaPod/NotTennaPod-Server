@@ -129,9 +129,14 @@ func aliceEnv(t *testing.T) (*env, string) {
 func signedInProfile(t *testing.T, e *env) (j *cookieJar, session, install, nonce string) {
 	t.Helper()
 	j = newJar()
-	session = issued(t, j.apply(e.webSignIn("alice", "alice-password-1").must(http.StatusOK))).Value
+	issued(t, j.apply(e.webSignIn("alice", "alice-password-1").must(http.StatusOK)))
 	install, nonce = newID(), newID()
-	e.do(http.MethodPost, "/v1/installations", registration(install, nonce), j.opt()).must(http.StatusOK)
+	// The registration's answer gives the browser its bound session in
+	// place of the unbound one (PROTOCOL §17.15).
+	session = issued(t, j.apply(e.do(http.MethodPost, "/v1/installations", registration(install, nonce), j.opt(), asSent()).must(http.StatusOK))).Value
+	if !j.holdsOnly(session) {
+		t.Fatalf("after registering, the browser holds %v", j.sessions())
+	}
 	return j, session, install, nonce
 }
 
@@ -234,8 +239,8 @@ func TestSuccessorAnswerAfterSignOutAndTheWayBack(t *testing.T) {
 		t.Fatal("the cancelled successor's cookie was not cleared")
 	}
 
-	r2 := issued(t, j.apply(e.webSignIn("alice", "alice-password-1").must(http.StatusOK))).Value
-	e.do(http.MethodPost, "/v1/installations", registration(x, nonce), j.opt()).must(http.StatusOK)
+	issued(t, j.apply(e.webSignIn("alice", "alice-password-1").must(http.StatusOK)))
+	r2 := issued(t, j.apply(e.do(http.MethodPost, "/v1/installations", registration(x, nonce), j.opt(), asSent()).must(http.StatusOK))).Value
 	e.list(j.opt()).expect(http.StatusConflict, "installation_superseded")
 	next := issued(t, j.apply(e.do(http.MethodPost, "/v1/installations/successor", successorBody(y, nonce), j.opt()).must(http.StatusOK))).Value
 	for i := range 2 {
@@ -471,7 +476,7 @@ func TestRecoveryBindAfterTheSuccessorsSessionExpired(t *testing.T) {
 	}
 
 	issued(t, j.apply(e.webSignIn("alice", "alice-password-1").must(http.StatusOK)))
-	j.apply(e.do(http.MethodPost, "/v1/installations", registration(x, nonce), j.opt()).must(http.StatusOK))
+	j.apply(e.do(http.MethodPost, "/v1/installations", registration(x, nonce), j.opt(), asSent()).must(http.StatusOK))
 	if e.count(`SELECT COUNT(*) FROM installations WHERE install_id = ? AND pending_predecessor = ?`, y, x) != 1 {
 		t.Error("the bind did not arm the successor's retirement of the old installation")
 	}

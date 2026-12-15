@@ -5,10 +5,12 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -18,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/backupsched"
@@ -123,6 +126,13 @@ type viewMeta struct {
 	// key: an equivalent request reuses the view.
 	Mode        string `json:"mode,omitempty"`
 	FieldGroups string `json:"field_groups,omitempty"`
+	Variant     string `json:"variant,omitempty"`
+	// StampTime is the time of the stamp a state snapshot's floor carries
+	// (0: none), issued at the view's head.
+	StampTime int64 `json:"stamp_time,omitempty"`
+	// Delta is a state snapshot's form (nil for any other view): every
+	// page says it (PROTOCOL §17.11).
+	Delta *bool `json:"delta,omitempty"`
 }
 
 // fieldGroupsKey is a request's field groups, sorted, as the view key holds them.
@@ -218,7 +228,7 @@ func (v *ViewRegistry) findLocked(req SnapshotRequest, head storage.Head) string
 	digest := hex.EncodeToString(head.Digest)
 	groups := fieldGroupsKey(req.FieldGroups)
 	for id, m := range v.views {
-		if m.AccountID == req.AccountID && m.InstallID == req.InstallID && m.Mode == req.Mode && m.FieldGroups == groups &&
+		if m.AccountID == req.AccountID && m.InstallID == req.InstallID && m.Mode == req.Mode && m.FieldGroups == groups && m.Variant == req.variant() &&
 			m.LogID == head.LogID && m.Epoch == head.Epoch && m.HeadSeq == head.Seq && m.HeadDigest == digest && !v.building[id] {
 			_, metaPath := v.paths(id)
 			if v.now().Sub(modTime(metaPath)) <= ViewLifetime {
@@ -243,6 +253,10 @@ type viewBuild struct {
 	done    chan struct{}
 	id      string
 	err     error
+	// written and total are the build's progress: the items written and
+	// how many it expects (0: not known yet).
+	written, total atomic.Int64
+	ended          time.Time // when it ended (v.mu)
 }
 
 // SetViewWaitForTest sets how long a snapshot request waits for its view
@@ -257,14 +271,22 @@ func (v *ViewRegistry) SetViewWaitForTest(d time.Duration, f func()) {
 // answered; end the context they run in first.
 func (v *ViewRegistry) Wait() { v.builders.Wait() }
 
-// coalesce returns the view equivalent requests at head share: one already
-// published, the one being built, or a new one build makes. A build runs in
-// ctx, which its client leaving does not end, to its end: a request whose
-// view is not ready within ViewWait answers server_busy with retry_after,
-// and its repeat is served from the published view (PROTOCOL §6.7).
-func (v *ViewRegistry) coalesce(ctx context.Context, req SnapshotRequest, head storage.Head, build func() (string, error)) (string, error) {
-	key := strings.Join([]string{req.AccountID, req.InstallID, req.Mode, fieldGroupsKey(req.FieldGroups), head.LogID,
-		strconv.FormatInt(head.Epoch, 10), strconv.FormatInt(head.Seq, 10), hex.EncodeToString(head.Digest)}, "\x00")
+// coalesce returns the view equivalent requests share: one already
+// published at head, or the result of the request's job, which build makes
+// when none is running. The job is keyed as PROTOCOL §17.11 keys it (the
+// installation, mode, field groups, since and keys, in the library's
+// lineage), not by the head, so a repeat joins the running build even
+// after commits moved the head. A build runs in ctx, which its client
+// leaving does not end, to its end. A protocol-2 request whose job is still
+// running after 250 ms answers with its progress (errBuilding); a protocol-1
+// request waits for it up to ViewWait and then answers server_busy with
+// retry_after, which protocol-1 clients repeat (§6.7). The job's result, a
+// view or the error that ended it, goes to the first request that finds
+// it finished; one nobody comes back for is dropped after
+// SupersededViewIdle.
+func (v *ViewRegistry) coalesce(ctx context.Context, req SnapshotRequest, head storage.Head, build func(*viewBuild) (string, error)) (string, error) {
+	key := strings.Join([]string{req.AccountID, req.InstallID, req.Mode, fieldGroupsKey(req.FieldGroups), req.variant(), head.LogID,
+		strconv.FormatInt(head.Epoch, 10)}, "\x00")
 	v.mu.Lock()
 	if id := v.findLocked(req, head); id != "" {
 		v.mu.Unlock()
@@ -275,6 +297,10 @@ func (v *ViewRegistry) coalesce(ctx context.Context, req SnapshotRequest, head s
 		wait = ViewWait
 	}
 	b := v.builds[key]
+	if b != nil && !b.ended.IsZero() && v.now().Sub(b.ended) > SupersededViewIdle {
+		delete(v.builds, key)
+		b = nil
+	}
 	if b == nil {
 		b = &viewBuild{started: time.Now(), done: make(chan struct{})}
 		v.builds[key] = b
@@ -285,26 +311,50 @@ func (v *ViewRegistry) coalesce(ctx context.Context, req SnapshotRequest, head s
 			if before != nil {
 				before()
 			}
-			id, err := build()
+			id, err := build(b)
+			if err != nil && ctx.Err() == nil {
+				slog.Warn("sync: a snapshot's view was not built; its next request is answered with the error", "account", req.AccountID,
+					"install_id", req.InstallID, "mode", req.Mode, "error", err)
+			}
 			v.mu.Lock()
-			b.id, b.err = id, err
-			delete(v.builds, key)
+			b.id, b.err, b.ended = id, err, v.now()
 			v.mu.Unlock()
 			close(b.done)
 		}()
 	}
 	v.mu.Unlock()
+	// Give a small library a chance to finish without a two-second retry.
+	if req.Protocol >= Version2 {
+		wait = 250 * time.Millisecond
+	}
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
 	case <-b.done:
+		v.mu.Lock()
+		if v.builds[key] == b {
+			delete(v.builds, key)
+		}
+		v.mu.Unlock()
 		return b.id, b.err
 	case <-timer.C:
+		if req.Protocol >= Version2 {
+			return "", &errBuilding{Building{Done: b.written.Load(), Total: b.total.Load(), RetryAfter: buildingRetry}}
+		}
 		return "", busyFor(time.Since(b.started), "This server is still preparing this snapshot; ask again shortly.")
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
 }
+
+// buildingRetry is how long a protocol-2 client waits before it repeats a
+// snapshot request whose view is being built.
+const buildingRetry = 2 * time.Second
+
+// errBuilding is a view still being built for a protocol-2 request.
+type errBuilding struct{ Building }
+
+func (e *errBuilding) Error() string { return "protocol: the snapshot's view is being built" }
 
 // checkSpace refuses a new view (server_busy) unless the views' disk keeps
 // the backups' headroom free.
@@ -344,9 +394,39 @@ type SnapshotRequest struct {
 	// in every read that builds or serves a view, of every mode (nil: none).
 	Authorize     Authorize
 	AuthorizeRead AuthorizeRead
+	// Protocol 2 (PROTOCOL §17.11): the request's version, a state
+	// snapshot's since and the keys the device lists, and the stamp an
+	// upgrade presents (§17.9).
+	Protocol  int
+	Since     *Since
+	Keys      []storage.RecordKey
+	SyncStamp map[string]any
+	// Chain is a protocol-2 recovery snapshot's chain: the commits the
+	// device holds, its cursor first (PROTOCOL §17.14, "The fork").
+	Chain []ChainCommit
 }
 
-// SnapshotResponse is one snapshot page.
+// variant is what besides its mode and field groups makes a request's view
+// its own: a state snapshot's since and listed keys.
+func (r SnapshotRequest) variant() string {
+	if r.Since == nil && len(r.Keys) == 0 {
+		return ""
+	}
+	h := sha256.New()
+	h.Write([]byte(r.Since.key()))
+	for _, k := range r.Keys {
+		h.Write([]byte("\x00" + k.Entity + "\x00" + k.EntityID + "\x00" + k.FieldGroup))
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// Building answers a protocol-2 snapshot request whose view is still being
+// materialized (PROTOCOL §17.11): 202 with its progress; the same request
+// repeated after RetryAfter gets the first page once the view is ready.
+type Building struct {
+	Done, Total int64
+	RetryAfter  time.Duration
+}
 type SnapshotResponse struct {
 	Head             string         `json:"head"`
 	HasMore          bool           `json:"has_more"`
@@ -359,6 +439,18 @@ type SnapshotResponse struct {
 	// epoch and the device catches up by pulls.
 	Prefix bool   `json:"prefix,omitempty"`
 	Cursor string `json:"cursor,omitempty"`
+	// Fork is a protocol-2 prefix answer's fork (instead of Cursor): the
+	// device catches up with a delta state snapshot from it. NoPrefix is
+	// protocol 2's {prefix: false, head}: a full state snapshot follows
+	// (PROTOCOL §17.14).
+	Fork     map[string]any `json:"-"`
+	NoPrefix bool           `json:"-"`
+	// Building is set instead of a page while a protocol-2 request's view
+	// is materialized.
+	Building *Building `json:"-"`
+	// Delta is a state snapshot page's form: true for a delta, false for a
+	// full snapshot (nil for other modes).
+	Delta *bool `json:"-"`
 }
 
 // Snapshot serves one page of a durable snapshot view (PROTOCOL §6.4).
@@ -376,13 +468,22 @@ func (s *Service) Snapshot(ctx context.Context, req SnapshotRequest) (*SnapshotR
 		// A first request for one item (a phone opening its recovery) or
 		// without a cursor (a browser, which recovers from its journal) only
 		// opens it: no view is built for an answer that is not used. Its
-		// next page builds the view when asked (PROTOCOL §6.11).
+		// next page builds the view when asked (PROTOCOL §6.11). In protocol
+		// 2 the answer says a full state snapshot follows (§17.14).
+		if limit == 1 && req.Protocol >= Version2 {
+			return s.recoveryNoPrefix(ctx, req)
+		}
 		if limit == 1 || req.Cursor == nil {
 			return s.recoveryOpened(ctx, keys[0], req)
 		}
 	}
 	if req.Page == "" {
 		viewID, err = s.view(ctx, req)
+		var building *errBuilding
+		if errors.As(err, &building) {
+			s.noteSnapshot(ctx, req, nil)
+			return &SnapshotResponse{Building: &building.Building}, nil
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -402,7 +503,12 @@ func (s *Service) Snapshot(ctx context.Context, req SnapshotRequest) (*SnapshotR
 		}
 		if viewID == "" && req.Mode == "recovery" {
 			// The page after a recovery's opening answer: the view starts now.
-			if viewID, err = s.view(ctx, req); err != nil {
+			viewID, err = s.view(ctx, req)
+			var building *errBuilding
+			if errors.As(err, &building) {
+				return &SnapshotResponse{Building: &building.Building}, nil
+			}
+			if err != nil {
 				return nil, err
 			}
 			index, part = 0, 0
@@ -411,7 +517,9 @@ func (s *Service) Snapshot(ctx context.Context, req SnapshotRequest) (*SnapshotR
 	if limit <= 0 || limit > DefaultPageCommits {
 		limit = DefaultPageCommits
 	}
-	return s.Views.page(keys[0], req, viewID, index, part, limit, func(m viewMeta) (int64, error) {
+	var served viewMeta
+	resp, err := s.Views.page(keys[0], req, viewID, index, part, limit, func(m viewMeta) (int64, error) {
+		served = m
 		// A view of a lineage that is no longer current is expired; the
 		// watermark is the installation's at the view's head.
 		var watermark int64
@@ -439,6 +547,39 @@ func (s *Service) Snapshot(ctx context.Context, req SnapshotRequest) (*SnapshotR
 		})
 		return watermark, err
 	})
+	if err != nil {
+		return nil, err
+	}
+	// The last page delivers the state snapshot's stamp (PROTOCOL §17.8).
+	var issued *storage.IssuedStamp
+	if !resp.HasMore && served.StampTime > 0 {
+		issued = &storage.IssuedStamp{LogID: served.LogID, Epoch: served.Epoch, Seq: served.HeadSeq, Time: served.StampTime}
+	}
+	s.noteSnapshot(ctx, req, issued)
+	return resp, nil
+}
+
+// noteSnapshot writes a snapshot request's stamp bookkeeping: an upgrade
+// names its cursor, and the last page of a state snapshot was issued its
+// stamp.
+func (s *Service) noteSnapshot(ctx context.Context, req SnapshotRequest, issued *storage.IssuedStamp) {
+	var presented *contract.Cursor
+	if req.Mode == "upgrade" {
+		presented = req.Cursor
+	}
+	if presented == nil && issued == nil {
+		return
+	}
+	var n *storage.SyncNote
+	if err := s.Store.Read(ctx, func(r *storage.ReadTx) error {
+		var err error
+		n, err = syncNote(r.Account(req.AccountID), req.InstallID, presented, issued)
+		return err
+	}); err != nil {
+		slog.Warn("sync: a snapshot's stamp bookkeeping was not read", "account", req.AccountID, "install_id", req.InstallID, "error", err)
+		return
+	}
+	s.noteSync(ctx, req.AccountID, req.InstallID, n)
 }
 
 // recoveryOpened answers a recovery snapshot request that only opens its
@@ -471,6 +612,25 @@ func (s *Service) recoveryOpened(ctx context.Context, key storage.ReceiptKey, re
 		return nil, err
 	}
 	return &SnapshotResponse{Head: cursor, HasMore: true, Next: next, InstallWatermark: watermark, Items: []any{}}, nil
+}
+
+// recoveryNoPrefix answers a protocol-2 recovery snapshot whose device
+// lists no commit of the current chain at or after F: {prefix: false,
+// head}, without building any view (PROTOCOL §17.14).
+func (s *Service) recoveryNoPrefix(ctx context.Context, req SnapshotRequest) (*SnapshotResponse, error) {
+	var head storage.Head
+	if err := s.Store.Read(ctx, func(r *storage.ReadTx) error {
+		if err := authorizedRead(r, req); err != nil {
+			return err
+		}
+		var err error
+		head, err = r.Account(req.AccountID).Head()
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	cursor, err := contract.Cursor{LogID: head.LogID, Epoch: head.Epoch, Seq: head.Seq, Digest: head.Digest}.Encode()
+	return &SnapshotResponse{NoPrefix: true, Head: cursor}, err
 }
 
 // authorizedRead runs a snapshot's authorization in a read transaction
@@ -518,14 +678,15 @@ func (s *Service) view(ctx context.Context, req SnapshotRequest) (string, error)
 			return err
 		}
 		acct := r.Account(req.AccountID)
-		if req.Mode == "upgrade" {
-			consumed, err := acct.ConsumedSeq(req.InstallID)
-			if err != nil {
+		// A recovering device's catch-up waits for its derivation, and
+		// starts no view meanwhile (PROTOCOL §17.11).
+		if req.Protocol >= Version2 && req.Mode != "recovery" {
+			if err := s.catchUpBusy(acct, req.AccountID, req.InstallID); err != nil {
 				return err
 			}
-			if err := checkLineage(acct, *req.Cursor, req.AckedInstallSeq, consumed); err != nil {
-				return err
-			}
+		}
+		if err := s.checkUpgrade(acct, req); err != nil {
+			return err
 		}
 		var err error
 		head, err = acct.Head()
@@ -540,12 +701,38 @@ func (s *Service) view(ctx context.Context, req SnapshotRequest) (string, error)
 	if err := s.Views.checkSpace(); err != nil {
 		return "", err
 	}
-	return s.Views.coalesce(ctx, req, head, func() (string, error) { return s.buildView(ctx, req) })
+	return s.Views.coalesce(ctx, req, head, func(b *viewBuild) (string, error) { return s.buildView(ctx, req, b) })
+}
+
+// checkUpgrade checks an upgrade snapshot's cursor: a checked request
+// (PROTOCOL §17.9).
+func (s *Service) checkUpgrade(acct *storage.AccountReader, req SnapshotRequest) error {
+	if req.Mode != "upgrade" {
+		return nil
+	}
+	consumed, err := acct.ConsumedSeq(req.InstallID)
+	if err != nil {
+		return err
+	}
+	keys, err := s.Store.ReceiptKeys(context.Background())
+	if err != nil {
+		return err
+	}
+	err = checkCursor(acct, cursorCheck{keys: keys, accountID: req.AccountID, installID: req.InstallID, cursor: *req.Cursor,
+		acked: req.AckedInstallSeq, consumed: consumed, history: CheckedRequest, stamp: req.SyncStamp, now: s.Now().UnixMilli()})
+	return libraryError(err, req.Protocol, acct)
 }
 
 // buildView materializes the account's snapshot at its current head from one
-// read transaction into a published view and returns its ID.
-func (s *Service) buildView(ctx context.Context, req SnapshotRequest) (string, error) {
+// read transaction into a published view and returns its ID, noting its
+// progress on b: a state snapshot (PROTOCOL §17.11) for a state request
+// and for every snapshot of a compacted account, otherwise the archive
+// (§6.7).
+func (s *Service) buildView(ctx context.Context, req SnapshotRequest, b *viewBuild) (string, error) {
+	keys, err := s.Store.ReceiptKeys(ctx)
+	if err != nil || len(keys) == 0 {
+		return "", fmt.Errorf("protocol: no receipt key: %v", err)
+	}
 	var u [16]byte
 	if _, err := rand.Read(u[:]); err != nil {
 		return "", err
@@ -568,7 +755,7 @@ func (s *Service) buildView(ctx context.Context, req SnapshotRequest) (string, e
 	defer os.Remove(tmp) // no-op once renamed
 	w := bufio.NewWriterSize(file, 1<<20)
 	meta := viewMeta{AccountID: req.AccountID, InstallID: req.InstallID, CreatedAt: s.Now().UnixMilli(), Mode: req.Mode,
-		FieldGroups: fieldGroupsKey(req.FieldGroups)}
+		FieldGroups: fieldGroupsKey(req.FieldGroups), Variant: req.variant()}
 	digest := contract.GenesisDigest
 	var count, written, checked int64
 	emit := func(item map[string]any) error {
@@ -580,6 +767,7 @@ func (s *Service) buildView(ctx context.Context, req SnapshotRequest) (string, e
 			return err
 		}
 		count++
+		b.written.Add(1)
 		if _, err := w.Write(c); err != nil {
 			return err
 		}
@@ -602,20 +790,33 @@ func (s *Service) buildView(ctx context.Context, req SnapshotRequest) (string, e
 			return err
 		}
 		acct := r.Account(req.AccountID)
-		if req.Mode == "upgrade" {
-			consumed, err := acct.ConsumedSeq(req.InstallID)
-			if err != nil {
-				return err
-			}
-			if err := checkLineage(acct, *req.Cursor, req.AckedInstallSeq, consumed); err != nil {
-				return err
-			}
+		if err := s.checkUpgrade(acct, req); err != nil {
+			return err
 		}
 		head, err := acct.Head()
 		if err != nil {
 			return err
 		}
 		meta.LogID, meta.Epoch, meta.HeadSeq, meta.HeadDigest = head.LogID, head.Epoch, head.Seq, hex.EncodeToString(head.Digest)
+		_, compacted, err := acct.CompactionState()
+		if err != nil {
+			return err
+		}
+		if req.Mode == "state" || compacted && (req.Mode == "attach" || req.Mode == "upgrade") {
+			st, err := stateFor(acct, keys[0], req, head, s.Now().UnixMilli())
+			if err != nil {
+				return err
+			}
+			meta.StampTime, meta.Delta = st.issued.Time, &st.delta
+			if !st.delta {
+				n, err := acct.RecordCount()
+				if err != nil {
+					return err
+				}
+				b.total.Store(n)
+			}
+			return emitState(accountState{acct}, st, emit)
+		}
 		// The archive in causal order: storage keeps every node's place in
 		// it as its rank.
 		order, err := acct.RankedNodes()
@@ -823,7 +1024,7 @@ func (v *ViewRegistry) page(key storage.ReceiptKey, req SnapshotRequest, id stri
 	if err != nil {
 		return nil, err
 	}
-	resp := &SnapshotResponse{Head: head, InstallWatermark: watermark, Items: []any{}}
+	resp := &SnapshotResponse{Head: head, InstallWatermark: watermark, Items: []any{}, Delta: meta.Delta}
 	f, err := os.Open(data)
 	if err != nil {
 		return nil, errViewExpired

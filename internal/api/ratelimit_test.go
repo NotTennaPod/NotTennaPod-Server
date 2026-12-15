@@ -155,8 +155,9 @@ func TestNonLoopbackPeersAreCountedPerIP(t *testing.T) {
 
 // Unknown and known usernames cost the same Argon2id verification and get the
 // same answer (median within 20%, real parameters). Timing on a shared
-// machine is noisy, so up to three rounds of five samples each are taken; a real
-// difference (an unknown username skipping Argon2id) fails every round.
+// machine is noisy, so up to three rounds of five samples each are taken. A real
+// difference (an unknown username skipping Argon2id) makes the same side slower
+// in every round; noise changes sides.
 func TestUnknownAndKnownUsernamesAreIndistinguishable(t *testing.T) {
 	e := newEnv(t, withHasher(auth.NewHasher(auth.DefaultParams)))
 	admin, _ := e.setupAdmin("root", "root-password-1")
@@ -178,6 +179,7 @@ func TestUnknownAndKnownUsernamesAreIndistinguishable(t *testing.T) {
 	}
 	median := func(d []time.Duration) time.Duration { s := slices.Clone(d); slices.Sort(s); return s[len(s)/2] }
 	var rounds []string
+	slower := ""
 	for range 3 {
 		var known, unknown []time.Duration
 		for i := range 5 { // five failures each: within the rate limit
@@ -191,13 +193,18 @@ func TestUnknownAndKnownUsernamesAreIndistinguishable(t *testing.T) {
 		}
 		mk, mu := median(known), median(unknown)
 		t.Logf("median known %v, unknown %v", mk, mu)
-		if lo, hi := min(mk, mu), max(mk, mu); float64(hi-lo) <= 0.2*float64(lo) {
+		side := "known"
+		if mu > mk {
+			side = "unknown"
+		}
+		if lo, hi := min(mk, mu), max(mk, mu); float64(hi-lo) <= 0.2*float64(lo) || (slower != "" && side != slower) {
 			return
 		}
+		slower = side
 		rounds = append(rounds, fmt.Sprintf("known %v / unknown %v", mk, mu))
 		e.clock.Advance(16 * time.Minute) // the failures expire before the next round
 	}
-	t.Errorf("known and unknown username medians differ by more than 20%% in every round: %v", rounds)
+	t.Errorf("%s usernames were more than 20%% slower in every round: %v", slower, rounds)
 }
 
 // Argon2id runs at most two at a time with a small queue; the excess gets 503

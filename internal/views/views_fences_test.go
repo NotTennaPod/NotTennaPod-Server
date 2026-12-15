@@ -28,10 +28,11 @@ func variant(lib *views.Library, f func(v *views.Version, h *storage.Head)) *vie
 	return &views.Library{Head: h, V: &v}
 }
 
-// A delayed request of an older identity (an earlier epoch or generation of
-// the same log) or of another log neither registers a view nor expires the
-// newest one's; observations are ordered within a log, whatever order they
-// arrive in.
+// A delayed request of an older identity (an earlier epoch or generation,
+// of the same log or of the one a Replace replaced) or of another log at
+// the same (epoch, generation) neither registers a view nor expires the
+// newest one's; observations are ordered by (epoch, generation), whatever
+// order they arrive in.
 func TestRegistryIdentityIsMonotone(t *testing.T) {
 	s := openShaped(t, "i", repeatShape(2, viewstest.Shape{Episodes: 6, Queued: 1}))
 	lib, _ := libOf(t, s)
@@ -44,6 +45,15 @@ func TestRegistryIdentityIsMonotone(t *testing.T) {
 		{"a later epoch", variant(lib, func(_ *views.Version, h *storage.Head) { h.Epoch++ })},
 		{"a later generation", variant(lib, func(v *views.Version, _ *storage.Head) { v.Clock.Generation++ })},
 		{"a later epoch at a lower generation", variant(lib, func(v *views.Version, h *storage.Head) { h.Epoch++; v.Clock.Generation-- })},
+		{"another log at a later generation (a Replace)", variant(lib, func(v *views.Version, h *storage.Head) {
+			h.LogID = "another log"
+			v.Clock.Generation++
+		})},
+		{"another log at a later epoch", variant(lib, func(v *views.Version, h *storage.Head) {
+			h.LogID = "another log"
+			h.Epoch++
+			v.Clock.Generation--
+		})},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			for _, delayed := range []string{"Put", "Observe"} {
@@ -73,18 +83,14 @@ func TestRegistryIdentityIsMonotone(t *testing.T) {
 			}
 		})
 	}
-	// Another log: not ordered against the newest, so neither newer nor
-	// accepted.
+	// Another log at the same (epoch, generation): not ordered against the
+	// newest, so neither newer nor accepted.
 	reg, _ := newRegistry(t)
 	id, err := reg.Put(a, 0, lib, "q", src, map[string]any{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	other := variant(lib, func(v *views.Version, h *storage.Head) {
-		h.LogID = "another log"
-		h.Epoch += 5
-		v.Clock.Generation += 5
-	})
+	other := variant(lib, func(_ *views.Version, h *storage.Head) { h.LogID = "another log" })
 	reg.Observe(a, other)
 	if _, err := reg.Put(a, 0, other, "q", src, map[string]any{}); err != views.ErrRetired {
 		t.Fatalf("a Put of another log: %v", err)

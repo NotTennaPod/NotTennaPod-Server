@@ -158,13 +158,13 @@ func dependencyArrives(t *testing.T, setup func(t *testing.T) *twoTimelines) {
 		lost := tt.logCommits(t, atBackup)
 		tt.restore(t, backup)
 		tt.x = tt.successor(t, tt.x)
-		all0, rewound0 := derivations(t)
+		all0 := derivations(t)
 		rx, _ := tt.startRecovery(t, tt.x, nil)
 		if st := statuses(rx.upload(t, own(lost, tt.x))); st["joined"] != 1 || len(st) != 1 {
 			t.Fatalf("X's upload: %v", st)
 		}
-		if all, rewound := derivations(t); all-all0 != 1 || rewound-rewound0 != 0 {
-			t.Fatalf("%d derivations, %d from the restored state; want 1 and 0", all-all0, rewound-rewound0)
+		if all := derivations(t); all-all0 != 1 {
+			t.Fatalf("%d derivations; want 1", all-all0)
 		}
 		tt.fullDerivationAgrees(t, "after X's upload")
 		tt.expect(t, "favorite", favoriteValue(tt, true))

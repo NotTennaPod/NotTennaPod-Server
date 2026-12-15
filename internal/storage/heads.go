@@ -98,9 +98,14 @@ func lacksHeads(ctx context.Context, q rowQuerier, recorded map[string]logHead) 
 
 // addToJournal records an auth revision's access removals (none: the
 // revision removed nothing the journal must name). A journal starts at the
-// first revision it records.
+// first revision whose removals it records: metadata without one claims no
+// revision it did not see (a restore that keeps or carries credentials
+// records none).
 func addToJournal(st *restoreState, revision int64, entries []authEntry) {
 	if st.AuthJournal == nil {
+		if len(entries) == 0 {
+			return
+		}
 		st.AuthJournal = &authJournal{From: revision - 1}
 	}
 	j := st.AuthJournal
@@ -164,15 +169,16 @@ func lostAccess(st *restoreState, revision int64) accessLoss {
 	return out
 }
 
-// removeLostAccess deletes the credentials of a transition's loss and
-// returns how many it deleted.
+// removeLostAccess applies a journal's later entries to a transition's
+// database (PROTOCOL §11.3, §17.15): the credentials each removed are ended,
+// and so is each credential the entry lists as ended, whether the database
+// holds it (perhaps under another binding: a browser's session it holds
+// still unbound) or not (issued after the database was copied, it could
+// otherwise be re-established); a revoked installation is revoked again; and
+// an entry that covered a whole account raises the account's credential
+// floor to its revision. It returns how many credentials it deleted. An
+// unreadable entry deletes every credential.
 func (w *WriteTx) removeLostAccess(loss accessLoss) (int64, error) {
-	all := loss.All
-	for _, e := range loss.Entries {
-		if e.All {
-			all = true
-		}
-	}
 	exec := func(q string, args ...any) (int64, error) {
 		res, err := w.tx.ExecContext(w.ctx, q, args...)
 		if err != nil {
@@ -180,33 +186,64 @@ func (w *WriteTx) removeLostAccess(loss accessLoss) (int64, error) {
 		}
 		return res.RowsAffected()
 	}
+	all := loss.All
+	for _, e := range loss.Entries {
+		all = all || e.All
+	}
 	if all {
 		return exec(`DELETE FROM auth_tokens`)
 	}
+	now := w.nowMillis()
 	var total int64
 	for _, e := range loss.Entries {
-		var n int64
+		cause := e.Cause
+		if cause == "" {
+			cause = "restore"
+		}
+		var ended []endedRef
 		var err error
 		switch {
+		case e.Account == "":
+			return exec(`DELETE FROM auth_tokens`) // unreadable: nothing is assumed
 		case e.Hash != "":
 			h, derr := hex.DecodeString(e.Hash)
 			if derr != nil || len(h) != 32 {
-				return exec(`DELETE FROM auth_tokens`) // unreadable: nothing is assumed
+				return exec(`DELETE FROM auth_tokens`)
 			}
-			n, err = exec(`DELETE FROM auth_tokens WHERE token_hash = ? AND account_id = ?`, h, e.Account)
+			ended, err = w.endCredentials(cause, `token_hash = ? AND account_id = ?`, h, e.Account)
 		case e.Install != "" && e.Kind != "":
-			n, err = exec(`DELETE FROM auth_tokens WHERE account_id = ? AND install_id = ? AND kind = ?`, e.Account, e.Install, e.Kind)
+			ended, err = w.endCredentials(cause, `account_id = ? AND install_id = ? AND kind = ?`, e.Account, e.Install, e.Kind)
 		case e.Install != "":
-			n, err = exec(`DELETE FROM auth_tokens WHERE account_id = ? AND install_id = ?`, e.Account, e.Install)
-		case e.Account != "":
-			n, err = exec(`DELETE FROM auth_tokens WHERE account_id = ?`, e.Account)
+			ended, err = w.endCredentials(cause, `account_id = ? AND install_id = ?`, e.Account, e.Install)
 		default:
-			return exec(`DELETE FROM auth_tokens`) // unreadable: nothing is assumed
+			if ended, err = w.endCredentials(cause, `account_id = ?`, e.Account); err == nil {
+				err = w.raiseAccountFloor(e.Account, e.Revision)
+			}
 		}
 		if err != nil {
 			return 0, err
 		}
-		total += n
+		total += int64(len(ended))
+		for _, r := range e.Ended {
+			h, derr := hex.DecodeString(r.Hash)
+			if derr != nil || len(h) != 32 || (r.Kind != "device" && r.Kind != "web") {
+				return exec(`DELETE FROM auth_tokens`)
+			}
+			held, err := w.endCredentials(cause, `token_hash = ? AND account_id = ?`, h, e.Account)
+			if err != nil {
+				return 0, err
+			}
+			total += int64(len(held))
+			if err := w.recordEnded(h, e.Account, r.Kind, r.Install, r.ExpiresAt, now, cause); err != nil {
+				return 0, err
+			}
+		}
+		if e.Revoke && e.Install != "" {
+			if _, err := exec(`UPDATE installations SET revoked_at = COALESCE(revoked_at, ?), revoke_cause = COALESCE(revoke_cause, ?)
+				WHERE account_id = ? AND install_id = ?`, now, cause, e.Account, e.Install); err != nil {
+				return 0, err
+			}
+		}
 	}
 	return total, nil
 }

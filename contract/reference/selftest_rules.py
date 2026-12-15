@@ -6971,6 +6971,56 @@ PENDING_TESTS = [
 ]
 
 
+def test_readiness_rejected_dependency_reached():
+    """PROTOCOL §17.13 readiness: a recovered fact whose rejected dependency (named in its
+    dependencies, or only as its previous_op_id) holds a later receipt runs after that receipt,
+    in both upload orders; the shared vectors are what gen_readiness_cases.py writes."""
+    import gen_readiness_cases
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "..", "vectors", "rules_recovery_readiness.json"), encoding="utf-8") as f:
+        committed = json.load(f)
+    cases = gen_readiness_cases.cases()
+    assert check_rules.same(committed["cases"], json.loads(json.dumps(cases))), \
+        "rules_recovery_readiness.json differs from what gen_readiness_cases.py writes"
+    for cs in cases:
+        order = cs["run_order"]
+        facts = {a["fact"]["op_id"]: a for a in cs["arrivals"] if "fact" in a}
+        for x, a in facts.items():
+            f = a["fact"]
+            for d in list(f["dependencies"]) + [f.get("previous_op_id")]:
+                if d in facts and facts[d]["receipt"]["outcome"] == "rejected":
+                    assert order.index(d) < order.index(x), "%s: %s ran before its dependency %s" % (cs["name"], x, d)
+
+
+def test_recovery_floor_vectors():
+    """PROTOCOL §17.13 (recovery_rules): the committed rules_recovery_floor_*.json files are what
+    gen_floor_cases.py writes, which checks every case against its twin (no base, nothing pruned,
+    without the refused entries) on records, resolutions, outcomes, decisions, archive and causal
+    graph, and the twin against its full replay from empty."""
+    import gen_floor_cases
+    here = os.path.dirname(os.path.abspath(__file__))
+    check(gen_floor_cases.main(["--check", os.path.join(here, "..", "vectors")]) == 0,
+          "the recovery_rules vectors differ from what gen_floor_cases.py writes")
+
+
+def test_pruned_body_read_fails():
+    """A derivation that would read a pruned body fails and changes nothing (PROTOCOL §17.14):
+    with the prefix pruned, a replay of the whole archive (not from the base) is refused."""
+    import gen_floor_cases as g
+    s, e, x = g.rs4_waiting("pruned read", 0x5c1f0001, True)
+    s.eng._ensure()
+    before = copy.deepcopy((s.eng.proj, s.eng.order))
+    s.eng.base = None
+    s.eng.dirty = True
+    try:
+        s.eng._ensure()
+    except rules.PrunedBodyRead:
+        pass
+    else:
+        raise Fail("a whole-archive replay read no pruned body")
+    check((s.eng.proj, s.eng.order) == before, "a failed derivation changes nothing")
+
+
 def main(argv):
     write_dir = None
     groups_dir = None
@@ -7012,6 +7062,7 @@ def main(argv):
         ("episode reasons and identity", test_episode_reasons_and_identity),
         ("rejections", test_rejections),
         ("duplicate deliveries", test_transport_duplicates),
+        ("readiness: a rejected dependency's receipt is reached first", test_readiness_rejected_dependency_reached),
         ("input errors", test_input_errors),
         ("listening: scenario 8a ownership handoff", test_8a_ownership_handoff),
         ("listening: scenario 8b takeover vs lazy finalization", test_takeover_vs_lazy_finalization),
@@ -7143,6 +7194,9 @@ def main(argv):
     tests += [("catalog: seen and evidence in parts of at most 200", test_parts_listed)]
     tests += [("releases: a recovered merge ranks before a provisional fetch's evidence",
                test_releases_recovered_merge_before_provisional_evidence)]
+    # Last, with prefixes of their own (PROTOCOL §17.13, the recovery_rules vectors).
+    tests += [("recovery floor: the recovery_rules vectors and their twins", test_recovery_floor_vectors),
+              ("recovery floor: a derivation reading a pruned body fails", test_pruned_body_read_fails)]
     failed = 0
     for name, fn in tests:
         try:

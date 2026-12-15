@@ -37,7 +37,7 @@ var referenceHashes = map[string]string{
 	"encode.go":          "a202f0d2fe521cc529666b5d7593a75f8dd7656f866998f85f720d6fe3996bab",
 	"export.go":          "a119c17099d4193b8da3d083ad776102719414c42764af5b157e62959fe9fa90",
 	"filter.go":          "6478078804cb5d259e4193b3fc0f3bf41f531cf8450c4b3486f234f8c48343a0",
-	"library.go":         "2557747eed6b40c2b45072ac37c2ef2b2070bb46000d04fd4420ee6d3176c292",
+	"library.go":         "88b5b3030d6998731be24c8a673d2491a3d63562d520b23471a295eeb6b7a2ce",
 	"queries.go":         "0dd25a7e40259e2144a6f2c5b81d6b9830e1283014cdbdbf6d153cffa41695fe",
 	"screens.go":         "62413985d90785d7a68a6674e76906a41bb3eaba41e017d759e93aeecec3d2f2",
 	"statistics.go":      "cbefefd8575d2a9c1896660b2468714789f638310992565bd4d83a7bac72ae1c",

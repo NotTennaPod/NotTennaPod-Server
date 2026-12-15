@@ -230,8 +230,8 @@ func derive(e *Episode, pubDates map[string]int64) {
 	} else if d, ok := Int(e.Occurrence["publication_time"]); ok {
 		e.PubDate = d
 	}
-	if d, ok := Int(e.Records["measured_duration"].Field("duration_ms")); ok && d > 0 {
-		e.Duration = d
+	if _, measured := e.Records["measured_duration"]; measured {
+		e.Duration, _ = Int(e.Records["measured_duration"].Field("duration_ms"))
 	}
 	switch e.Records["play_state"].Field("play_state") {
 	case "new":

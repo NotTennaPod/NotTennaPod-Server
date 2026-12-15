@@ -415,9 +415,11 @@ func TestRecoveryJobAttemptCap(t *testing.T) {
 	}
 }
 
-// A job publishes only with the authority the request would have at
-// publication: its own credential, checked again in the publishing
-// transaction. Each change lands while the staged job derives.
+// A job joins with the authority its request has when it joins: its own
+// credential, checked in the transaction that joins (and commits) its
+// entries. A change that lands while the staged derivation runs comes after
+// that commit: the job's answer stands, and the installation's next request
+// is refused.
 func TestRecoveryJobAuthority(t *testing.T) {
 	for _, change := range []string{"none", "sign-out", "revoke", "reset", "supersede"} {
 		t.Run(change, func(t *testing.T) {
@@ -463,15 +465,18 @@ func TestRecoveryJobAuthority(t *testing.T) {
 			if n := r.jobRows(); n != 0 {
 				t.Errorf("%d job rows left", n)
 			}
+			if got.status != 200 || published != 1 {
+				t.Fatalf("%s during the job's derivation: status %d, published %d: %s", change, got.status, published, got.raw)
+			}
 			want := map[string]int{"none": 200, "sign-out": 401, "revoke": 401, "reset": 401, "supersede": 409}[change]
-			if got.status != want || (published == 1) != (change == "none") {
-				t.Fatalf("%s during the job: status %d (want %d), published %d: %s", change, got.status, want, published, got.raw)
+			if next := r.upload(map[string]any{"decision": r.decision(2)}); next.status != want {
+				t.Fatalf("%s: the next upload's status %d (want %d): %s", change, next.status, want, next.raw)
 			}
 			if change == "sign-out" {
-				// Signed in again, the identical retry joins.
+				// Signed in again, the identical retry is known: it joined.
 				r.p.token = r.e.token("alice", "alice-password-1", r.p.install, r.p.nonce)
 				r.p.cred = bearer(r.p.token)
-				if st := uploadStatus(t, r.upload(map[string]any{"decision": d})); st != "joined" {
+				if st := uploadStatus(t, r.upload(map[string]any{"decision": d})); st != "known" {
 					t.Fatalf("the retry after signing in again: %s", st)
 				}
 			}
@@ -479,52 +484,26 @@ func TestRecoveryJobAuthority(t *testing.T) {
 	}
 }
 
-// A crash just before and just after the job's own lost-timeline
-// transition: its fence is stored atomically with the transition or not at
-// all, and a restart never substitutes fresh authority. Before the
-// transition the resumed job acts with its credential (a sign-out meanwhile
-// wins); after it, with its installation and the stored fence (a password
-// reset meanwhile wins).
+// A crash inside the transaction in which the job's upload proves a lost
+// timeline (its transition, its joins and the job's removal commit
+// together): nothing of it is left, so a restart never substitutes fresh
+// authority. The resumed job acts with its credential: a sign-out or a
+// password reset meanwhile wins, and otherwise it transitions and publishes.
 func TestRecoveryJobTransitionCrash(t *testing.T) {
-	for _, c := range []struct {
-		point, downtime string
-	}{{"transition", ""}, {"transition", "sign-out"}, {"transitioned", ""}, {"transitioned", "reset"}} {
-		t.Run(c.point+"/"+map[string]string{"": "nothing meanwhile"}[c.downtime]+c.downtime, func(t *testing.T) {
+	for _, downtime := range []string{"", "sign-out", "reset"} {
+		t.Run(map[string]string{"": "nothing meanwhile"}[downtime]+downtime, func(t *testing.T) {
 			r := newRecoveryEnv(t)
 			pushed(t, r.p.push(op{seq: 1, fact: r.p.noteFact("baseline")}))
 			r.svc().StagingThreshold = 1
-			r.svc().SetRecoveryJobHooksForTest(crashOnce(c.point), 0, 0)
+			r.svc().SetRecoveryJobHooksForTest(crashOnce("publish"), 0, 0)
 			d := r.decision(1)
 			r.upload(map[string]any{"decision": d}).expect(http.StatusServiceUnavailable, "server_busy")
 			r.jobEnded()
-			var transitioned, fenced int
-			var fence, version int64
-			if err := r.e.store.Read(context.Background(), func(tx *storage.ReadTx) error {
-				jobs, err := tx.RecoveryJobs()
-				if err != nil || len(jobs) != 1 {
-					t.Fatalf("stored jobs %v: %v", jobs, err)
-				}
-				if jobs[0].Transitioned {
-					transitioned = 1
-				}
-				fence = jobs[0].Fence
-				return nil
-			}); err != nil {
-				t.Fatal(err)
+			fenced := r.e.count("SELECT count(*) FROM recovery_jobs WHERE account_id=? AND fence IS NOT NULL", r.account)
+			if r.epoch() != 1 || fenced != 0 || r.jobRows() != 1 {
+				t.Fatalf("a crash inside the transition's transaction left epoch %d, %d fenced rows, %d job rows", r.epoch(), fenced, r.jobRows())
 			}
-			fenced = r.e.count("SELECT count(*) FROM recovery_jobs WHERE account_id=? AND fence IS NOT NULL", r.account)
-			version = int64(r.e.count("SELECT credentials_version FROM account_logins WHERE account_id=?", r.account))
-			switch c.point {
-			case "transition":
-				if r.epoch() != 1 || transitioned != 0 || fenced != 0 {
-					t.Fatalf("a crash inside the transition left epoch %d, transitioned %d, fenced %d", r.epoch(), transitioned, fenced)
-				}
-			case "transitioned":
-				if r.epoch() != 2 || transitioned != 1 || fence != version {
-					t.Fatalf("after the transition: epoch %d, transitioned %d, fence %d (version %d)", r.epoch(), transitioned, fence, version)
-				}
-			}
-			switch c.downtime {
+			switch downtime {
 			case "sign-out":
 				r.e.do(http.MethodPost, "/v1/auth/device/sign-out", nil, r.p.cred).must(http.StatusOK)
 			case "reset":
@@ -533,15 +512,13 @@ func TestRecoveryJobTransitionCrash(t *testing.T) {
 			r.restart(1)
 			r.jobEnded()
 			published := r.e.count("SELECT count(*) FROM decisions WHERE account_id=? AND decision_id=?", r.account, d["decision_id"])
-			if want := c.downtime == ""; (published == 1) != want {
+			if want := downtime == ""; (published == 1) != want {
 				t.Fatalf("resumed job published %d; want published %v", published, want)
 			}
 			if n := r.jobRows(); n != 0 {
 				t.Errorf("%d job rows left", n)
 			}
-			// (A crash inside the transition leaves the restore state's
-			// epoch high-water raised: the resumed transition goes past it.)
-			if c.downtime == "" && r.epoch() < 2 {
+			if downtime == "" && r.epoch() < 2 {
 				t.Errorf("epoch %d after the resumed job", r.epoch())
 			}
 		})
@@ -818,107 +795,13 @@ func TestRecoveryJobClientResumeOrder(t *testing.T) {
 	}
 }
 
-// A job's own lost-timeline transition authorizes it only on the timeline
-// that transition made. Its fence is stored with that timeline (the
-// account's epoch then); a later transition, which signs every device out
-// again (another account's recovery, receipt evidence, a backup restored),
-// voids it: after a restart, or in the live publication, the job is refused,
-// publishes nothing and is removed. With no later transition the resumed job
-// publishes (TestRecoveryJobTransitionCrash).
-func TestRecoveryJobOwnFenceOnlyOnItsTimeline(t *testing.T) {
-	for _, later := range []string{"another account's recovery", "receipt evidence", "backup restored", "receipt evidence during publication"} {
-		t.Run(later, func(t *testing.T) {
-			ctx := context.Background()
-			r := newRecoveryEnv(t)
-			pushed(t, r.p.push(op{seq: 1, fact: r.p.noteFact("baseline")}))
-			r.svc().StagingThreshold = 1
-			d := r.decision(1)
-			published := func() int {
-				return r.e.count("SELECT count(*) FROM decisions WHERE account_id=? AND decision_id=?", r.account, d["decision_id"])
-			}
-			if later == "receipt evidence during publication" {
-				var once sync.Once
-				r.svc().Registry.RegisterAdmit("test.decision", func(*protocol.ApplyContext, map[string]any) error {
-					if r.epoch() < 2 {
-						return nil // the staged copy before the job's own transition
-					}
-					var err error
-					once.Do(func() {
-						err = r.e.store.Write(ctx, func(tx *storage.WriteTx) error { return tx.EvidenceTransition(2) })
-					})
-					return err
-				})
-				r.svc().SetRecoveryJobHooksForTest(nil, 5*time.Minute, 0)
-				got := r.upload(map[string]any{"decision": d})
-				r.jobEnded()
-				if got.status != http.StatusUnauthorized || published() != 0 || r.jobRows() != 0 || r.epoch() != 3 {
-					t.Fatalf("status %d, published %d, job rows %d, epoch %d: %s", got.status, published(), r.jobRows(), r.epoch(), got.raw)
-				}
-				return
-			}
-			r.svc().SetRecoveryJobHooksForTest(crashOnce("transitioned"), 0, 0)
-			r.upload(map[string]any{"decision": d}).expect(http.StatusServiceUnavailable, "server_busy")
-			r.jobEnded()
-			if r.epoch() != 2 || r.e.count("SELECT count(*) FROM recovery_jobs WHERE account_id=? AND fence_epoch=2", r.account) != 1 {
-				t.Fatalf("after the job's own transition: epoch %d, rows %d", r.epoch(), r.jobRows())
-			}
-			var between func()
-			switch later {
-			case "another account's recovery":
-				root := r.e.session("root", "root-password-1")
-				bob := r.e.createAccount(root, "bob", "bob-password-1", false)
-				rb := &recoveryEnv{r.e, r.e.phoneOf("bob", "bob-password-1"), bob, newID()}
-				rb.open()
-				if st := uploadStatus(t, rb.upload(map[string]any{"decision": rb.decision(2)})); st != "joined" {
-					t.Fatalf("the other account's upload: %s", st)
-				}
-			case "receipt evidence":
-				if err := r.e.store.Write(ctx, func(tx *storage.WriteTx) error { return tx.EvidenceTransition(2) }); err != nil {
-					t.Fatal(err)
-				}
-			case "backup restored":
-				backup, err := r.e.store.Backup(ctx, t.TempDir())
-				if err != nil {
-					t.Fatal(err)
-				}
-				kp := filepath.Join(t.TempDir(), "keys.json")
-				pass := []byte("test bundle passphrase")
-				if err := r.e.store.ExportKeys(ctx, kp, pass); err != nil {
-					t.Fatal(err)
-				}
-				bundle, err := os.ReadFile(kp)
-				if err != nil {
-					t.Fatal(err)
-				}
-				between = func() {
-					if _, err := storage.Restore(ctx, storage.RestoreOptions{DataDir: r.e.dir, Backup: backup.Path, Bundle: bundle, Passphrase: pass}); err != nil {
-						t.Fatal(err)
-					}
-				}
-			}
-			if later != "backup restored" && r.epoch() != 3 {
-				t.Fatalf("the later transition left epoch %d", r.epoch())
-			}
-			r.restartAfter(1, between)
-			r.jobEnded()
-			if n := published(); n != 0 {
-				t.Fatalf("the job published on a timeline it did not make (epoch %d)", r.epoch())
-			}
-			if n := r.jobRows(); n != 0 {
-				t.Fatalf("%d job rows left", n)
-			}
-		})
-	}
-}
-
 // An upload answered at once and another device's staged job of the same
 // account: installation A's part of an incomplete frame is evaluated while
-// installation B's upload, which joins, arrives. A's evaluation holds the
-// account's rebuild claim across its transaction, so B waits for the
-// account's next derivation (never answered busy for it), and that
-// derivation copies the account only after A's evaluation ended, never under
-// it. After B's job published, A's acknowledged part and its recovery's
-// request count are intact.
+// installation B's upload, which joins, arrives. B waits for the account's
+// next derivation (never answered busy for it), which starts once the
+// evaluations in flight have ended, so it copies the account only after A's
+// evaluation ended, never under it. After B's job published, A's
+// acknowledged part and its recovery's request count are intact.
 func TestRecoveryJobCheapUploadRacesStagedJob(t *testing.T) {
 	r := newRecoveryEnv(t)
 	r.raise()
@@ -993,35 +876,22 @@ func TestRecoveryJobCheapUploadRacesStagedJob(t *testing.T) {
 }
 
 // Another installation opens a recovery while a staged upload job of the
-// account is about to copy it. The opening holds the account live across its
-// transaction, so the upload is busy meanwhile (or its job's attempt tries
-// again) and the copy is taken only after it, never under it: the publication,
-// which replaces the account's recovery sessions with the copy's, keeps the
-// opened recovery, and its inventory is answered afterwards.
-func TestRecoveryOpenRacesStagedJob(t *testing.T) {
+// account derives: the opening is answered at once, never waiting for the
+// derivation (PROTOCOL §17.14); the publication, which publishes derived
+// state and what the job joined, keeps the opened recovery, and its
+// inventory is answered afterwards.
+func TestRecoveryOpenDuringStagedJob(t *testing.T) {
 	r := newRecoveryEnv(t)
 	r.raise()
 	r.svc().StagingThreshold = 1
 	seed, sc := r.fact(1)
 	uploadStatus(t, r.upload(map[string]any{"fact": seed, "receipt": sc}))
 	b := &recoveryEnv{r.e, r.e.phoneOf("alice", "alice-password-1"), r.account, newID()}
-	openEntered, releaseOpen, openDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	staged, releaseStaged, retried := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	var openFirst, stagedFirst atomic.Bool
-	var attempts atomic.Int32
-	var letOpen, letStaged sync.Once
-	t.Cleanup(func() { letOpen.Do(func() { close(releaseOpen) }); letStaged.Do(func() { close(releaseStaged) }) })
-	r.svc().SetRecoveryJobHooksForTest(func(point string) error {
-		switch {
-		case point == "open" && openFirst.CompareAndSwap(false, true):
-			close(openEntered) // B's opening holds the account, before its transaction
-			<-releaseOpen
-		case point == "attempt" && attempts.Add(1) == 2:
-			close(retried) // the first attempt found the account held
-			<-openDone
-		}
-		return nil
-	}, 5*time.Minute, time.Millisecond)
+	staged, releaseStaged := make(chan struct{}), make(chan struct{})
+	var stagedFirst atomic.Bool
+	var letStaged sync.Once
+	t.Cleanup(func() { letStaged.Do(func() { close(releaseStaged) }) })
+	r.svc().SetRecoveryJobHooksForTest(nil, 5*time.Minute, time.Millisecond)
 	r.svc().Registry.RegisterAdmit("test.decision", func(*protocol.ApplyContext, map[string]any) error {
 		if stagedFirst.CompareAndSwap(false, true) {
 			close(staged) // in the job's staged copy
@@ -1029,34 +899,28 @@ func TestRecoveryOpenRacesStagedJob(t *testing.T) {
 		}
 		return nil
 	})
+	d := r.decision(1)
+	uploaded := make(chan *response, 1)
+	go func() { uploaded <- r.upload(map[string]any{"decision": d}) }()
+	select {
+	case <-staged:
+	case res := <-uploaded:
+		t.Fatalf("the upload was answered before its job derived: %d %s", res.status, res.raw)
+	}
 	opened := make(chan *response, 1)
 	go func() {
 		opened <- r.e.do("POST", "/v1/snapshot", map[string]any{"mode": "recovery", "recovery_id": b.rid, "install_id": b.p.install,
 			"acked_install_seq": 0}, b.p.cred)
 	}()
-	<-openEntered
-	d := r.decision(1)
-	uploaded := make(chan *response, 1)
-	go func() { uploaded <- r.upload(map[string]any{"decision": d}) }()
-	var first *response
 	select {
-	case first = <-uploaded: // answered at once: B's opening holds the account
-	case <-retried: // a job's attempt found the account held
-	case <-staged: // the job copied the account while B's opening was about to write
-	case <-time.After(5 * time.Minute):
-		t.Fatal("the upload was neither answered nor staged")
+	case res := <-opened:
+		res.must(http.StatusOK)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the opening waited for the job's derivation")
 	}
-	letOpen.Do(func() { close(releaseOpen) })
-	(<-opened).must(http.StatusOK)
-	close(openDone)
 	letStaged.Do(func() { close(releaseStaged) })
-	if first != nil {
-		first.expect(http.StatusServiceUnavailable, "server_busy")
-		if st := uploadStatus(t, r.upload(map[string]any{"decision": d})); st != "joined" {
-			t.Fatalf("the upload's retry: %s", st)
-		}
-	} else {
-		<-uploaded
+	if st := uploadStatus(t, <-uploaded); st != "joined" {
+		t.Fatalf("the upload: %s", st)
 	}
 	r.jobEnded()
 	if n := r.e.count("SELECT count(*) FROM decisions WHERE account_id=? AND decision_id=?", r.account, d["decision_id"]); n != 1 {

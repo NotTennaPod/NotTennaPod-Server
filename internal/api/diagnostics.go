@@ -252,8 +252,14 @@ func nullable(s string) any {
 func factSummary(f storage.FactRow) map[string]any {
 	var receipt map[string]any
 	_ = json.Unmarshal(f.Receipt, &receipt)
-	return map[string]any{"op_id": f.OpID, "type": f.Type, "type_version": f.TypeVersion, "outcome": f.Outcome,
+	out := map[string]any{"op_id": f.OpID, "type": f.Type, "type_version": f.TypeVersion, "outcome": f.Outcome,
 		"reason": receipt["reason"], "normalized_time": receipt["normalized_time"], "epoch": f.Epoch, "seq": f.Seq}
+	if f.Receipt == nil {
+		// Compacted (PROTOCOL §17.3): its body and receipt are gone, its
+		// outcome and position stay.
+		out["expired"] = true
+	}
+	return out
 }
 
 func factDiagnostics(acct *storage.AccountReader, id string) (map[string]any, error) {

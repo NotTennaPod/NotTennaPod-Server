@@ -1,0 +1,971 @@
+{
+ "cases": [
+  {
+   "account_id": "7ead0000-0000-4000-8000-0000000000ac",
+   "arrivals": [
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "7ead0000-0000-4000-8000-00000000000a",
+      "author_seq": 1,
+      "client_time": 1760000001000,
+      "dependencies": [],
+      "op_id": "7ead0000-0000-4000-8000-000000000101",
+      "payload": {
+       "new_episodes_action": "never"
+      },
+      "targets": [
+       {
+        "entity": "account",
+        "id": "7ead0000-0000-4000-8000-0000000000ac"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000050000,
+     "receipt": {
+      "epoch": 2,
+      "index": 0,
+      "outcome": "rejected",
+      "reason": "invalid_payload",
+      "seq": 4
+     },
+     "receive_time": 1760000050000,
+     "recovery": true
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "7ead0000-0000-4000-8000-00000000000b",
+      "author_seq": 1,
+      "client_time": 1760000001500,
+      "dependencies": [],
+      "op_id": "7ead0000-0000-4000-8000-000000000103",
+      "payload": {
+       "new_episodes_action": "inbox"
+      },
+      "targets": [
+       {
+        "entity": "account",
+        "id": "7ead0000-0000-4000-8000-0000000000ac"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000001500,
+     "receipt": {
+      "epoch": 2,
+      "index": 0,
+      "outcome": "applied",
+      "seq": 3
+     },
+     "receive_time": 1760000001500,
+     "recovery": true
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "7ead0000-0000-4000-8000-00000000000a",
+      "author_seq": 2,
+      "client_time": 1760000002000,
+      "dependencies": [
+       "7ead0000-0000-4000-8000-000000000101"
+      ],
+      "op_id": "7ead0000-0000-4000-8000-000000000102",
+      "payload": {
+       "new_episodes_action": "queue"
+      },
+      "previous_op_id": "7ead0000-0000-4000-8000-000000000101",
+      "targets": [
+       {
+        "entity": "account",
+        "id": "7ead0000-0000-4000-8000-0000000000ac"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000002000,
+     "receipt": {
+      "epoch": 1,
+      "index": 0,
+      "outcome": "applied",
+      "seq": 3
+     },
+     "receive_time": 1760000002000,
+     "recovery": true
+    },
+    {
+     "receive_time": 1760000060000,
+     "recovery_end": true
+    }
+   ],
+   "expected": {
+    "outcomes": {},
+    "records": [
+     {
+      "entity": "account",
+      "field_group": "discovery_policy",
+      "id": "7ead0000-0000-4000-8000-0000000000ac",
+      "value": {
+       "new_episodes_action": "queue"
+      }
+     }
+    ],
+    "resolutions": {}
+   },
+   "name": "a recovered fact that depends on it runs no earlier than its rejected dependency's later receipt",
+   "namespace": "7ead0000-0000-4000-8000-0000000000a5",
+   "run_order": [
+    "7ead0000-0000-4000-8000-000000000103",
+    "7ead0000-0000-4000-8000-000000000101",
+    "7ead0000-0000-4000-8000-000000000102"
+   ]
+  },
+  {
+   "account_id": "7ead0000-0000-4000-8000-0000000000ac",
+   "arrivals": [
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "7ead0000-0000-4000-8000-00000000000b",
+      "author_seq": 1,
+      "client_time": 1760000001500,
+      "dependencies": [],
+      "op_id": "7ead0000-0000-4000-8000-000000000103",
+      "payload": {
+       "new_episodes_action": "inbox"
+      },
+      "targets": [
+       {
+        "entity": "account",
+        "id": "7ead0000-0000-4000-8000-0000000000ac"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000001500,
+     "receipt": {
+      "epoch": 2,
+      "index": 0,
+      "outcome": "applied",
+      "seq": 3
+     },
+     "receive_time": 1760000001500,
+     "recovery": true
+    },
+    {
+     "receive_time": 1760000055000,
+     "recovery_end": true
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "7ead0000-0000-4000-8000-00000000000a",
+      "author_seq": 1,
+      "client_time": 1760000001000,
+      "dependencies": [],
+      "op_id": "7ead0000-0000-4000-8000-000000000101",
+      "payload": {
+       "new_episodes_action": "never"
+      },
+      "targets": [
+       {
+        "entity": "account",
+        "id": "7ead0000-0000-4000-8000-0000000000ac"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000050000,
+     "receipt": {
+      "epoch": 2,
+      "index": 0,
+      "outcome": "rejected",
+      "reason": "invalid_payload",
+      "seq": 4
+     },
+     "receive_time": 1760000050000,
+     "recovery": true
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "7ead0000-0000-4000-8000-00000000000a",
+      "author_seq": 2,
+      "client_time": 1760000002000,
+      "dependencies": [
+       "7ead0000-0000-4000-8000-000000000101"
+      ],
+      "op_id": "7ead0000-0000-4000-8000-000000000102",
+      "payload": {
+       "new_episodes_action": "queue"
+      },
+      "previous_op_id": "7ead0000-0000-4000-8000-000000000101",
+      "targets": [
+       {
+        "entity": "account",
+        "id": "7ead0000-0000-4000-8000-0000000000ac"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000002000,
+     "receipt": {
+      "epoch": 1,
+      "index": 0,
+      "outcome": "applied",
+      "seq": 3
+     },
+     "receive_time": 1760000002000,
+     "recovery": true
+    },
+    {
+     "receive_time": 1760000060000,
+     "recovery_end": true
+    }
+   ],
+   "expected": {
+    "outcomes": {},
+    "records": [
+     {
+      "entity": "account",
+      "field_group": "discovery_policy",
+      "id": "7ead0000-0000-4000-8000-0000000000ac",
+      "value": {
+       "new_episodes_action": "queue"
+      }
+     }
+    ],
+    "resolutions": {}
+   },
+   "name": "the same, its dependency uploaded after another request (depends on it)",
+   "namespace": "7ead0000-0000-4000-8000-0000000000a5",
+   "run_order": [
+    "7ead0000-0000-4000-8000-000000000103",
+    "7ead0000-0000-4000-8000-000000000101",
+    "7ead0000-0000-4000-8000-000000000102"
+   ]
+  },
+  {
+   "account_id": "7ead0000-0000-4000-8000-0000000000ac",
+   "arrivals": [
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "7ead0000-0000-4000-8000-00000000000a",
+      "author_seq": 1,
+      "client_time": 1760000001000,
+      "dependencies": [],
+      "op_id": "7ead0000-0000-4000-8000-000000000101",
+      "payload": {
+       "new_episodes_action": "never"
+      },
+      "targets": [
+       {
+        "entity": "account",
+        "id": "7ead0000-0000-4000-8000-0000000000ac"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000050000,
+     "receipt": {
+      "epoch": 2,
+      "index": 0,
+      "outcome": "rejected",
+      "reason": "invalid_payload",
+      "seq": 4
+     },
+     "receive_time": 1760000050000,
+     "recovery": true
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "7ead0000-0000-4000-8000-00000000000b",
+      "author_seq": 1,
+      "client_time": 1760000001500,
+      "dependencies": [],
+      "op_id": "7ead0000-0000-4000-8000-000000000103",
+      "payload": {
+       "new_episodes_action": "inbox"
+      },
+      "targets": [
+       {
+        "entity": "account",
+        "id": "7ead0000-0000-4000-8000-0000000000ac"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000001500,
+     "receipt": {
+      "epoch": 2,
+      "index": 0,
+      "outcome": "applied",
+      "seq": 3
+     },
+     "receive_time": 1760000001500,
+     "recovery": true
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "7ead0000-0000-4000-8000-00000000000a",
+      "author_seq": 2,
+      "client_time": 1760000002000,
+      "dependencies": [],
+      "op_id": "7ead0000-0000-4000-8000-000000000102",
+      "payload": {
+       "new_episodes_action": "queue"
+      },
+      "previous_op_id": "7ead0000-0000-4000-8000-000000000101",
+      "targets": [
+       {
+        "entity": "account",
+        "id": "7ead0000-0000-4000-8000-0000000000ac"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000002000,
+     "receipt": {
+      "epoch": 1,
+      "index": 0,
+      "outcome": "applied",
+      "seq": 3
+     },
+     "receive_time": 1760000002000,
+     "recovery": true
+    },
+    {
+     "receive_time": 1760000060000,
+     "recovery_end": true
+    }
+   ],
+   "expected": {
+    "outcomes": {},
+    "records": [
+     {
+      "entity": "account",
+      "field_group": "discovery_policy",
+      "id": "7ead0000-0000-4000-8000-0000000000ac",
+      "value": {
+       "new_episodes_action": "queue"
+      }
+     }
+    ],
+    "resolutions": {}
+   },
+   "name": "a recovered fact that names it only as its previous_op_id runs no earlier than its rejected dependency's later receipt",
+   "namespace": "7ead0000-0000-4000-8000-0000000000a5",
+   "run_order": [
+    "7ead0000-0000-4000-8000-000000000103",
+    "7ead0000-0000-4000-8000-000000000101",
+    "7ead0000-0000-4000-8000-000000000102"
+   ]
+  },
+  {
+   "account_id": "7ead0000-0000-4000-8000-0000000000ac",
+   "arrivals": [
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "7ead0000-0000-4000-8000-00000000000b",
+      "author_seq": 1,
+      "client_time": 1760000001500,
+      "dependencies": [],
+      "op_id": "7ead0000-0000-4000-8000-000000000103",
+      "payload": {
+       "new_episodes_action": "inbox"
+      },
+      "targets": [
+       {
+        "entity": "account",
+        "id": "7ead0000-0000-4000-8000-0000000000ac"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000001500,
+     "receipt": {
+      "epoch": 2,
+      "index": 0,
+      "outcome": "applied",
+      "seq": 3
+     },
+     "receive_time": 1760000001500,
+     "recovery": true
+    },
+    {
+     "receive_time": 1760000055000,
+     "recovery_end": true
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "7ead0000-0000-4000-8000-00000000000a",
+      "author_seq": 1,
+      "client_time": 1760000001000,
+      "dependencies": [],
+      "op_id": "7ead0000-0000-4000-8000-000000000101",
+      "payload": {
+       "new_episodes_action": "never"
+      },
+      "targets": [
+       {
+        "entity": "account",
+        "id": "7ead0000-0000-4000-8000-0000000000ac"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000050000,
+     "receipt": {
+      "epoch": 2,
+      "index": 0,
+      "outcome": "rejected",
+      "reason": "invalid_payload",
+      "seq": 4
+     },
+     "receive_time": 1760000050000,
+     "recovery": true
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "7ead0000-0000-4000-8000-00000000000a",
+      "author_seq": 2,
+      "client_time": 1760000002000,
+      "dependencies": [],
+      "op_id": "7ead0000-0000-4000-8000-000000000102",
+      "payload": {
+       "new_episodes_action": "queue"
+      },
+      "previous_op_id": "7ead0000-0000-4000-8000-000000000101",
+      "targets": [
+       {
+        "entity": "account",
+        "id": "7ead0000-0000-4000-8000-0000000000ac"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000002000,
+     "receipt": {
+      "epoch": 1,
+      "index": 0,
+      "outcome": "applied",
+      "seq": 3
+     },
+     "receive_time": 1760000002000,
+     "recovery": true
+    },
+    {
+     "receive_time": 1760000060000,
+     "recovery_end": true
+    }
+   ],
+   "expected": {
+    "outcomes": {},
+    "records": [
+     {
+      "entity": "account",
+      "field_group": "discovery_policy",
+      "id": "7ead0000-0000-4000-8000-0000000000ac",
+      "value": {
+       "new_episodes_action": "queue"
+      }
+     }
+    ],
+    "resolutions": {}
+   },
+   "name": "the same, its dependency uploaded after another request (names it only as its previous_op_id)",
+   "namespace": "7ead0000-0000-4000-8000-0000000000a5",
+   "run_order": [
+    "7ead0000-0000-4000-8000-000000000103",
+    "7ead0000-0000-4000-8000-000000000101",
+    "7ead0000-0000-4000-8000-000000000102"
+   ]
+  },
+  {
+   "account_id": "7ead0000-0000-4000-8000-0000000000ac",
+   "arrivals": [
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "7ead0000-0000-4000-8000-00000000000a",
+      "author_seq": 1,
+      "client_time": 1760000001000,
+      "dependencies": [],
+      "op_id": "7ead0000-0000-4000-8000-00000000010b",
+      "payload": {
+       "new_episodes_action": "inbox"
+      },
+      "targets": [
+       {
+        "entity": "account",
+        "id": "7ead0000-0000-4000-8000-0000000000ac"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000001000,
+     "receipt": {
+      "epoch": 2,
+      "index": 0,
+      "outcome": "applied",
+      "seq": 4
+     },
+     "receive_time": 1760000050000,
+     "recovery": true
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "7ead0000-0000-4000-8000-00000000010b"
+     ],
+     "fact": {
+      "author_id": "7ead0000-0000-4000-8000-00000000000a",
+      "author_seq": 2,
+      "client_time": 1760000002000,
+      "dependencies": [
+       "7ead0000-0000-4000-8000-00000000010b"
+      ],
+      "op_id": "7ead0000-0000-4000-8000-00000000010c",
+      "payload": {
+       "new_episodes_action": "queue"
+      },
+      "previous_op_id": "7ead0000-0000-4000-8000-00000000010b",
+      "targets": [
+       {
+        "entity": "account",
+        "id": "7ead0000-0000-4000-8000-0000000000ac"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000002000,
+     "receipt": {
+      "epoch": 2,
+      "index": 0,
+      "outcome": "applied",
+      "seq": 5
+     },
+     "receive_time": 1760000051000,
+     "recovery": true
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "7ead0000-0000-4000-8000-00000000000a",
+      "author_seq": 2,
+      "client_time": 1760000002000,
+      "dependencies": [
+       "7ead0000-0000-4000-8000-00000000010b"
+      ],
+      "op_id": "7ead0000-0000-4000-8000-00000000010c",
+      "payload": {
+       "new_episodes_action": "queue"
+      },
+      "previous_op_id": "7ead0000-0000-4000-8000-00000000010b",
+      "targets": [
+       {
+        "entity": "account",
+        "id": "7ead0000-0000-4000-8000-0000000000ac"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000002000,
+     "receipt": {
+      "epoch": 1,
+      "index": 0,
+      "outcome": "rejected",
+      "reason": "capability_not_declared",
+      "seq": 2
+     },
+     "receive_time": 1760000002000,
+     "recovery": true
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "7ead0000-0000-4000-8000-00000000010c"
+     ],
+     "fact": {
+      "author_id": "7ead0000-0000-4000-8000-00000000000b",
+      "author_seq": 1,
+      "client_time": 1760000003000,
+      "dependencies": [
+       "7ead0000-0000-4000-8000-00000000010c"
+      ],
+      "op_id": "7ead0000-0000-4000-8000-00000000010d",
+      "payload": {
+       "new_episodes_action": "nothing"
+      },
+      "targets": [
+       {
+        "entity": "account",
+        "id": "7ead0000-0000-4000-8000-0000000000ac"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000003000,
+     "receipt": {
+      "epoch": 1,
+      "index": 0,
+      "outcome": "applied",
+      "seq": 3
+     },
+     "receive_time": 1760000003000,
+     "recovery": true
+    },
+    {
+     "receive_time": 1760000060000,
+     "recovery_end": true
+    }
+   ],
+   "expected": {
+    "outcomes": {},
+    "records": [
+     {
+      "entity": "account",
+      "field_group": "discovery_policy",
+      "id": "7ead0000-0000-4000-8000-0000000000ac",
+      "value": {
+       "new_episodes_action": "nothing"
+      }
+     }
+    ],
+    "resolutions": {}
+   },
+   "name": "a fact whose dependency a superseded receipt admitted waits until that dependency is a node",
+   "namespace": "7ead0000-0000-4000-8000-0000000000a5",
+   "run_order": [
+    "7ead0000-0000-4000-8000-00000000010b",
+    "7ead0000-0000-4000-8000-00000000010c",
+    "7ead0000-0000-4000-8000-00000000010d"
+   ]
+  },
+  {
+   "account_id": "7ead0000-0000-4000-8000-0000000000ac",
+   "arrivals": [
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "7ead0000-0000-4000-8000-00000000000a",
+      "author_seq": 1,
+      "client_time": 1760000001000,
+      "dependencies": [],
+      "op_id": "7ead0000-0000-4000-8000-00000000010b",
+      "payload": {
+       "new_episodes_action": "inbox"
+      },
+      "targets": [
+       {
+        "entity": "account",
+        "id": "7ead0000-0000-4000-8000-0000000000ac"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000001000,
+     "receipt": {
+      "epoch": 2,
+      "index": 0,
+      "outcome": "applied",
+      "seq": 4
+     },
+     "receive_time": 1760000050000,
+     "recovery": true
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "7ead0000-0000-4000-8000-00000000010b"
+     ],
+     "fact": {
+      "author_id": "7ead0000-0000-4000-8000-00000000000a",
+      "author_seq": 2,
+      "client_time": 1760000002000,
+      "dependencies": [
+       "7ead0000-0000-4000-8000-00000000010b"
+      ],
+      "op_id": "7ead0000-0000-4000-8000-00000000010c",
+      "payload": {
+       "new_episodes_action": "queue"
+      },
+      "previous_op_id": "7ead0000-0000-4000-8000-00000000010b",
+      "targets": [
+       {
+        "entity": "account",
+        "id": "7ead0000-0000-4000-8000-0000000000ac"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000002000,
+     "receipt": {
+      "epoch": 2,
+      "index": 0,
+      "outcome": "applied",
+      "seq": 5
+     },
+     "receive_time": 1760000051000,
+     "recovery": true
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "7ead0000-0000-4000-8000-00000000010c"
+     ],
+     "fact": {
+      "author_id": "7ead0000-0000-4000-8000-00000000000b",
+      "author_seq": 1,
+      "client_time": 1760000003000,
+      "dependencies": [
+       "7ead0000-0000-4000-8000-00000000010c"
+      ],
+      "op_id": "7ead0000-0000-4000-8000-00000000010d",
+      "payload": {
+       "new_episodes_action": "nothing"
+      },
+      "targets": [
+       {
+        "entity": "account",
+        "id": "7ead0000-0000-4000-8000-0000000000ac"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000003000,
+     "receipt": {
+      "epoch": 1,
+      "index": 0,
+      "outcome": "applied",
+      "seq": 3
+     },
+     "receive_time": 1760000003000,
+     "recovery": true
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "7ead0000-0000-4000-8000-00000000000a",
+      "author_seq": 2,
+      "client_time": 1760000002000,
+      "dependencies": [
+       "7ead0000-0000-4000-8000-00000000010b"
+      ],
+      "op_id": "7ead0000-0000-4000-8000-00000000010c",
+      "payload": {
+       "new_episodes_action": "queue"
+      },
+      "previous_op_id": "7ead0000-0000-4000-8000-00000000010b",
+      "targets": [
+       {
+        "entity": "account",
+        "id": "7ead0000-0000-4000-8000-0000000000ac"
+       }
+      ],
+      "type": "account.set_discovery_policy",
+      "type_version": 1
+     },
+     "normalized_time": 1760000002000,
+     "receipt": {
+      "epoch": 1,
+      "index": 0,
+      "outcome": "rejected",
+      "reason": "capability_not_declared",
+      "seq": 2
+     },
+     "receive_time": 1760000002000,
+     "recovery": true
+    },
+    {
+     "receive_time": 1760000060000,
+     "recovery_end": true
+    }
+   ],
+   "expected": {
+    "outcomes": {},
+    "records": [
+     {
+      "entity": "account",
+      "field_group": "discovery_policy",
+      "id": "7ead0000-0000-4000-8000-0000000000ac",
+      "value": {
+       "new_episodes_action": "nothing"
+      }
+     }
+    ],
+    "resolutions": {}
+   },
+   "name": "the same, the dependent uploaded before its dependency's original rejection",
+   "namespace": "7ead0000-0000-4000-8000-0000000000a5",
+   "run_order": [
+    "7ead0000-0000-4000-8000-00000000010b",
+    "7ead0000-0000-4000-8000-00000000010c",
+    "7ead0000-0000-4000-8000-00000000010d"
+   ]
+  }
+ ],
+ "suite": "rules"
+}

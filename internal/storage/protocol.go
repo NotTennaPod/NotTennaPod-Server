@@ -139,10 +139,23 @@ func scanFact(row interface{ Scan(...any) error }) (FactRow, error) {
 	return f, err
 }
 
-// Fact returns an archived fact.
+// Fact returns an archived fact; once compaction deleted its bodies its
+// Fact and Receipt are nil and its metadata stays (PROTOCOL §17.3). A
+// replay base reads it from its archive (the main file), through the
+// recording accessor (ObserveFactReads).
 func (a *AccountTx) Fact(opID string) (FactRow, error) {
-	return scanFact(a.w.tx.QueryRowContext(a.w.ctx, `SELECT `+factColumns+` FROM facts WHERE account_id = ? AND op_id = ?`, a.id, opID))
+	f, err := scanFact(a.w.tx.QueryRowContext(a.w.ctx, `SELECT `+factColumns+` FROM `+a.archive("facts")+` WHERE account_id = ? AND op_id = ?`, a.id, opID))
+	if err == nil && a.factRead != nil {
+		if err := a.factRead(f); err != nil {
+			return FactRow{}, err
+		}
+	}
+	return f, err
 }
+
+// ObserveFactReads sets (nil: clears) the function that sees every archived
+// fact Fact returns in this transaction.
+func (a *AccountTx) ObserveFactReads(fn func(FactRow) error) { a.factRead = fn }
 
 // InsertFact archives a fact.
 func (a *AccountTx) InsertFact(f FactRow) error {
@@ -152,9 +165,12 @@ func (a *AccountTx) InsertFact(f FactRow) error {
 	if f.NodePubEpoch == 0 && f.NodePubSeq == 0 {
 		f.NodePubEpoch, f.NodePubSeq = f.PubEpoch, f.PubSeq
 	}
-	_, err := a.w.tx.ExecContext(a.w.ctx, `INSERT INTO facts (account_id, `+factColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.id, f.OpID, f.ContentHash, f.Fact, f.Receipt, f.Type, f.TypeVersion, f.Outcome, f.Frontier, f.Epoch, f.Seq, f.ReceiptIndex, f.PubEpoch, f.PubSeq,
-		f.NodePubEpoch, f.NodePubSeq)
+	if a.holding() {
+		return a.putHeldFact(f)
+	}
+	_, err := a.w.tx.ExecContext(a.w.ctx, `INSERT INTO facts (account_id, `+factColumns+`, receipt_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+		?, ?, ?)`, a.id, f.OpID, f.ContentHash, f.Fact, f.Receipt, f.Type, f.TypeVersion, f.Outcome, f.Frontier, f.Epoch, f.Seq, f.ReceiptIndex, f.PubEpoch,
+		f.PubSeq, f.NodePubEpoch, f.NodePubSeq, ReceiptHash(f.Receipt))
 	return err
 }
 
@@ -255,7 +271,11 @@ func (a *AccountTx) InsertDecision(d DecisionRow) error {
 	if d.PubEpoch == 0 && d.PubSeq == 0 {
 		d.PubEpoch, d.PubSeq = d.Epoch, d.Seq
 	}
-	_, err := a.w.tx.ExecContext(a.w.ctx, `INSERT INTO decisions (account_id, decision_id, decision_type, subject, epoch, seq, normalized_time, decision,
+	table := "decisions"
+	if a.holding() {
+		table = "joined_decisions"
+	}
+	_, err := a.w.tx.ExecContext(a.w.ctx, `INSERT INTO `+table+` (account_id, decision_id, decision_type, subject, epoch, seq, normalized_time, decision,
 		pub_epoch, pub_seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, a.id, d.DecisionID, d.DecisionType, d.Subject, d.Epoch, d.Seq, d.NormalizedTime,
 		d.Decision, d.PubEpoch, d.PubSeq)
 	return err
@@ -265,7 +285,7 @@ func (a *AccountTx) InsertDecision(d DecisionRow) error {
 func (a *AccountTx) IsNodeOrFact(id string) (bool, error) {
 	var n int
 	err := a.w.tx.QueryRowContext(a.w.ctx, `SELECT (SELECT COUNT(*) FROM causal_nodes WHERE account_id = ?1 AND node_id = ?2)
-		+ (SELECT COUNT(*) FROM facts WHERE account_id = ?1 AND op_id = ?2)`, a.id, id).Scan(&n)
+		+ (SELECT COUNT(*) FROM `+a.archive("facts")+` WHERE account_id = ?1 AND op_id = ?2)`, a.id, id).Scan(&n)
 	return n > 0, err
 }
 
@@ -382,7 +402,25 @@ func commitDigest(ctx context.Context, q rowQuerier, accountID string, seq int64
 	var d []byte
 	err := q.QueryRowContext(ctx, `SELECT digest FROM log_commits WHERE account_id = ? AND seq = ?`, accountID, seq).Scan(&d)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
+		// The commit before a log floor keeps its digest (PROTOCOL §17.5), so
+		// a cursor there still verifies.
+		if has, err := hasTable(ctx, q, "compaction_state"); err != nil || !has {
+			return nil, ErrNotFound // a database at an earlier schema
+		}
+		cs, ok, err := compactionState(ctx, q, accountID)
+		if err != nil {
+			return nil, err
+		}
+		if ok && cs.FloorSeq > 0 && seq == cs.FloorSeq-1 {
+			return cs.FloorDigest, nil
+		}
+		// Below the floor the commit index keeps the digests of the
+		// commits it covers (PROTOCOL §17.3, §17.5).
+		err = q.QueryRowContext(ctx, `SELECT digest FROM commit_index WHERE account_id = ? AND seq = ?`, accountID, seq).Scan(&d)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return d, err
 	}
 	return d, err
 }

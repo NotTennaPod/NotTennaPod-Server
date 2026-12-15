@@ -32,12 +32,17 @@ func TestImportTablesCoverEveryAccountTable(t *testing.T) {
 		if err := s.reader.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = 'account_id'`, table).Scan(&has); err != nil {
 			t.Fatal(err)
 		}
-		in, out := slices.Contains(importTables, table), slices.Contains(importExcluded, table)
+		n := 0
+		for _, list := range [][]string{importTables, lineageTables, accountTables} {
+			if slices.Contains(list, table) {
+				n++
+			}
+		}
 		switch {
-		case has == 0 && (in || out):
+		case has == 0 && n > 0:
 			t.Errorf("%s has no account_id but is classified", table)
-		case has == 1 && in == out:
-			t.Errorf("account table %s must be in exactly one of importTables and importExcluded", table)
+		case has == 1 && n != 1:
+			t.Errorf("account table %s must be in exactly one of importTables, lineageTables and accountTables", table)
 		}
 	}
 }

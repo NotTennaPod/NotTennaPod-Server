@@ -26,6 +26,7 @@ import (
 
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/storage"
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/views/viewstest"
 )
 
 // ---- clocks
@@ -322,7 +323,7 @@ type harness struct {
 
 func newHarness(t testing.TB) *harness {
 	t.Helper()
-	h := &harness{t: t, ctx: context.Background(), dir: filepath.Join(t.TempDir(), "data"), clock: newTestClock(),
+	h := &harness{t: t, ctx: context.Background(), dir: viewstest.NewDataDir(t), clock: newTestClock(),
 		vclock: newTestClock(), reg: acceptanceRegistry(), author: randomID()}
 	store, err := storage.Open(h.ctx, h.dir)
 	if err != nil {
@@ -1098,6 +1099,10 @@ func (h *harness) snapshotAll(req SnapshotRequest, prior ...[]byte) (*snapped, e
 	fr := &frames{kind: "item_part"}
 	for first := true; ; first = false {
 		resp, err := h.svc.Snapshot(h.ctx, req)
+		if err == nil && resp.Building != nil {
+			h.svc.Views.Wait()
+			resp, err = h.svc.Snapshot(h.ctx, req)
+		}
 		if err != nil {
 			return out, err
 		}

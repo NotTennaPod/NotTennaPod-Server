@@ -2,6 +2,7 @@ package ops
 
 import (
 	"errors"
+	"fmt"
 	"sort"
 
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
@@ -44,6 +45,11 @@ func provisionalResolutions(c *protocol.ApplyContext) error {
 		row, err := c.Account.Fact(op)
 		if err != nil {
 			return err
+		}
+		if row.Fact == nil {
+			// Registrations keep their bodies for life (PROTOCOL §17.3); one
+			// without is never decoded as an empty one.
+			return fmt.Errorf("ops: registration %s: %w", op, storage.ErrCompacted)
 		}
 		v, err := contract.DecodeJSON(row.Fact)
 		if err != nil {

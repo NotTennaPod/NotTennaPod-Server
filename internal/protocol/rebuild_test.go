@@ -433,8 +433,8 @@ func TestRebuildAdmitsServerDecisions(t *testing.T) {
 	}
 }
 
-// A rebuild checkpoints the write-ahead log after it commits, in place or
-// staged (PROTOCOL §14), and only once the account is no longer busy: a push
+// A rebuild checkpoints the write-ahead log after it commits
+// (PROTOCOL §14), and only once the account is no longer busy: a push
 // arriving while the housekeeping runs is accepted, never answered
 // server_busy. A failed checkpoint never fails the rebuild, which is
 // published once.
@@ -484,19 +484,6 @@ func TestRebuildCheckpointsTheWAL(t *testing.T) {
 	}
 	if !slices.Equal(calls, []string{"rebuild"}) || !slices.Equal(during, []string{"accepted"}) || headSeq(t, h.store, h.account) != before+2 {
 		t.Fatalf("after a rebuild in place: checkpoints %q, pushes during them %q, head %d (was %d)", calls, during, headSeq(t, h.store, h.account), before)
-	}
-	calls, during = nil, nil
-	if _, err := h.db().Exec(`UPDATE records SET value = '{"text":"tampered again"}' WHERE account_id = ? AND entity_id = ?`, h.account, uid(3, 1)); err != nil {
-		t.Fatal(err)
-	}
-	h.svc.StagingThreshold = 1
-	before = headSeq(t, h.store, h.account)
-	report, err = h.svc.Rebuild(h.ctx, h.account)
-	if err != nil || !report.Committed || !report.Staged {
-		t.Fatalf("staged rebuild: %v %s", err, describeReport(report))
-	}
-	if !slices.Equal(calls, []string{"staged rebuild"}) || !slices.Equal(during, []string{"accepted"}) || headSeq(t, h.store, h.account) != before+2 {
-		t.Fatalf("after a staged rebuild: checkpoints %q, pushes during them %q, head %d (was %d)", calls, during, headSeq(t, h.store, h.account), before)
 	}
 	pushing = false
 	if err := h.store.VerifyChain(h.ctx, h.account); err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -33,6 +34,11 @@ type vectorRecovery struct {
 	explicit bool  // the batch holds explicit receipts (evidence of a lost timeline is possible)
 	uploaded map[string]bool
 	key      storage.ReceiptKey
+	// answers are each uploaded entry's answer, in upload order
+	// (recovery_rules' expected.answers).
+	answers []map[string]any
+	// ids are the recoveries the runner opened.
+	ids []string
 	// mid: the last upload ended no request (no recovery_end, no
 	// unification): it published nothing, so the publication invariant is
 	// not due (only at publication boundaries).
@@ -53,6 +59,9 @@ func newVectorRecovery(t *testing.T, store *storage.Store, svc *protocol.Service
 }
 
 func (v *vectorRecovery) open() {
+	if !slices.Contains(v.ids, v.recovery) {
+		v.ids = append(v.ids, v.recovery)
+	}
 	err := v.store.Write(context.Background(), func(tx *storage.WriteTx) error {
 		acct := tx.Account(v.account)
 		if _, err := acct.Installation(v.install); err != nil {
@@ -249,8 +258,13 @@ func (v *vectorRecovery) flush(steps protocol.RecoveryEndSteps, choices any, at 
 			v.t.Fatalf("arrival %d: recovery upload: %v", at-1, err)
 		}
 		for _, r := range resp.Results {
+			a := map[string]any{"id": r.ID, "answer": r.Status}
+			if r.Reason != "" {
+				a["reason"] = r.Reason
+			}
+			v.answers = append(v.answers, a)
 			switch r.Status {
-			case "joined", "known", "replaced":
+			case "joined", "known", "replaced", "before_floor":
 			case "conflict":
 				v.t.Logf("arrival %d: %s %s: conflict (changes nothing)", at-1, r.Kind, r.ID)
 			default:

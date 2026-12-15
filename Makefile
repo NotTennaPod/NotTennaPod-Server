@@ -1,61 +1,26 @@
 GO ?= go
+ALL_BASES ?= 0
 PYTHON ?= python3
 VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/NotTennaPod/NotTennaPod-Server/internal/version.Version=$(VERSION)
 ifndef CONTRACT_SEED
-CONTRACT_SEED := $(shell date +%s)
+CONTRACT_SEED := $(shell $(PYTHON) -c 'import secrets; print(10000 + secrets.randbelow(2**31))')
 endif
 
 # Every test here runs at the size it declares: the size, seed and selection
 # variables a shell may hold (NTP_*, apart from NTP_REQUIRE_FFMPEG, which only
 # turns the media tests' skip into a failure) and GOFLAGS (-short, -run) are not
 # passed on. A run that wants another size sets it on its own line.
-LEFT_OUT := $(foreach v,$(filter-out NTP_REQUIRE_FFMPEG,$(filter NTP_% GOFLAGS,$(.VARIABLES))),$(if $(value $(v)),$(v)))
+LEFT_OUT := $(foreach v,$(filter-out NTP_REQUIRE_FFMPEG NTP_RUNNER,$(filter NTP_% GOFLAGS,$(.VARIABLES))),$(if $(value $(v)),$(v)))
 unexport $(filter-out NTP_REQUIRE_FFMPEG,$(filter NTP_%,$(.VARIABLES)))
 override GOFLAGS :=
 export GOFLAGS
 
-# The storage tests that run smaller under the race detector (raceEnabled):
-# check's last step runs them at full size without it. The importer's queue
-# budget, smaller under race and -short too, runs at full size in MEDIUM's and
-# FULL's run of every package, once.
-FULL_SIZE_TESTS = ^(TestQueueAdmissionMatchesTheRangeScan|TestImportQueueAdmissionIsLinear|TestOutOfRankQueueAdmissionIsLinear|TestQueueAdmissionIsFlatInUnrelatedHistory|TestSmallCommandsAfterAWideFact|TestConnectedHistoryCostsOneReadOfIt|TestOfflineBurstPlacementReadsAFewRows|TestNodesArePlacedInTheEarlierServersOrder|TestUsedUpGapsRespaceTheirNeighbourhood|TestPlacementIsTheEarlierLookups|TestNodeAfterManyDependencies)$$
+EXPORT_TIMING = TestExportBuildsDoNotSlowPushes
+JOBS = $(if $(GOMAXPROCS),$(GOMAXPROCS),5)
+RUN_TESTS = scripts/test-tmp.sh $(PYTHON) scripts/check_ops.py
 
-# The long race run (docs/TESTING.md, FULL): make check LONG_RACE=1, which make
-# full runs. Everything runs under the race detector then, RACE_FREE_TESTS and
-# RACE_FULL_ONLY too; without it (MEDIUM) make check leaves them out of its race
-# run, and MEDIUM runs them without the race detector.
-LONG_RACE ?=
-
-# Tests in which no race report about this server's code can arise: each
-# runs in one goroutine, or its only other goroutines are another package's
-# (storage's restore space watch, joined before Restore returns; database/sql's
-# own). A test leaves this list when it starts a goroutine of its own; the
-# runner refuses the list while one reaches a goroutine (scripts/check_ops.py).
-# The feed parser's are its long inputs, corpora and cancellations, and
-# androiddb's reads every older Android schema.
-RACE_FREE_TESTS = \
-	internal/ops:TestRuleVectors internal/ops:TestIncrementalPublicationEqualsFull \
-	internal/ops:TestListeningArrivalOrderDoesNotChangeProjections internal/ops:TestRebuildAfterRecoverySeeds \
-	internal/ops:TestArrivalOrderDoesNotChangeProjections internal/ops:TestQueueArrivalOrderDoesNotChangeProjections \
-	internal/ops:TestQueueReplayExamples internal/ops:TestRefreshPartLayout \
-	internal/queue:TestReplayPersistentStateEqualsReference internal/queue:TestLISIsTheQuadraticRun \
-	internal/protocol:TestSequencingInOrder \
-	internal/feed:TestResolveLongMatchesNetURL internal/feed:TestLongTagNameStopsAtCancellation \
-	internal/feed:TestEntityDeclarationsMatchTheExpression internal/feed:TestDatesGoldenCorpus \
-	internal/feed:TestDateWeekdayRetryIsLinear internal/feed:TestCorpus internal/feed:TestLongDateStopsAtCancellation \
-	internal/feed:TestStructureBudgets internal/feed:TestLongEntityDeclarationStopsAtCancellation \
-	internal/feed:TestDateWeekdayRetryAnswersAsRenormalizing internal/feed:TestManyAttributesStopAtCancellation \
-	internal/importer/androiddb:TestOlderVersionsMatchAndroidUpgrades
-# The API's read-model sequence under the race detector costs hours at any
-# size that reaches every step kind (about 2.8 h at 68 steps, 5 h at its default
-# 300): only the long race run takes it, at 300. MEDIUM runs it at 300 steps
-# without the race detector; its race evidence is the import job beside the
-# requests, which the 300 steps contain.
-RACE_FULL_ONLY = internal/api:TestReadModelRandomCommits
-RACE_SKIPS = $(if $(LONG_RACE),,$(foreach t,$(RACE_FREE_TESTS),--race-skip $(t)) $(foreach t,$(RACE_FULL_ONLY),--race-full-only $(t)))
-
-# The server's core (docs/TESTING.md), part of SHORT: the data-safety and
+# The server's core (docs/TESTING.md) covers the data-safety and
 # fixed-rule rows of the keep list. A test file named here contributes every
 # test it declares, so a test added to it joins the core; DIR:Name is one test
 # and DIR:Prefix* every test of DIR with that prefix. check_ops.py core fails
@@ -66,25 +31,37 @@ CORE_TESTS = \
 	'internal/storage:TestMigration*' 'internal/storage/backup*_test.go' 'internal/storage/restore*_test.go' \
 	internal/storage/startup_test.go internal/storage/integrity_test.go internal/storage/keysfile_test.go \
 	internal/storage/account_cascade_test.go internal/storage:TestAccountIsolation \
-	internal/storage/rewind_test.go \
+	internal/storage/credentials_test.go internal/storage/replace_test.go \
+	internal/storage/history_test.go internal/storage/seals_test.go internal/ops/history_test.go \
 	internal/ops:TestRuleVectors internal/ops/recovery_test.go internal/ops/recovery_accounts_test.go 'internal/ops/staged_*_test.go' \
+	internal/ops/readiness_test.go internal/ops/replay_base_test.go internal/ops/derivation_test.go \
+	internal/protocol/base_test.go internal/protocol/version2_test.go internal/protocol/version2_vectors_test.go \
+	internal/auth/claims_vectors_test.go internal/storage/receipt_hash_vectors_test.go internal/storage/alive_vectors_test.go internal/api/version2_test.go \
+	internal/storage/primitive_vectors_test.go internal/ops/recovery_wire_test.go internal/ops/cut_coverage_vectors_test.go internal/api/recovery2_test.go \
 	internal/protocol:TestCrashDuringPushAppliesEveryOperationExactlyOnce \
 	internal/importer:TestImportFlow internal/importer:TestImportResumesAfterACrash \
 	internal/importer:TestResumedImportKeepsMergedChapters internal/importer:TestImportResumesAfterAStagingTimeout \
-	internal/importer:TestInvalidFileReleasesTheAccount internal/importer:TestImportVectors \
-	internal/api/restore_test.go internal/api/recovery_jobs_test.go \
+	internal/importer:TestInvalidFileReleasesTheAccount internal/importer:TestImportVectors internal/importer/replace_test.go \
+	internal/export:TestExportVectors internal/export:TestServerLibrariesReimport \
+	internal/api/restore_test.go internal/api/recovery_jobs_test.go internal/api/credentials_test.go internal/api/replace_test.go \
 	internal/api:TestDeleteAccountCascadesAndSparesOthers
 
 CORE_PACKAGES = ./internal/contract/... ./internal/queue ./internal/feed ./internal/backupsched
 
-# The packages a change's run and SHORT run with -short (docs/TESTING.md,
+# The packages a change and medium run with -short (docs/TESTING.md,
 # "Sizes"): their load tests skip, the queue's oracle runs a fifth of its
-# nodes and the importer's queue budget imports its small library; MEDIUM and
-# FULL run them at full size.
+# nodes and the importer's queue budget imports its small library.
+# The release runs them at full size.
 SHORT_PACKAGES = internal/queue internal/ops internal/importer
 SHORT_FLAGS = $(foreach p,$(SHORT_PACKAGES),--short $(p))
 
-.PHONY: build check contract core change short medium full own-sizes cross-build media-acceptance acceptance-witness docker
+.PHONY: build check contract core change medium full long verify own-sizes cross-build media-acceptance acceptance-witness docker
+
+# The tests' throwaway stores go on a RAM-backed temporary folder
+# (scripts/test-tmp.sh says why and how): the same code and settings, without
+# the wait for the drive at every commit. REAL_DRIVE puts a run back on the
+# drive: the load and scale tests, whose times are about one.
+REAL_DRIVE = env -u TMPDIR
 
 build:
 	mkdir -p .work/bin
@@ -92,78 +69,126 @@ build:
 
 # The contract's independent definition: the Python reference against the
 # vectors and the model checks.
+CONTRACT_CHECKS = model selftest check_vectors selftest_protocol2 selftest_rules selftest_import selftest_export check_rules
+.PHONY: contract-checks $(CONTRACT_CHECKS)
 contract:
+	+$(MAKE) -j$(JOBS) -k contract-checks
+contract-checks: $(CONTRACT_CHECKS)
+model:
 	$(PYTHON) spec/conformance/model_checks.py
-	$(PYTHON) contract/reference/selftest.py
-	$(PYTHON) contract/reference/check_vectors.py contract/vectors
-	$(PYTHON) contract/reference/selftest_rules.py --quick
-	$(PYTHON) contract/reference/selftest_import.py
-	$(PYTHON) contract/reference/check_rules.py contract/vectors
+$(filter-out model,$(CONTRACT_CHECKS)):
+	$(PYTHON) contract/reference/$@.py $(if $(filter check_%,$@),contract/vectors,$(if $(filter selftest_rules,$@),--quick))
 
-core: contract
-	$(PYTHON) scripts/check_ops.py core --go '$(GO)' --timeout 40m $(foreach p,$(CORE_PACKAGES),--packages $(p)) \
-		$(foreach t,$(CORE_TESTS),--tests $(t)) $(SHORT_FLAGS)
+CORE_FLAGS = $(foreach p,$(CORE_PACKAGES),--packages $(p)) $(foreach t,$(CORE_TESTS),--tests $(t))
+core: own-sizes contract
+	$(RUN_TESTS) core --go '$(GO)' --timeout 15m $(CORE_FLAGS) $(SHORT_FLAGS)
 
-# A change's packages (docs/TESTING.md, "What a change runs"): SELECT is go
-# test's -timeout, -run and -skip and the packages, as written (make would take
-# the $ of a pattern's '...$' for its own), with SHORT_PACKAGES at their short
-# size.
-change: export CHANGE_SELECT = $(value SELECT)
-change: own-sizes
-	@test -n "$$CHANGE_SELECT" || { echo "usage: make change SELECT='-timeout 40m -skip ... <packages>'" >&2; exit 2; }
-	eval "set -- $$CHANGE_SELECT" && $(PYTHON) scripts/check_ops.py select --go '$(GO)' $(SHORT_FLAGS) -- "$$@"
+.PHONY: release race change-packages sequences runner-tests rerun loads recovery-timing scale-ram scale-disk
+change-packages:
+	NTP_REQUIRE_FFMPEG=1 NTP_REBUILD_ALL_BASES=$(ALL_BASES) $(RUN_TESTS) change-packages --go '$(GO)' --timeout 40m $(SHORT_FLAGS) \
+		$(foreach p,$(SCOPE_PACKAGES),--packages $(p)) $(if $(filter 1,$(WITH_CORE)),$(CORE_FLAGS))
 
-# SHORT (docs/TESTING.md): the fundamentals, in at most 20 minutes. The core,
-# gofmt and vet over every package, and the two read-model sequences at their
-# shortest size that reaches every step kind, one seed each.
-short: own-sizes core
-	test -z "$$($(GO) fmt ./...)"
+race:
+	$(RUN_TESTS) race $(if $(filter change,$(CHECK_MODE)),--part change) --go '$(GO)' --timeout 45m $(SHORT_FLAGS) $(foreach p,$(filter-out ./...,$(SCOPE_PACKAGES)),--packages $(p))
+
+runner-tests:
+	$(PYTHON) -m unittest discover -s scripts -p test_check_ops.py
+
+rerun: own-sizes
+	$(RUN_TESTS) rerun --go '$(GO)' --previous "$$RUN" --test "$$TEST"
+
+# On request, check every package at change sizes.
+verify: own-sizes contract format vet
+
+format:
+	test -z "$$(gofmt -l cmd internal scripts/raceguard)"
+
+vet:
 	$(GO) vet ./...
-	NTP_READMODEL_STEPS=68 NTP_READMODEL_SEED=1 $(PYTHON) scripts/check_ops.py select --go '$(GO)' -- \
-		-timeout 40m -run '^TestReadModelRandomCommits$$' ./internal/api
-	NTP_READMODEL_STEPS=100 NTP_READMODEL_SEED=1 $(PYTHON) scripts/check_ops.py select --go '$(GO)' -- \
-		-timeout 40m -run '^TestIncrementalEqualsFullBuild$$' ./internal/views
 
-# MEDIUM (docs/TESTING.md), about 2 hours: make check (whose race run is the
-# media acceptance too: it requires ffmpeg) and every package but ops (which
-# make check ran so) without the race detector at its full default size. FULL: the same with the long race run,
-# then the long and the power-user sizes.
-full: override LONG_RACE = 1
-medium full: own-sizes check
-	NTP_READMODEL_BUDGETS=full $(PYTHON) scripts/check_ops.py select --go '$(GO)' -- -timeout 0 $$($(GO) list ./... | grep -v '/internal/ops$$')
-	$(if $(filter full,$@),NTP_READMODEL_LONG=1 NTP_QUEUE_ADMISSION_LONG=1 $(PYTHON) scripts/check_ops.py select --go '$(GO)' -- -timeout 0 \
+medium: verify sequences
+	$(RUN_TESTS) medium --go '$(GO)' --timeout 25m $(SHORT_FLAGS)
+sequences:
+	+$(MAKE) -j$(JOBS) -k short-api short-views
+.PHONY: short-api short-views
+short-api:
+	NTP_READMODEL_STEPS=68 NTP_READMODEL_SEED=1 $(RUN_TESTS) select --go '$(GO)' -- $(if $(filter change,$(CHECK_MODE)),-short) -timeout 15m -run '^TestReadModelRandomCommits$$' ./internal/api
+short-views:
+	NTP_READMODEL_STEPS=100 NTP_READMODEL_SEED=1 $(RUN_TESTS) select --go '$(GO)' -- -timeout 10m -run '^TestIncrementalEqualsFullBuild$$' ./internal/views
+
+# The release check. Run normal sizes once, then the drive measurements.
+# Ops has its own inventory and generated cases in check.
+VIEW_BUDGETS = TestApplyBudget|TestScreenBudget|TestBoundaryChangePagesAndBatches|TestTwoTabsAnchoredDeep|TestQueueSkipsHiddenPodcasts|TestContinueWitnesses
+# One seed for all groups. Only the driver acquires shared-machine slots.
+.PHONY: format vet other-race ops-race random-contract queue-replay ops-default packages budgets scale export-timing
+change release full check: export CONTRACT_SEED := $(CONTRACT_SEED)
+change release full check: own-sizes
+	$(PYTHON) scripts/check_ops.py $@ --go '$(GO)' --make '$(MAKE)' --runner '$(NTP_RUNNER)' --since "$$SINCE"
+
+packages:
+	@echo "extra sequence seed: $(CONTRACT_SEED)"
+	NTP_REQUIRE_FFMPEG=1 NTP_EXTRA_SEED=$(CONTRACT_SEED) $(RUN_TESTS) select --go '$(GO)' -- -timeout 45m \
+		-skip '^($(VIEW_BUDGETS)|TestIncrementalEqualsFullBuildAtScale|$(EXPORT_TIMING))$$' \
+		$(if $(filter-out ./...,$(SCOPE_PACKAGES)),$(filter-out ./internal/ops,$(SCOPE_PACKAGES)),$$($(GO) list ./... | grep -v '/internal/ops$$'))
+
+budgets:
+	NTP_READMODEL_BUDGETS=full $(REAL_DRIVE) $(PYTHON) scripts/check_ops.py select --go '$(GO)' -- \
+		-timeout 10m -run '^($(VIEW_BUDGETS))$$' ./internal/views
+
+scale: scale-disk scale-ram
+scale-disk:
+	NTP_READMODEL_SCALE=1 NTP_SCALE=1 $(REAL_DRIVE) $(PYTHON) scripts/check_ops.py select --go '$(GO)' -- -timeout 30m \
+		-run '^(TestCacheElectionAtScale|TestCacheBroadChangesHeldState|TestLatestListeningBudget|TestRecoveryJobScale)$$' ./internal/views ./internal/api
+
+.PHONY: scale-api scale-views
+scale-ram:
+	+$(MAKE) -j$(JOBS) -k scale-api scale-views
+scale-api:
+	NTP_READMODEL_SCALE=1 NTP_READMODEL_STEPS=68 $(RUN_TESTS) select --go '$(GO)' -- -timeout 45m -run '^TestReadModelRandomCommits$$' ./internal/api
+scale-views:
+	NTP_READMODEL_SEED=11 $(RUN_TESTS) select --go '$(GO)' -- -timeout 45m -run '^TestIncrementalEqualsFullBuildAtScale$$' ./internal/views
+
+# Requested separately for deep history or concurrency investigations.
+long: own-sizes
+	$(RUN_TESTS) select --go '$(GO)' -- -race -timeout 8h -run '^TestReadModelRandomCommits$$' ./internal/api
+	NTP_READMODEL_LONG=1 NTP_QUEUE_ADMISSION_LONG=1 $(REAL_DRIVE) $(PYTHON) scripts/check_ops.py select --go '$(GO)' -- -timeout 7h \
 		-run '^(TestIncrementalEqualsFullBuild|TestIncrementalEqualsFullBuildAtScale|TestReadModelRandomCommits|TestCaptureIsExactThroughTheWriters|TestPtreeAgainstASortedSlice|TestQueueAdmissionMatchesTheRangeScan)$$' \
-		./internal/views ./internal/views/ptree ./internal/api ./internal/storage)
-	$(if $(filter full,$@),NTP_READMODEL_SCALE=1 NTP_SCALE=1 $(PYTHON) scripts/check_ops.py select --go '$(GO)' -- -timeout 0 \
-		-run '^(TestCacheElectionAtScale|TestCacheBroadChangesHeldState|TestReadModelRandomCommits|TestRecoveryJobScale)$$' ./internal/views ./internal/api)
+		./internal/views ./internal/views/ptree ./internal/api ./internal/storage
 
 # Says which variables the tests do not get (LEFT_OUT, above).
 own-sizes:
 	$(if $(LEFT_OUT),@echo "make: not passed to the tests (they run at their own sizes): $(LEFT_OUT)",@true)
 
-# The race and contract checks of MEDIUM and FULL (FULL with LONG_RACE=1).
-check: contract
-	GO='$(GO)' $(PYTHON) -m unittest discover -s scripts -p 'test_check_ops.py'
-	test -z "$$($(GO) fmt ./...)"
-	$(GO) vet ./...
-	$(PYTHON) scripts/check_ops.py other-race --go '$(GO)' $(RACE_SKIPS)
-	$(PYTHON) scripts/check_ops.py ops --race --go '$(GO)' $(RACE_SKIPS)
+# Whole-package detector sweeps are available on request.
+other-race:
+	$(RUN_TESTS) other-race --timeout 4h --go '$(GO)' --race-separate internal/api:TestReadModelRandomCommits --race-separate internal/api:$(EXPORT_TIMING)
+
+ops-race:
+	$(RUN_TESTS) ops --race --timeout 5h --go '$(GO)'
+
+random-contract:
 	@echo "contract random seed: $(CONTRACT_SEED)"
 	rm -rf .work/contract-random
 	$(GO) run ./cmd/contract-vectors -random 10000 -seed $(CONTRACT_SEED) -out .work/contract-random
 	$(PYTHON) contract/reference/check_vectors.py .work/contract-random
+
+queue-replay:
 	# The reference's queue replay against its properties, over its
 	# hand-written cases (docs/CONTRACT.md, "Hand-written cases").
 	$(PYTHON) contract/reference/check_queue_replay.py
-	# ops without the race detector, once: the fixed rule vectors with the
-	# generated random and recovery cases, and the loads at their defaults.
-	rm -rf .work/rules-random-check
-	$(PYTHON) contract/reference/gen_rule_cases.py .work/rules-random-check --cases 40 --seed $(CONTRACT_SEED) --file rules_random_generated.json
-	$(PYTHON) contract/reference/gen_rule_cases.py .work/rules-random-check --recovery --cases 40 --seed 8001 --file rules_recovery_generated.json
-	NTP_RULE_CASES=$(CURDIR)/.work/rules-random-check $(PYTHON) scripts/check_ops.py ops --go '$(GO)'
-	$(GO) test -count=1 -timeout 0 -run '^TestCatalogRevisionsResultsUnchanged$$' ./internal/storage
-	# Budgets and oracles the race detector runs smaller, at their full size.
-	$(GO) test -count=1 -timeout 0 -run '$(FULL_SIZE_TESTS)' ./internal/storage
+
+RULE_DIR = $(CURDIR)/.work/rules-$(CONTRACT_SEED)
+ops-default:
+	mkdir -p "$(RULE_DIR)"
+	$(PYTHON) contract/reference/gen_rule_cases.py "$(RULE_DIR)" --cases 40 --seed $(CONTRACT_SEED) --file rules_random_generated.json
+	$(PYTHON) contract/reference/gen_rule_cases.py "$(RULE_DIR)" --recovery --cases 40 --seed 8001 --file rules_recovery_generated.json
+	NTP_RULE_CASES="$(RULE_DIR)" NTP_REBUILD_ALL_BASES=$(ALL_BASES) $(RUN_TESTS) ops --part ordinary --timeout 45m --go '$(GO)'
+
+loads recovery-timing:
+	$(REAL_DRIVE) $(PYTHON) scripts/check_ops.py ops --part $@ --timeout 40m --go '$(GO)'
+
+export-timing:
+	$(REAL_DRIVE) $(PYTHON) scripts/check_ops.py select --go '$(GO)' -- -race -timeout 9m -run '^$(EXPORT_TIMING)$$' ./internal/api
 
 # The platforms the container image runs.
 cross-build:
@@ -172,11 +197,10 @@ cross-build:
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o .work/bin/nottennapod-server-linux-amd64 ./cmd/nottennapod-server
 
 # The media acceptance needs ffmpeg and ffprobe (PROTOCOL §13): here the
-# compatibility tests fail instead of skipping without them. make check's race
-# run requires them the same way (scripts/check_ops.py other-race), so MEDIUM
-# and FULL do not run this; it runs the media package alone.
+# compatibility tests fail instead of skipping without them. Both scoped
+# checks also require the media tools whenever they select this package.
 media-acceptance:
-	NTP_REQUIRE_FFMPEG=1 $(GO) test -race -count=1 -timeout 0 ./internal/media
+	NTP_REQUIRE_FFMPEG=1 scripts/test-tmp.sh $(GO) test -race -count=1 -timeout 10m ./internal/media
 
 # The server's acceptance witness (PROTOCOL §16): on a copy of a stopped
 # server's data directory, the database's integrity, every account's log

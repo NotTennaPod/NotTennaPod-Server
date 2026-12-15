@@ -117,7 +117,7 @@ func TestCancelUploadingReturnsDeletesAndAllowsNewReservation(t *testing.T) {
 	if err := r.Chunk(ctx, allow, e.account, again.ImportID, 0, data); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Finish(ctx, allow, e.account, again.ImportID); err != nil {
+	if _, err := r.Finish(ctx, allow, e.account, again.ImportID, Confirm{}); err != nil {
 		t.Fatal(err)
 	}
 	if done := waitFor(t, r, e.account, again.ImportID); done.Status != "published" {
@@ -152,7 +152,7 @@ func TestCancelProcessingIs409(t *testing.T) {
 	ctx := context.Background()
 	data, fp := opmlOf(2, 0)
 	im := reserveSent(t, r, e.account, data, fp, len(data))
-	if _, err := r.Finish(ctx, allow, e.account, im.ImportID); err != nil {
+	if _, err := r.Finish(ctx, allow, e.account, im.ImportID, Confirm{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.Cancel(ctx, allow, e.account, im.ImportID); !errors.Is(err, ErrNotUploading) {
@@ -215,7 +215,7 @@ func TestCancelRacesFinishAndChunk(t *testing.T) {
 	// Finish first: the cancel is refused.
 	a := otherAccount(t, e)
 	im := reserveSent(t, r, a, data, fp, len(data))
-	if _, err := r.Finish(ctx, allow, a, im.ImportID); err != nil {
+	if _, err := r.Finish(ctx, allow, a, im.ImportID, Confirm{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.Cancel(ctx, allow, a, im.ImportID); !errors.Is(err, ErrNotUploading) {
@@ -230,7 +230,7 @@ func TestCancelRacesFinishAndChunk(t *testing.T) {
 	if _, err := r.Cancel(ctx, allow, b, im.ImportID); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := r.Finish(ctx, allow, b, im.ImportID); err != nil || got.Status != "failed" {
+	if got, err := r.Finish(ctx, allow, b, im.ImportID, Confirm{}); err != nil || got.Status != "failed" {
 		t.Fatalf("finish after cancel: %+v %v", got, err)
 	}
 	if err := r.Chunk(ctx, allow, b, im.ImportID, 0, data); !errors.Is(err, ErrNotUploading) {
@@ -247,7 +247,7 @@ func TestCancelRacesFinishAndChunk(t *testing.T) {
 		var cancelErr, finishErr, chunkErr error
 		wg.Add(3)
 		go func() { defer wg.Done(); _, cancelErr = r.Cancel(ctx, allow, acct, im.ImportID) }()
-		go func() { defer wg.Done(); _, finishErr = r.Finish(ctx, allow, acct, im.ImportID) }()
+		go func() { defer wg.Done(); _, finishErr = r.Finish(ctx, allow, acct, im.ImportID, Confirm{}) }()
 		go func() { defer wg.Done(); chunkErr = r.Chunk(ctx, allow, acct, im.ImportID, 0, data) }()
 		wg.Wait()
 		if finishErr != nil || (chunkErr != nil && !errors.Is(chunkErr, ErrNotUploading)) {
@@ -399,7 +399,7 @@ func TestChangedChunkBoundariesDetected(t *testing.T) {
 	if st := status(t, r, e.account, im.ImportID); !webLayout(size, st.Chunks, 3*mib) || st.Received != size {
 		t.Fatalf("the new upload %v", st.Chunks)
 	}
-	if _, err := r.Finish(ctx, allow, e.account, im.ImportID); err != nil {
+	if _, err := r.Finish(ctx, allow, e.account, im.ImportID, Confirm{}); err != nil {
 		t.Fatal(err)
 	}
 	if done := waitFor(t, r, e.account, im.ImportID); done.Status != "published" {
@@ -463,7 +463,7 @@ func TestProgressNeverScansPerPoll(t *testing.T) {
 	const n = 12
 	data, fp := opmlOf(n, 0)
 	im := reserveSent(t, r, e.account, data, fp, len(data))
-	if _, err := r.Finish(ctx, allow, e.account, im.ImportID); err != nil {
+	if _, err := r.Finish(ctx, allow, e.account, im.ImportID, Confirm{}); err != nil {
 		t.Fatal(err)
 	}
 	if done := waitFor(t, r, e.account, im.ImportID); done.Status != "published" {
@@ -555,7 +555,7 @@ func TestProcessingProgressCountersAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &Runner{Store: e.svc.Store, Service: e.svc, Dir: broken.Dir}
-	if _, err := r.stagingBase(ctx, staging, e.account); err != nil {
+	if _, err := r.stagingBase(ctx, staging, im); err != nil {
 		t.Fatal(err)
 	}
 	lib, err := androiddb.Read(ctx, fixtureDB, t.TempDir())
@@ -614,7 +614,7 @@ func publishWith(t *testing.T, e *env, r *Runner, n int, members func() []string
 	ctx := context.Background()
 	data, fp := opmlOf(n, 0)
 	im := reserveSent(t, r, e.account, data, fp, len(data))
-	if _, err := r.Finish(ctx, allow, e.account, im.ImportID); err != nil {
+	if _, err := r.Finish(ctx, allow, e.account, im.ImportID, Confirm{}); err != nil {
 		t.Fatal(err)
 	}
 	done := waitFor(t, r, e.account, im.ImportID)
@@ -828,7 +828,7 @@ func TestFinishedCohortForgottenWithoutAPoll(t *testing.T) {
 	other := otherAccount(t, e)
 	data, fp := opmlOf(1, 0)
 	o := reserveSent(t, r, other, data, fp, len(data))
-	if _, err := r.Finish(context.Background(), allow, other, o.ImportID); err != nil {
+	if _, err := r.Finish(context.Background(), allow, other, o.ImportID, Confirm{}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, r, other, o.ImportID)
@@ -891,7 +891,7 @@ func TestCohortAttemptNotPersistedAndListingFailure(t *testing.T) {
 	ctx := context.Background()
 	data, fp := opmlOf(2, 0)
 	im2 := reserveSent(t, r2, e2.account, data, fp, len(data))
-	if _, err := r2.Finish(ctx, allow, e2.account, im2.ImportID); err != nil {
+	if _, err := r2.Finish(ctx, allow, e2.account, im2.ImportID, Confirm{}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, r2, e2.account, im2.ImportID)

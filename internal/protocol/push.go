@@ -39,7 +39,10 @@ func Bounds() map[string]any {
 	return map[string]any{"max_request_bytes": MaxRequestBytes, "max_operations": MaxOperations,
 		"max_unframed_fact_bytes": MaxUnframedFact, "max_part_bytes": MaxPartBytes, "max_part_count": MaxPartCount,
 		"max_framed_fact_bytes": MaxFramedFact, "max_fact_depth": MaxFactDepth,
-		"page_bytes": PageBytes, "recovery_inventory": MaxRecoveryInventory}
+		"page_bytes": PageBytes, "recovery_inventory": MaxRecoveryInventory,
+		// Protocol 2 (PROTOCOL §17.19).
+		"history_window_days": HistoryWindowDays, "recovery_open_running_days": 30, "max_frontier_page": MaxFrontierPage,
+		"max_snapshot_keys": MaxSnapshotKeys, "push_wait_seconds": int64(PushWait / time.Second), "request_encodings": []any{"gzip"}}
 }
 
 // Error is a protocol error answered as a PROTOCOL §10 error body.
@@ -48,7 +51,8 @@ type Error struct {
 	Code       string
 	Message    string
 	Missing    []string
-	RetryAfter time.Duration // for server_busy
+	RetryAfter time.Duration  // for server_busy
+	Extra      map[string]any // further members of the error body
 }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
@@ -72,6 +76,9 @@ type Service struct {
 	// Random supplies the server's choices in decisions (nil: crypto/rand);
 	// rule vectors replay recorded choices through it.
 	Random Randomness
+	// CompactionOff is --compaction off: no compaction runs and no history
+	// is removed (PROTOCOL §17.4).
+	CompactionOff bool
 
 	// beforeCommit is a test hook inside the push transaction.
 	beforeCommit func() error
@@ -126,6 +133,21 @@ type PushRequest struct {
 	AckedInstallSeq int64
 	Operations      []PushOp
 	Secrets         []Secret
+	// Stale is the push's consent for late or discarded operations
+	// (PROTOCOL §17.7); nil for none.
+	Stale *StaleConsent
+	// Protocol is the version the request carried (PROTOCOL §17.1);
+	// SyncStamp the stamp it presents (§17.9), nil for none.
+	Protocol  int
+	SyncStamp map[string]any
+}
+
+// StaleConsent applies to the push's operations with install_seq at most
+// Through: "merge" admits late facts by the unchanged order, "discard"
+// archives every new one rejected with reason "discarded".
+type StaleConsent struct {
+	Decision string // "merge" or "discard"
+	Through  int64
 }
 
 // PushResult is one operation's result.
@@ -135,6 +157,10 @@ type PushResult struct {
 	Receipt      map[string]any `json:"receipt,omitempty"`
 	Missing      []string       `json:"missing,omitempty"`
 	PartsPresent []int          `json:"parts_present,omitempty"`
+	// ReceiptExpired: a duplicate whose receipt compaction deleted
+	// (PROTOCOL §17.7); the client retires the entry once its cursor is at or
+	// past the log floor.
+	ReceiptExpired bool `json:"receipt_expired,omitempty"`
 }
 
 // PushResponse is the push response body.
@@ -167,6 +193,12 @@ type commitBuilder struct {
 	queueKeys    bool // key writes the replay does not derive (a recovered layout)
 	queueState   any
 	after        []func(storage.Head)
+	// sink, when set (a staged derivation's replay), is told every scope
+	// the commit refolds or marks for its refold: the derivation's dirty set.
+	sink func(scope string)
+	// published, when set (a staged derivation's refold of one scope), is
+	// told every record the commit publishes, changed or not.
+	published func(entity, id, group string)
 }
 
 // runAfter runs the commit's after-commit work with the account's head.
@@ -190,6 +222,18 @@ func (b *commitBuilder) nextIndex() int64 {
 	i := b.index
 	b.index++
 	return i
+}
+
+// sign places a decision in the commit at rev, at its next index, and signs
+// it with the commit's key: its canonical bytes.
+func (b *commitBuilder) sign(accountID string, rev storage.Revision, obj map[string]any) ([]byte, error) {
+	obj["epoch"], obj["seq"], obj["index"], obj["key_id"] = rev.Epoch, rev.Seq, b.nextIndex(), b.key.ID
+	mac, err := contract.SignedMAC(b.key.Secret, accountID, obj)
+	if err != nil {
+		return nil, err
+	}
+	obj["mac"] = mac
+	return contract.Canonical(obj)
 }
 
 func (b *commitBuilder) record(r Record) {
@@ -324,21 +368,19 @@ func (b *commitBuilder) body() storage.CommitBody {
 // Push runs one push in one write transaction (PROTOCOL §6.4).
 //
 // A push that archives, creates or opens what an entry held back by the
-// account's last recovery derivation waits for (storage/heldback.go)
-// derives the account again in recovery mode, in the push's own commit: the
-// held-back entry and everything that depends on it take effect, so the
-// account is what its whole archive's replay gives (PROTOCOL §6.11). An
-// account of at least StagingThreshold entries runs the push with that
-// derivation in a staging copy and publishes both together; the request is
-// answered within PushWait all the same (PushAnswered). Any other push
-// derives nothing and reads nothing for it.
+// account's last recovery derivation waits for (storage/heldback.go: the
+// entries its end pass joined anyway, PROTOCOL §17.14) derives the account
+// again in recovery mode: the held-back entry and everything that depends on
+// it take effect, so the account is what its whole archive's replay gives
+// (PROTOCOL §6.11). A small account without a replay base derives in the
+// push's own commit; any other commits the push, marked pending, and derives
+// staged right after it (one derivation, after the running one if any).
+// Any other push derives nothing and reads nothing for it. A push is never
+// refused because a derivation runs.
 func (s *Service) Push(ctx context.Context, req PushRequest, authorize Authorize) (*PushResponse, error) {
 	keys, err := s.Store.ReceiptKeys(ctx)
 	if err != nil || len(keys) == 0 {
 		return nil, fmt.Errorf("protocol: no receipt key: %v", err)
-	}
-	if err := s.busy(req.AccountID); err != nil {
-		return nil, err
 	}
 	receive := s.Now().UnixMilli()
 	// Content that must never be archived is refused before anything is stored,
@@ -360,45 +402,31 @@ func (s *Service) Push(ctx context.Context, req PushRequest, authorize Authorize
 		return nil, err
 	}
 	defer release()
-	resp, derived, err := s.push(ctx, req, authorize, keys, secrets, receive, false)
-	if !errors.Is(err, errPushDerives) {
-		if derived {
-			pushDerivations.Add(1)
-		}
-		return resp, err
-	}
-	// The push lets a held-back entry take effect on an account large
-	// enough to derive in a staging copy: the push runs there with the
-	// derivation, and both are published together, with the push's
-	// transport state; the uploader is authorized again at publication.
-	check := func(tx *storage.WriteTx) error {
-		inst, err := authorize(tx)
-		if err != nil {
-			return err
-		}
-		if inst.InstallID != req.InstallID {
-			return protoErr(403, "forbidden", "install_id is not this credential's installation.")
-		}
-		return nil
-	}
-	staged, _, err := s.stagedFor(ctx, req.AccountID, req.InstallID, check, func(ss *Service) error {
-		var err error
-		resp, derived, err = ss.push(ctx, req, authorize, keys, secrets, receive, true)
-		return err
-	})
-	if !staged && err == nil {
-		resp, derived, err = s.push(ctx, req, authorize, keys, secrets, receive, true)
-	}
+	resp, derived, pending, err := s.push(ctx, req, authorize, keys, secrets, receive)
 	if err == nil && derived {
 		pushDerivations.Add(1)
+	}
+	if err == nil && pending {
+		// The held-back entry takes effect in a staged derivation: the push's
+		// answer stands whether or not it publishes now (one that fails is
+		// tried again in the background).
+		if rep, derr := s.deriveNow(req.AccountID); derr != nil {
+			slog.Warn("sync: a push's derivation did not publish; it is pending", "account", req.AccountID, "error", derr)
+		} else if rep.Duration > 0 {
+			pushDerivations.Add(1)
+		}
+	}
+	if errors.Is(err, errHeldFact) {
+		// The fact waits for its derivation, which runs until it publishes.
+		s.retryDerivations(req.AccountID)
 	}
 	return resp, err
 }
 
-// errPushDerives rolls back a push that lets a held-back entry take effect
-// on an account that may derive in a staging copy: Push runs it again with
-// the derivation, staged or in place.
-var errPushDerives = errors.New("protocol: the push derives the account")
+// errHeldFact answers a push of a fact a recovery upload joined, held until
+// its derivation publishes (PROTOCOL §17.14).
+var errHeldFact = &Error{Status: 503, Code: "server_busy", Message: "This change is being recovered; sync continues when it is.",
+	RetryAfter: 5 * time.Second}
 
 // pushDerivations counts the pushes that derived their account again.
 var pushDerivations atomic.Int64
@@ -408,18 +436,17 @@ var pushDerivations atomic.Int64
 func PushDerivations() int64 { return pushDerivations.Load() }
 
 // push runs a push's transaction, and reports whether it derived the
-// account again. derive derives it whether or not the push lets a held-back
-// entry take effect; otherwise a push that does, on a service that may
-// stage, answers errPushDerives, having changed nothing.
+// account again in place, or marked a staged derivation pending.
 func (s *Service) push(ctx context.Context, req PushRequest, authorize Authorize, keys []storage.ReceiptKey, secrets []preparedSecret,
-	receive int64, derive bool) (*PushResponse, bool, error) {
+	receive int64) (*PushResponse, bool, bool, error) {
 	var resp *PushResponse
 	var finalHead storage.Head
 	var after *commitBuilder
 	var report RebuildReport
-	derived := false
+	derived, pending := false, false
 	err := s.Store.Write(ctx, func(tx *storage.WriteTx) error {
-		after, derived, report = nil, false, RebuildReport{}
+		after, derived, pending, report = nil, false, false, RebuildReport{}
+		derive := false
 		inst, err := authorize(tx)
 		if err != nil {
 			return err
@@ -432,16 +459,25 @@ func (s *Service) push(ctx context.Context, req PushRequest, authorize Authorize
 		if err != nil {
 			return err
 		}
-		if err := checkLineage(acct, req.Cursor, req.AckedInstallSeq, consumed); err != nil {
-			return err
+		// A push carrying stale consent is never checked for absence
+		// (PROTOCOL §17.9): a device reconnecting below the log floor pushes
+		// its unsent changes before it takes what changed.
+		history := CheckedRequest
+		if req.Stale != nil {
+			history = Unchecked
 		}
-		// An import in progress owns the empty account until it publishes or
-		// fails (PROTOCOL §11.5): writes wait, consuming nothing.
-		if reserved, err := acct.ImportReserved(); err != nil {
+		if err := checkCursor(acct, cursorCheck{keys: keys, accountID: req.AccountID, installID: req.InstallID, cursor: req.Cursor,
+			acked: req.AckedInstallSeq, consumed: consumed, history: history, stamp: req.SyncStamp, now: receive}); err != nil {
+			return libraryError(err, req.Protocol, acct)
+		}
+		// The push names its cursor: it acknowledges the installation's
+		// latest stamp when it reaches that stamp's head (PROTOCOL §17.8).
+		if n, err := syncNote(acct, req.InstallID, &req.Cursor, nil); err != nil {
 			return err
-		} else if reserved {
-			return &Error{Status: 503, Code: "server_busy", Message: "This account's library is being imported; sync continues when it finishes.",
-				RetryAfter: 30 * time.Second}
+		} else if n != nil {
+			if err := acct.NoteSync(req.InstallID, *n); err != nil {
+				return err
+			}
 		}
 		if err := s.putSecrets(acct, req.AccountID, secrets); err != nil {
 			return err
@@ -454,8 +490,12 @@ func (s *Service) push(ctx context.Context, req PushRequest, authorize Authorize
 		if err != nil {
 			return err
 		}
+		horizon, err := acct.CompactionHorizon()
+		if err != nil {
+			return err
+		}
 		p := &pusher{s: s, acct: acct, accountID: req.AccountID, namespace: namespace, inst: inst, rev: rev, receive: receive,
-			b: &commitBuilder{key: keys[0], ids: map[string]bool{}, random: s.random()}}
+			b: &commitBuilder{key: keys[0], ids: map[string]bool{}, random: s.random()}, horizon: horizon, stale: req.Stale}
 		results := p.run(req, consumed)
 		if p.err != nil {
 			return p.err
@@ -463,11 +503,19 @@ func (s *Service) push(ctx context.Context, req PushRequest, authorize Authorize
 		if err := p.flushDirty(); err != nil {
 			return err
 		}
-		if !derive && p.unblocks() {
-			if s.stagingThreshold() >= 0 {
-				return errPushDerives
+		if p.unblocks() && len(p.b.slots) > 0 {
+			staged, err := s.derivesStaged(acct)
+			if err != nil {
+				return err
 			}
-			derive = true
+			if staged {
+				if err := acct.MarkDerivation(false, false, receive); err != nil {
+					return err
+				}
+				pending = true
+			} else {
+				derive = true
+			}
 		}
 		if derive && len(p.b.slots) > 0 {
 			// The whole archive, this push's entries included, is derived
@@ -521,7 +569,7 @@ func (s *Service) push(ctx context.Context, req PushRequest, authorize Authorize
 		return nil
 	})
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	if after != nil {
 		after.runAfter(finalHead)
@@ -530,7 +578,7 @@ func (s *Service) push(ctx context.Context, req PushRequest, authorize Authorize
 		slog.Info("sync: a push derived the account again; replay results differ from receipts, the receipts decide",
 			"account", req.AccountID, "count", n, "first", report.Mismatches[:min(n, 3)])
 	}
-	return resp, derived, nil
+	return resp, derived, pending, nil
 }
 
 // unblocks reports whether the push archived, created or opened what an
@@ -561,29 +609,47 @@ func (p *pusher) unblocks() bool {
 	return false
 }
 
-// checkLineage applies PROTOCOL §6.4 lineage checks to a cursor and watermark.
-func checkLineage(acct interface {
+// lineageReader is what the lineage checks read.
+type lineageReader interface {
 	Head() (storage.Head, error)
 	CommitDigest(int64) ([]byte, error)
-}, c contract.Cursor, acked, consumed int64) error {
+	CompactionState() (storage.CompactionState, bool, error)
+}
+
+// lineage applies the lineage checks of PROTOCOL §6.3 before anything is
+// answered history_expired (§17.9): a device the server holds fewer of its
+// operations for than it acknowledged (acked above consumed) is told so
+// whatever its cursor, so it recovers rather than reconnects. A cursor's
+// log and epoch are checked, its seq against the head, and its digest
+// wherever the server keeps one: in the log, for the commit before the log
+// floor, and below it in the commit index (§17.3, §17.5). Before what the
+// index covers no digest is kept and the cursor is not compared: only the
+// epoch tells a detected restore apart there. below reports a cursor below
+// a compacted account's log floor.
+func lineage(acct lineageReader, c contract.Cursor, acked, consumed int64) (below bool, err error) {
 	head, err := acct.Head()
 	if err != nil {
-		return err
+		return false, err
 	}
 	if c.LogID != head.LogID {
-		return errLineageUnknown
+		return false, errLineageUnknown
 	}
-	if c.Epoch != head.Epoch || c.Seq > head.Seq {
-		return errLineageMismatch
+	if c.Epoch != head.Epoch || c.Seq > head.Seq || acked > consumed {
+		return false, errLineageMismatch
 	}
+	cs, ok, err := acct.CompactionState()
+	if err != nil {
+		return false, err
+	}
+	below = ok && cs.FloorSeq > 0 && c.Seq < cs.FloorSeq-1
 	d, err := acct.CommitDigest(c.Seq)
-	if err != nil || !bytes.Equal(d, c.Digest) {
-		return errLineageMismatch
+	switch {
+	case errors.Is(err, storage.ErrNotFound) && below:
+		// No digest is kept this far back.
+	case err != nil || !bytes.Equal(d, c.Digest):
+		return false, errLineageMismatch
 	}
-	if acked > consumed {
-		return errLineageMismatch
-	}
-	return nil
+	return below, nil
 }
 
 type pusher struct {
@@ -605,6 +671,25 @@ type pusher struct {
 	// recovery: the replay follows the receipts: a fact its
 	// receipt admitted is admitted again whatever the checks say now.
 	recovery bool
+
+	// A live push's late gate (PROTOCOL §17.7): the account's published
+	// horizon (0 before its first compaction), the push's consent and the
+	// install_seq of the operation being admitted.
+	horizon int64
+	stale   *StaleConsent
+	opSeq   int64
+}
+
+// consents reports the push's consent for the operation being admitted.
+func (p *pusher) consents(decision string) bool {
+	return p.original == nil && p.stale != nil && p.stale.Decision == decision && p.opSeq > 0 && p.opSeq <= p.stale.Through
+}
+
+// replaysDiscard reports a replay of a fact its receipt rejected as
+// discarded: the consent it was pushed with is in no archive, only its
+// receipt.
+func (p *pusher) replaysDiscard() bool {
+	return p.original != nil && p.original.Outcome == "rejected" && p.original.Reason == "discarded"
 }
 
 // follows reports whether this replay takes the fact's admission from its
@@ -674,7 +759,7 @@ func (p *pusher) frontier(deps []string) ([]string, error) {
 }
 
 func (p *pusher) run(req PushRequest, consumed int64) []PushResult {
-	var results []PushResult
+	results := make([]PushResult, 0, len(req.Operations))
 	next := consumed + 1
 	for _, op := range req.Operations {
 		r, consumedSlot, stop := p.one(op, next)
@@ -736,8 +821,7 @@ func (p *pusher) replay(op PushOp, res PushResult) PushResult {
 		res.Status = "op_id_conflict"
 		return res
 	}
-	res.Status = "duplicate"
-	res.Receipt = p.receiptOf(slot.OpID)
+	p.duplicate(&res, slot.OpID)
 	return res
 }
 
@@ -745,6 +829,22 @@ func (p *pusher) fail(err error) {
 	if p.err == nil {
 		p.err = err
 	}
+}
+
+// duplicate answers a known fact: its receipt, or receipt_expired once
+// compaction deleted it (PROTOCOL §17.7).
+func (p *pusher) duplicate(res *PushResult, opID string) {
+	res.Status = "duplicate"
+	f, err := p.acct.Fact(opID)
+	if err != nil {
+		p.fail(err)
+		return
+	}
+	if f.Receipt == nil {
+		res.ReceiptExpired = true
+		return
+	}
+	res.Receipt = p.receiptOf(opID)
 }
 
 func (p *pusher) receiptOf(opID string) map[string]any {
@@ -901,8 +1001,7 @@ func (p *pusher) admit(installSeq int64, a *Archived, res PushResult) (PushResul
 	case err == nil:
 		if known.ContentHash == a.ContentHash {
 			consume("duplicate")
-			res.Status = "duplicate"
-			res.Receipt = p.receiptOf(a.OpID)
+			p.duplicate(&res, a.OpID)
 		} else {
 			consume("op_id_conflict")
 			res.Status = "op_id_conflict"
@@ -920,7 +1019,18 @@ func (p *pusher) admit(installSeq int64, a *Archived, res PushResult) (PushResul
 		res.Status = "op_id_conflict"
 		return res, true, false
 	}
+	// A fact a recovery upload joined, held until its derivation publishes
+	// (PROTOCOL §17.14): the push is tried again then, and finds it.
+	if held, err := p.acct.HeldFact(a.OpID); err != nil {
+		p.fail(err)
+		return res, false, true
+	} else if held {
+		p.fail(errHeldFact)
+		return res, false, true
+	}
+	p.opSeq = installSeq
 	v := p.accept(a)
+	p.opSeq = 0
 	if p.err != nil {
 		return res, false, true
 	}
@@ -961,6 +1071,21 @@ func (p *pusher) accept(a *Archived) verdict {
 		return verdict{receipt: Receipt{Outcome: "rejected", Reason: a.Violation, NormalizedTime: p.receive, Frontier: []string{}}}
 	}
 	f := a.Fact
+	if p.consents("discard") || p.replaysDiscard() {
+		// Use the server's library (PROTOCOL §17.7): archived rejected, its
+		// frontier its resolved dependencies, so facts that depend on it are
+		// admitted. A rebuild's replay of the archive rejects it again.
+		if _, err := p.place(f.OpID, f.AuthorID, f.AuthorSeq, f.PreviousOpID); err != nil {
+			p.fail(err)
+			return verdict{}
+		}
+		edges, err := p.frontier(f.Dependencies)
+		if err != nil {
+			p.fail(err)
+			return verdict{}
+		}
+		return verdict{receipt: Receipt{Outcome: "rejected", Reason: "discarded", NormalizedTime: p.receive, Frontier: edges}}
+	}
 	handler := p.s.Registry.lookup(f.Type, f.TypeVersion)
 	if handler == nil {
 		return verdict{status: "version_unsupported"}
@@ -1050,6 +1175,12 @@ func (p *pusher) accept(a *Archived) verdict {
 	normalized := contract.NormalizeTime(f.ClientTime, p.receive, times)
 	if p.original != nil {
 		normalized = p.original.NormalizedTime // never reclamped (PROTOCOL §6)
+	}
+	// The late gate (PROTOCOL §17.7): below the published horizon a live
+	// fact needs merge consent; without it, it consumes nothing and stops the
+	// push, as a gap does.
+	if p.original == nil && p.horizon > 0 && normalized < p.horizon && !p.consents("merge") {
+		return verdict{status: "late"}
 	}
 	reject := func(reason string) verdict {
 		return verdict{receipt: Receipt{Outcome: "rejected", Reason: reason, NormalizedTime: p.receive, Frontier: edges}}

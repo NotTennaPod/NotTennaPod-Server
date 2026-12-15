@@ -1,0 +1,782 @@
+{
+ "cases": [
+  {
+   "about": "a discarded change repeated in its consumed slot, with and without consent, uncompacted",
+   "account_id": "a0000000-0000-4000-8000-000000000001",
+   "arrivals": [
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "00000276-0000-4000-8000-000000000001",
+      "author_seq": 1,
+      "client_time": 1760000001000,
+      "dependencies": [],
+      "op_id": "00000276-0000-4000-9000-000000000001",
+      "payload": {
+       "feed_url": "https://feeds.example.com/one.xml"
+      },
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000001000,
+     "receive_time": 1760000001000
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "00000276-0000-4000-9000-000000000001"
+     ],
+     "fact": {
+      "author_id": "00000276-0000-4000-8000-000000000001",
+      "author_seq": 2,
+      "client_time": 1760000002000,
+      "dependencies": [
+       "00000276-0000-4000-9000-000000000001"
+      ],
+      "op_id": "00000276-0000-4000-9000-000000000002",
+      "payload": {
+       "episode": {
+        "episode_id": "e1:13e11bb19228398661cbea05bbbc7aaef1db722dc46c39ce80cc24189418dbd3",
+        "generation_id": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+        "occurrence": {
+         "guid": "ep-1",
+         "k": "rss-guid",
+         "title": "One",
+         "v": "ep-1"
+        },
+        "podcast_id": "p1:35e839367608cb25ebf9e2f7237804609c4122396a23ff64700ce355e8d38ca8"
+       },
+       "on": true
+      },
+      "previous_op_id": "00000276-0000-4000-9000-000000000001",
+      "targets": [
+       {
+        "entity": "episode",
+        "generation": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+        "id": "e1:13e11bb19228398661cbea05bbbc7aaef1db722dc46c39ce80cc24189418dbd3"
+       }
+      ],
+      "type": "favorite.set",
+      "type_version": 1
+     },
+     "normalized_time": 1760000002000,
+     "receive_time": 1760000002000
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "00000276-0000-4000-9000-000000000002"
+     ],
+     "fact": {
+      "author_id": "00000276-0000-4000-8000-000000000001",
+      "author_seq": 3,
+      "client_time": 1760000003000,
+      "dependencies": [
+       "00000276-0000-4000-9000-000000000002"
+      ],
+      "op_id": "d15ca4d0-0000-4000-8000-000000000001",
+      "payload": {
+       "episode": {
+        "episode_id": "e1:13e11bb19228398661cbea05bbbc7aaef1db722dc46c39ce80cc24189418dbd3",
+        "generation_id": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+        "occurrence": {
+         "guid": "ep-1",
+         "k": "rss-guid",
+         "title": "One",
+         "v": "ep-1"
+        },
+        "podcast_id": "p1:35e839367608cb25ebf9e2f7237804609c4122396a23ff64700ce355e8d38ca8"
+       },
+       "on": false
+      },
+      "previous_op_id": "00000276-0000-4000-9000-000000000002",
+      "targets": [
+       {
+        "entity": "episode",
+        "generation": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+        "id": "e1:13e11bb19228398661cbea05bbbc7aaef1db722dc46c39ce80cc24189418dbd3"
+       }
+      ],
+      "type": "favorite.set",
+      "type_version": 1
+     },
+     "normalized_time": 1760000004000,
+     "receive_time": 1760000004000,
+     "stale": "discard"
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "00000276-0000-4000-9000-000000000002"
+     ],
+     "fact": {
+      "author_id": "00000276-0000-4000-8000-000000000001",
+      "author_seq": 3,
+      "client_time": 1760000003000,
+      "dependencies": [
+       "00000276-0000-4000-9000-000000000002"
+      ],
+      "op_id": "d15ca4d0-0000-4000-8000-000000000001",
+      "payload": {
+       "episode": {
+        "episode_id": "e1:13e11bb19228398661cbea05bbbc7aaef1db722dc46c39ce80cc24189418dbd3",
+        "generation_id": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+        "occurrence": {
+         "guid": "ep-1",
+         "k": "rss-guid",
+         "title": "One",
+         "v": "ep-1"
+        },
+        "podcast_id": "p1:35e839367608cb25ebf9e2f7237804609c4122396a23ff64700ce355e8d38ca8"
+       },
+       "on": false
+      },
+      "previous_op_id": "00000276-0000-4000-9000-000000000002",
+      "targets": [
+       {
+        "entity": "episode",
+        "generation": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+        "id": "e1:13e11bb19228398661cbea05bbbc7aaef1db722dc46c39ce80cc24189418dbd3"
+       }
+      ],
+      "type": "favorite.set",
+      "type_version": 1
+     },
+     "normalized_time": 1760000004000,
+     "receive_time": 1760000004000,
+     "repeat": true
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "00000276-0000-4000-9000-000000000002"
+     ],
+     "fact": {
+      "author_id": "00000276-0000-4000-8000-000000000001",
+      "author_seq": 3,
+      "client_time": 1760000003000,
+      "dependencies": [
+       "00000276-0000-4000-9000-000000000002"
+      ],
+      "op_id": "d15ca4d0-0000-4000-8000-000000000001",
+      "payload": {
+       "episode": {
+        "episode_id": "e1:13e11bb19228398661cbea05bbbc7aaef1db722dc46c39ce80cc24189418dbd3",
+        "generation_id": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+        "occurrence": {
+         "guid": "ep-1",
+         "k": "rss-guid",
+         "title": "One",
+         "v": "ep-1"
+        },
+        "podcast_id": "p1:35e839367608cb25ebf9e2f7237804609c4122396a23ff64700ce355e8d38ca8"
+       },
+       "on": false
+      },
+      "previous_op_id": "00000276-0000-4000-9000-000000000002",
+      "targets": [
+       {
+        "entity": "episode",
+        "generation": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+        "id": "e1:13e11bb19228398661cbea05bbbc7aaef1db722dc46c39ce80cc24189418dbd3"
+       }
+      ],
+      "type": "favorite.set",
+      "type_version": 1
+     },
+     "normalized_time": 1760000004000,
+     "receive_time": 1760000004000,
+     "repeat": true,
+     "stale": "merge"
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "00000276-0000-4000-9000-000000000002"
+     ],
+     "fact": {
+      "author_id": "00000276-0000-4000-8000-000000000001",
+      "author_seq": 4,
+      "client_time": 1760000007000,
+      "dependencies": [
+       "d15ca4d0-0000-4000-8000-000000000001"
+      ],
+      "op_id": "d15ca4d0-0000-4000-8000-000000000002",
+      "payload": {
+       "episode": {
+        "episode_id": "e1:13e11bb19228398661cbea05bbbc7aaef1db722dc46c39ce80cc24189418dbd3",
+        "generation_id": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+        "occurrence": {
+         "guid": "ep-1",
+         "k": "rss-guid",
+         "title": "One",
+         "v": "ep-1"
+        },
+        "podcast_id": "p1:35e839367608cb25ebf9e2f7237804609c4122396a23ff64700ce355e8d38ca8"
+       },
+       "reset_position": false
+      },
+      "previous_op_id": "d15ca4d0-0000-4000-8000-000000000001",
+      "targets": [
+       {
+        "entity": "episode",
+        "generation": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+        "id": "e1:13e11bb19228398661cbea05bbbc7aaef1db722dc46c39ce80cc24189418dbd3"
+       }
+      ],
+      "type": "episode.mark_played",
+      "type_version": 1
+     },
+     "normalized_time": 1760000007000,
+     "receive_time": 1760000008000
+    }
+   ],
+   "expected": {
+    "outcomes": {
+     "00000276-0000-4000-9000-000000000001": {
+      "outcome": "applied"
+     },
+     "00000276-0000-4000-9000-000000000002": {
+      "outcome": "applied"
+     },
+     "d15ca4d0-0000-4000-8000-000000000001": {
+      "outcome": "rejected",
+      "reason": "discarded"
+     },
+     "d15ca4d0-0000-4000-8000-000000000002": {
+      "outcome": "applied"
+     }
+    },
+    "records": [
+     {
+      "entity": "episode",
+      "field_group": "favorite",
+      "id": "e1:13e11bb19228398661cbea05bbbc7aaef1db722dc46c39ce80cc24189418dbd3",
+      "value": {
+       "generation_id": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+       "on": true
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "identity",
+      "id": "e1:13e11bb19228398661cbea05bbbc7aaef1db722dc46c39ce80cc24189418dbd3",
+      "value": {
+       "occurrence": {
+        "guid": "ep-1",
+        "k": "rss-guid",
+        "title": "One",
+        "v": "ep-1"
+       },
+       "podcast_id": "p1:35e839367608cb25ebf9e2f7237804609c4122396a23ff64700ce355e8d38ca8"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "play_state",
+      "id": "e1:13e11bb19228398661cbea05bbbc7aaef1db722dc46c39ce80cc24189418dbd3",
+      "value": {
+       "generation_id": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+       "play_state": "played"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:35e839367608cb25ebf9e2f7237804609c4122396a23ff64700ce355e8d38ca8",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.com/one.xml",
+         "url": "https://feeds.example.com/one.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.com/one.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "policy",
+      "id": "p1:35e839367608cb25ebf9e2f7237804609c4122396a23ff64700ce355e8d38ca8",
+      "value": {
+       "keep_updated": true,
+       "new_episodes_action": "global"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:35e839367608cb25ebf9e2f7237804609c4122396a23ff64700ce355e8d38ca8",
+      "value": {
+       "generation_id": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+       "state": "subscribed"
+      }
+     }
+    ],
+    "resolutions": {
+     "00000276-0000-4000-9000-000000000001": {
+      "generation_id": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+      "mode": "created",
+      "podcast_id": "p1:35e839367608cb25ebf9e2f7237804609c4122396a23ff64700ce355e8d38ca8"
+     }
+    }
+   },
+   "namespace": "b0000000-0000-4000-8000-000000000002"
+  },
+  {
+   "about": "a discarded change repeated in its consumed slot, with and without consent, compacted after every arrival",
+   "account_id": "a0000000-0000-4000-8000-000000000001",
+   "arrivals": [
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [],
+     "fact": {
+      "author_id": "00000276-0000-4000-8000-000000000001",
+      "author_seq": 1,
+      "client_time": 1760000001000,
+      "dependencies": [],
+      "op_id": "00000276-0000-4000-9000-000000000001",
+      "payload": {
+       "feed_url": "https://feeds.example.com/one.xml"
+      },
+      "targets": [],
+      "type": "podcast.subscribe",
+      "type_version": 1
+     },
+     "normalized_time": 1760000001000,
+     "receive_time": 1760000001000
+    },
+    {
+     "compact": {
+      "floor": [
+       1,
+       1
+      ],
+      "horizon": 0
+     }
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "00000276-0000-4000-9000-000000000001"
+     ],
+     "fact": {
+      "author_id": "00000276-0000-4000-8000-000000000001",
+      "author_seq": 2,
+      "client_time": 1760000002000,
+      "dependencies": [
+       "00000276-0000-4000-9000-000000000001"
+      ],
+      "op_id": "00000276-0000-4000-9000-000000000002",
+      "payload": {
+       "episode": {
+        "episode_id": "e1:13e11bb19228398661cbea05bbbc7aaef1db722dc46c39ce80cc24189418dbd3",
+        "generation_id": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+        "occurrence": {
+         "guid": "ep-1",
+         "k": "rss-guid",
+         "title": "One",
+         "v": "ep-1"
+        },
+        "podcast_id": "p1:35e839367608cb25ebf9e2f7237804609c4122396a23ff64700ce355e8d38ca8"
+       },
+       "on": true
+      },
+      "previous_op_id": "00000276-0000-4000-9000-000000000001",
+      "targets": [
+       {
+        "entity": "episode",
+        "generation": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+        "id": "e1:13e11bb19228398661cbea05bbbc7aaef1db722dc46c39ce80cc24189418dbd3"
+       }
+      ],
+      "type": "favorite.set",
+      "type_version": 1
+     },
+     "normalized_time": 1760000002000,
+     "receive_time": 1760000002000
+    },
+    {
+     "compact": {
+      "floor": [
+       1,
+       2
+      ],
+      "horizon": 0
+     }
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "00000276-0000-4000-9000-000000000002"
+     ],
+     "fact": {
+      "author_id": "00000276-0000-4000-8000-000000000001",
+      "author_seq": 3,
+      "client_time": 1760000003000,
+      "dependencies": [
+       "00000276-0000-4000-9000-000000000002"
+      ],
+      "op_id": "d15ca4d0-0000-4000-8000-000000000001",
+      "payload": {
+       "episode": {
+        "episode_id": "e1:13e11bb19228398661cbea05bbbc7aaef1db722dc46c39ce80cc24189418dbd3",
+        "generation_id": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+        "occurrence": {
+         "guid": "ep-1",
+         "k": "rss-guid",
+         "title": "One",
+         "v": "ep-1"
+        },
+        "podcast_id": "p1:35e839367608cb25ebf9e2f7237804609c4122396a23ff64700ce355e8d38ca8"
+       },
+       "on": false
+      },
+      "previous_op_id": "00000276-0000-4000-9000-000000000002",
+      "targets": [
+       {
+        "entity": "episode",
+        "generation": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+        "id": "e1:13e11bb19228398661cbea05bbbc7aaef1db722dc46c39ce80cc24189418dbd3"
+       }
+      ],
+      "type": "favorite.set",
+      "type_version": 1
+     },
+     "normalized_time": 1760000004000,
+     "receive_time": 1760000004000,
+     "stale": "discard"
+    },
+    {
+     "compact": {
+      "floor": [
+       1,
+       3
+      ],
+      "horizon": 0
+     }
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "00000276-0000-4000-9000-000000000002"
+     ],
+     "fact": {
+      "author_id": "00000276-0000-4000-8000-000000000001",
+      "author_seq": 3,
+      "client_time": 1760000003000,
+      "dependencies": [
+       "00000276-0000-4000-9000-000000000002"
+      ],
+      "op_id": "d15ca4d0-0000-4000-8000-000000000001",
+      "payload": {
+       "episode": {
+        "episode_id": "e1:13e11bb19228398661cbea05bbbc7aaef1db722dc46c39ce80cc24189418dbd3",
+        "generation_id": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+        "occurrence": {
+         "guid": "ep-1",
+         "k": "rss-guid",
+         "title": "One",
+         "v": "ep-1"
+        },
+        "podcast_id": "p1:35e839367608cb25ebf9e2f7237804609c4122396a23ff64700ce355e8d38ca8"
+       },
+       "on": false
+      },
+      "previous_op_id": "00000276-0000-4000-9000-000000000002",
+      "targets": [
+       {
+        "entity": "episode",
+        "generation": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+        "id": "e1:13e11bb19228398661cbea05bbbc7aaef1db722dc46c39ce80cc24189418dbd3"
+       }
+      ],
+      "type": "favorite.set",
+      "type_version": 1
+     },
+     "normalized_time": 1760000004000,
+     "receive_time": 1760000004000,
+     "repeat": true
+    },
+    {
+     "compact": {
+      "floor": [
+       1,
+       4
+      ],
+      "horizon": 0
+     }
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "00000276-0000-4000-9000-000000000002"
+     ],
+     "fact": {
+      "author_id": "00000276-0000-4000-8000-000000000001",
+      "author_seq": 3,
+      "client_time": 1760000003000,
+      "dependencies": [
+       "00000276-0000-4000-9000-000000000002"
+      ],
+      "op_id": "d15ca4d0-0000-4000-8000-000000000001",
+      "payload": {
+       "episode": {
+        "episode_id": "e1:13e11bb19228398661cbea05bbbc7aaef1db722dc46c39ce80cc24189418dbd3",
+        "generation_id": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+        "occurrence": {
+         "guid": "ep-1",
+         "k": "rss-guid",
+         "title": "One",
+         "v": "ep-1"
+        },
+        "podcast_id": "p1:35e839367608cb25ebf9e2f7237804609c4122396a23ff64700ce355e8d38ca8"
+       },
+       "on": false
+      },
+      "previous_op_id": "00000276-0000-4000-9000-000000000002",
+      "targets": [
+       {
+        "entity": "episode",
+        "generation": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+        "id": "e1:13e11bb19228398661cbea05bbbc7aaef1db722dc46c39ce80cc24189418dbd3"
+       }
+      ],
+      "type": "favorite.set",
+      "type_version": 1
+     },
+     "normalized_time": 1760000004000,
+     "receive_time": 1760000004000,
+     "repeat": true,
+     "stale": "merge"
+    },
+    {
+     "compact": {
+      "floor": [
+       1,
+       5
+      ],
+      "horizon": 0
+     }
+    },
+    {
+     "capabilities": [
+      "favorites",
+      "history",
+      "inbox",
+      "queue",
+      "statistics"
+     ],
+     "edges": [
+      "00000276-0000-4000-9000-000000000002"
+     ],
+     "fact": {
+      "author_id": "00000276-0000-4000-8000-000000000001",
+      "author_seq": 4,
+      "client_time": 1760000007000,
+      "dependencies": [
+       "d15ca4d0-0000-4000-8000-000000000001"
+      ],
+      "op_id": "d15ca4d0-0000-4000-8000-000000000002",
+      "payload": {
+       "episode": {
+        "episode_id": "e1:13e11bb19228398661cbea05bbbc7aaef1db722dc46c39ce80cc24189418dbd3",
+        "generation_id": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+        "occurrence": {
+         "guid": "ep-1",
+         "k": "rss-guid",
+         "title": "One",
+         "v": "ep-1"
+        },
+        "podcast_id": "p1:35e839367608cb25ebf9e2f7237804609c4122396a23ff64700ce355e8d38ca8"
+       },
+       "reset_position": false
+      },
+      "previous_op_id": "d15ca4d0-0000-4000-8000-000000000001",
+      "targets": [
+       {
+        "entity": "episode",
+        "generation": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+        "id": "e1:13e11bb19228398661cbea05bbbc7aaef1db722dc46c39ce80cc24189418dbd3"
+       }
+      ],
+      "type": "episode.mark_played",
+      "type_version": 1
+     },
+     "normalized_time": 1760000007000,
+     "receive_time": 1760000008000
+    },
+    {
+     "compact": {
+      "floor": [
+       1,
+       6
+      ],
+      "horizon": 0
+     }
+    }
+   ],
+   "expected": {
+    "outcomes": {
+     "00000276-0000-4000-9000-000000000001": {
+      "outcome": "applied"
+     },
+     "00000276-0000-4000-9000-000000000002": {
+      "outcome": "applied"
+     },
+     "d15ca4d0-0000-4000-8000-000000000001": {
+      "outcome": "rejected",
+      "reason": "discarded"
+     },
+     "d15ca4d0-0000-4000-8000-000000000002": {
+      "outcome": "applied"
+     }
+    },
+    "records": [
+     {
+      "entity": "episode",
+      "field_group": "favorite",
+      "id": "e1:13e11bb19228398661cbea05bbbc7aaef1db722dc46c39ce80cc24189418dbd3",
+      "value": {
+       "generation_id": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+       "on": true
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "identity",
+      "id": "e1:13e11bb19228398661cbea05bbbc7aaef1db722dc46c39ce80cc24189418dbd3",
+      "value": {
+       "occurrence": {
+        "guid": "ep-1",
+        "k": "rss-guid",
+        "title": "One",
+        "v": "ep-1"
+       },
+       "podcast_id": "p1:35e839367608cb25ebf9e2f7237804609c4122396a23ff64700ce355e8d38ca8"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "play_state",
+      "id": "e1:13e11bb19228398661cbea05bbbc7aaef1db722dc46c39ce80cc24189418dbd3",
+      "value": {
+       "generation_id": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+       "play_state": "played"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:35e839367608cb25ebf9e2f7237804609c4122396a23ff64700ce355e8d38ca8",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.com/one.xml",
+         "url": "https://feeds.example.com/one.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.com/one.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "policy",
+      "id": "p1:35e839367608cb25ebf9e2f7237804609c4122396a23ff64700ce355e8d38ca8",
+      "value": {
+       "keep_updated": true,
+       "new_episodes_action": "global"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:35e839367608cb25ebf9e2f7237804609c4122396a23ff64700ce355e8d38ca8",
+      "value": {
+       "generation_id": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+       "state": "subscribed"
+      }
+     }
+    ],
+    "resolutions": {
+     "00000276-0000-4000-9000-000000000001": {
+      "generation_id": "g1:bc93b20376df7f79f16a18bd22719bd207c46c39824baacfd58f49cc7a1c5c22",
+      "mode": "created",
+      "podcast_id": "p1:35e839367608cb25ebf9e2f7237804609c4122396a23ff64700ce355e8d38ca8"
+     }
+    }
+   },
+   "namespace": "b0000000-0000-4000-8000-000000000002"
+  }
+ ],
+ "suite": "rules",
+ "vector": "CompactionDiscardConsumedSlotKeepsResult"
+}

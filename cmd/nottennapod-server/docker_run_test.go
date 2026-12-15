@@ -50,6 +50,8 @@ func TestTheContainerStartsTheServerWithItsFolders(t *testing.T) {
 		{[]string{"BACKUP_DIR=/backups", "BACKUP_TIME=off", "PUBLIC_URL=https://nas.example.ts.net", "ALLOW_HOSTS= nas.lan , 192.168.1.5"},
 			server + " --data-dir /config/data --listen 127.0.0.1:8080 --backup-dir /backups --backup-time off --refresh-interval 1h" +
 				" --public-url https://nas.example.ts.net --allow-host nas.lan --allow-host 192.168.1.5"},
+		{[]string{"COMPACTION=off"}, server + " --data-dir /config/data --listen 127.0.0.1:8080 --backup-dir /config/backups --backup-time 03:30" +
+			" --refresh-interval 1h --compaction off"},
 	} {
 		if got := start(c.env...); got != c.want {
 			t.Errorf("with %v the server starts as\n%s\nwant\n%s", c.env, got, c.want)

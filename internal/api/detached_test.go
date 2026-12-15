@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -436,5 +437,45 @@ func TestAbandonedRecoveryUploadKeepsItsPart(t *testing.T) {
 	}
 	if n := r.e.count("SELECT count(*) FROM push_parts WHERE account_id=? AND install_seq<0", r.account); n != 1 {
 		t.Errorf("%d parts after the retry", n)
+	}
+}
+
+// A recovery inventory and a finish whose client gave up after sending them
+// whole still record what they record (a conflict; the finish's outcome),
+// and their retries are answered the same (PROTOCOL §17.20).
+func TestAbandonedInventoryAndFinishComplete(t *testing.T) {
+	r := newRecoveryEnv(t)
+	f, rc := r.fact(1)
+	r.upload(map[string]any{"fact": f, "receipt": rc}).must(http.StatusOK)
+	for _, point := range []string{"inventory", "finish"} {
+		entered, resume := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		r.svc().SetRecoveryJobHooksForTest(func(p string) error {
+			if p == point {
+				once.Do(func() {
+					close(entered)
+					<-resume
+				})
+			}
+			return nil
+		}, 0, 0)
+		body := map[string]any{"recovery_id": r.rid, "complete": true}
+		if point == "inventory" {
+			// The fact under another content: a conflict, which the recovery records.
+			body = map[string]any{"recovery_id": r.rid, "entries": []any{map[string]any{"kind": "fact", "op_id": f["op_id"],
+				"content_hash": strings.Repeat("c", 64), "position": []any{1, 1, 0}}}}
+		}
+		newAbandoning(t, r.e).send("/v1/sync/recovery/"+point, r.p.token, body, entered, func() { close(resume) })
+		r.svc().SetRecoveryJobHooksForTest(nil, 0, 0)
+		if point == "inventory" {
+			if n := r.e.count(`SELECT COUNT(*) FROM recoveries WHERE account_id = ? AND recovery_id = ? AND problems LIKE '%conflict%'`, r.account, r.rid); n != 1 {
+				t.Fatalf("the abandoned inventory recorded no conflict")
+			}
+			continue
+		}
+		if n := r.e.count(`SELECT COUNT(*) FROM recoveries WHERE account_id = ? AND recovery_id = ? AND finished_at IS NOT NULL`, r.account, r.rid); n != 1 {
+			t.Fatalf("the abandoned finish recorded nothing")
+		}
+		r.e.do(http.MethodPost, "/v1/sync/recovery/finish", body, r.p.cred).must(http.StatusOK)
 	}
 }

@@ -38,7 +38,7 @@ func TestBackupKeysAndRestoreCommands(t *testing.T) {
 		t.Fatalf("backup: %d %s %s", code, out, errs)
 	}
 	entries, _ := os.ReadDir(backups)
-	if len(entries) != 1 || !strings.HasSuffix(entries[0].Name(), ".db.gz") {
+	if len(entries) != 1 || !storage.IsBackupFolder(filepath.Join(backups, entries[0].Name())) {
 		t.Fatalf("backups %v", entries)
 	}
 	if code, _, errs := cmd("keys", "export", "--data-dir", data, "--out", bundle); code != 1 || !strings.Contains(errs, "--passphrase-file") {
@@ -213,7 +213,7 @@ func TestCLIBackupGuarded(t *testing.T) {
 		t.Fatalf("a refused backup left %v", entries)
 	}
 	backupGuard = backupsched.Guard{}
-	if code, out, errs := runCmd(t, "backup", "--data-dir", data, "--out", backups); code != 0 || !strings.Contains(out, ".db.gz") {
+	if code, out, errs := runCmd(t, "backup", "--data-dir", data, "--out", backups); code != 0 || !strings.Contains(out, "Wrote ") {
 		t.Fatalf("a backup with room: %d %s %s", code, out, errs)
 	}
 }

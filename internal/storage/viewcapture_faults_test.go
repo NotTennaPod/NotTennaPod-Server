@@ -473,8 +473,8 @@ func TestOpenRepairsOnlyAbsentCaptureTriggers(t *testing.T) {
 }
 
 // Each bulk rewrite (an import's
-// publication, a staged rebuild's publication, a rebuild's clearing, an
-// account's deletion, the repair at open) raises the generation and tick of
+// publication, a rebuild's clearing, an account's deletion, the repair at
+// open) raises the generation and tick of
 // the accounts it rewrites and clears their stamps, and leaves every other
 // account's clock and stamps as they were; the account's read key (head,
 // generation, tick) is never one it had before; and later changes go on
@@ -521,30 +521,6 @@ func TestBulkRewritesRaiseOnlyTheirAccountsGeneration(t *testing.T) {
 			return id
 		}, func(s *Store, account string) *Store {
 			publishTestImport(t, s, account)
-			return s
-		}},
-		{"staged publication", func(*Store) string { return capA }, func(s *Store, account string) *Store {
-			dir := filepath.Join(t.TempDir(), "staged")
-			st, err := s.StageCopy(ctx, dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := st.Write(ctx, func(tx *WriteTx) error {
-				return tx.Account(account).PutRecord(RecordRow{"episode", "e:002", "state", `{"staged":true}`, `[]`})
-			}); err != nil {
-				t.Fatal(err)
-			}
-			base, err := st.Head(ctx, account)
-			if err != nil {
-				t.Fatal(err)
-			}
-			st.Close()
-			if err := s.PublishStaged(ctx, filepath.Join(dir, databaseName), account, base, nil); err != nil {
-				t.Fatal(err)
-			}
-			if got := viewInputs(t, s.reader, account)[ep("e:002")]; !strings.Contains(got, `{"staged":true}`) {
-				t.Fatalf("the staged change was not published: %s", got)
-			}
 			return s
 		}},
 		{"rebuild clearing", func(*Store) string { return capA }, func(s *Store, account string) *Store {
@@ -670,8 +646,9 @@ func publishTestImport(t *testing.T, live *Store, account string) {
 	}
 }
 
-// The bulk side of the capture's work: an import's and a staged rebuild's publications write
-// no stamp and one clock row (their account's).
+// The bulk side of the capture's work: an import's publication writes no
+// stamp and one clock row (its account's); a staged derivation's publication
+// is captured row by row.
 func TestBulkPublicationsWriteNoStamps(t *testing.T) {
 	ctx := context.Background()
 	s := openTest(t, config{dataDir: newCaptureDir(t)})
@@ -690,22 +667,12 @@ func TestBulkPublicationsWriteNoStamps(t *testing.T) {
 	if clock, stamps := read(); clock != 1 || stamps != 0 {
 		t.Errorf("an import's publication wrote %d clock and %d stamp rows", clock, stamps)
 	}
-	dir := filepath.Join(t.TempDir(), "staged")
-	st, err := s.StageCopy(ctx, dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	base, err := st.Head(ctx, capA)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
+	// A staged derivation's publication is no bulk rewrite: it stamps the
+	// entities whose rows it writes, in the account's generation.
 	reset()
-	if err := s.PublishStaged(ctx, filepath.Join(dir, databaseName), capA, base, nil); err != nil {
-		t.Fatal(err)
-	}
-	if clock, stamps := read(); clock != 1 || stamps != 0 {
-		t.Errorf("a staged publication wrote %d clock and %d stamp rows", clock, stamps)
+	publishStagedRecord(t, s, capA, RecordRow{"episode", "e:staged", "state", `{"staged":true}`, `[]`})
+	if clock, stamps := read(); clock != 1 || stamps != 1 {
+		t.Errorf("a staged publication of one record wrote %d clock and %d stamp rows", clock, stamps)
 	}
 	reset()
 	if err := s.Write(ctx, func(tx *WriteTx) error { return tx.DeleteAccount(capA) }); err != nil {
@@ -882,4 +849,46 @@ func TestMigrationAddsTheCaptureToALibrary(t *testing.T) {
 		t.Fatalf("after the migration: %d stamps, clock %+v", len(stamps), clock)
 	}
 	checkNextWriteCaptured(t, s)
+}
+
+// publishStagedRecord publishes, as a staged derivation does, a staging
+// file made from a copy of the main file in which one record changed.
+func publishStagedRecord(t *testing.T, s *Store, account string, row RecordRow) {
+	t.Helper()
+	ctx := context.Background()
+	checkpoint := filepath.Join(t.TempDir(), "checkpoint.db")
+	if err := s.copyInto(ctx, checkpoint); err != nil {
+		t.Fatal(err)
+	}
+	st, _, err := s.StageDerivation(ctx, account, checkpoint, "checkpoint")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.CloseStage(account, st)
+	var plan *StagePlan
+	if err := st.Write(ctx, func(tx *WriteTx) error {
+		a := tx.Account(account)
+		if err := a.TrackStage(); err != nil {
+			return err
+		}
+		if err := a.PutRecord(row); err != nil {
+			return err
+		}
+		plan, err = a.StagePlan(nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n := plan.Rows(); n != 1 {
+		t.Fatalf("the plan writes %d rows, want the record", n)
+	}
+	if err := s.Write(ctx, func(tx *WriteTx) error {
+		_, err := tx.Account(account).PublishStagePlan(plan)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := viewInputs(t, s.reader, account)[entityKey{row.Entity, row.EntityID}]; !strings.Contains(got, row.Value) {
+		t.Fatalf("the staged record was not published: %s", got)
+	}
 }

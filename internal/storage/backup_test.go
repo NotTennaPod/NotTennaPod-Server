@@ -87,8 +87,11 @@ func TestBackupWhileWriting(t *testing.T) {
 		if info.Size == 0 || !strings.HasPrefix(filepath.Base(info.Path), "nottennapod-") {
 			t.Fatalf("backup %+v", info)
 		}
-		if st, err := os.Stat(info.Path); err != nil || st.Mode().Perm() != 0o600 {
+		if st, err := os.Stat(info.Path); err != nil || st.Mode().Perm() != 0o700 {
 			t.Fatalf("backup mode %v %v", st.Mode(), err)
+		}
+		if st, err := os.Stat(BackupMainFile(info.Path)); err != nil || st.Mode().Perm() != 0o600 {
+			t.Fatalf("backup file mode %v %v", st.Mode(), err)
 		}
 		if _, err := os.Stat(info.Path + "-wal"); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("backup has a WAL file: %v", err)

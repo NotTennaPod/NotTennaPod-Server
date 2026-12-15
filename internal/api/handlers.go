@@ -49,6 +49,7 @@ func (s *Server) routes() {
 	s.sessionRoutes()
 	s.serviceRoutes()
 	s.mediaRoutes()
+	s.exportRoutes()
 	s.mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) { writeError(w, r, errNotFound) })
 }
 
@@ -130,7 +131,7 @@ func (req *request) info() (int, any, error) {
 		return 0, nil, err
 	}
 	out := map[string]any{
-		"server_id": serverID, "version": version.Version, "protocol": map[string]any{"min": 1, "max": 1},
+		"server_id": serverID, "version": version.Version, "protocol": map[string]any{"min": protocol.Version1, "max": protocol.MaxVersion},
 		"setup_required": setupRequired, "bounds": protocol.Bounds(),
 	}
 	return http.StatusOK, out, nil
@@ -168,8 +169,8 @@ func (req *request) setup() (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	secret, credHash := auth.NewCredential()
 	var account storage.Account
+	var issued *storage.IssuedCredential
 	err = req.s.cfg.Store.Write(req.ctx, func(tx *storage.WriteTx) error {
 		if has, err := tx.HasAdmin(); err != nil || has {
 			if err == nil {
@@ -184,7 +185,8 @@ func (req *request) setup() (int, any, error) {
 			return err
 		}
 		expires := req.s.cfg.Now().Add(sessionLifetime).UnixMilli()
-		return tx.Account(account.ID).InsertCredential(credHash, "web", "", &expires)
+		issued = tx.Account(account.ID).IssueCredential("web", "", &expires)
+		return nil
 	})
 	if err != nil {
 		return 0, nil, err
@@ -192,7 +194,7 @@ func (req *request) setup() (int, any, error) {
 	req.s.cfg.Limiter.Succeed(keys)
 	req.s.cfg.Setup.Complete()
 	req.clearPresentedSessionCookies()
-	req.issueSessionCookie(secret)
+	req.issueSessionCookie(issued.Secret)
 	return http.StatusCreated, map[string]any{"account": accountJSON(account, body.Username, true)}, nil
 }
 
@@ -314,7 +316,8 @@ func (req *request) signInDevice() (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	secret, hash := auth.NewCredential()
+	var issued *storage.IssuedCredential
+	var lib storage.Library
 	err = req.s.cfg.Store.Write(req.ctx, func(tx *storage.WriteTx) error {
 		if err := v.recheck(tx); err != nil {
 			return err
@@ -324,15 +327,22 @@ func (req *request) signInDevice() (int, any, error) {
 			Name: body.Device.Name, Platform: body.Device.Platform, AppVersion: body.Device.AppVersion, Capabilities: caps}); err != nil {
 			return err
 		}
-		if err := acct.DeleteInstallationCredentials(body.InstallID); err != nil {
+		if err := acct.DeleteInstallationCredentials(body.InstallID, "reregister"); err != nil {
 			return err
 		}
-		return acct.InsertCredential(hash, "device", body.InstallID, nil)
+		issued = acct.IssueCredential("device", body.InstallID, nil)
+		var err error
+		lib, err = acct.Library()
+		return err
 	})
 	if err != nil {
 		return 0, nil, err
 	}
-	return http.StatusOK, map[string]any{"token": secret, "install_id": body.InstallID, "account": loginAccountJSON(v.login)}, nil
+	out := map[string]any{"token": issued.Secret, "install_id": body.InstallID, "account": loginAccountJSON(v.login)}
+	if req.version >= protocol.Version2 {
+		out["library"] = lib.Value() // the account's library (PROTOCOL §17.16)
+	}
+	return http.StatusOK, out, nil
 }
 
 // attachInstallation registers a new installation or resumes a known one with
@@ -345,13 +355,19 @@ func attachInstallation(acct *storage.AccountTx, inst storage.Installation) erro
 	if err != nil {
 		return err
 	}
-	if existing.InstanceNonce != inst.InstanceNonce {
+	if !storage.SameNonce(existing.InstanceNonce, inst.InstanceNonce) {
 		return fail(http.StatusConflict, "installation_conflict", "This installation ID belongs to another device; create a new installation.")
 	}
 	if existing.SupersededBy != "" {
 		return fail(http.StatusConflict, "installation_superseded", "This installation was replaced; use its successor.")
 	}
-	if existing.Platform != inst.Platform {
+	if existing.IdentityOnly() {
+		// Made by a re-established credential (PROTOCOL §17.15): the device
+		// now reports what it is.
+		if err := acct.CompleteInstallation(inst); err != nil {
+			return err
+		}
+	} else if existing.Platform != inst.Platform {
 		return invalid("This installation belongs to another platform.")
 	}
 	if err := acct.ResumeInstallation(inst.InstallID); err != nil {
@@ -372,20 +388,21 @@ func (req *request) signInWeb() (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	secret, hash := auth.NewCredential()
 	expires := req.s.cfg.Now().Add(sessionLifetime).UnixMilli()
+	var issued *storage.IssuedCredential
 	err = req.s.cfg.Store.Write(req.ctx, func(tx *storage.WriteTx) error {
 		if err := v.recheck(tx); err != nil {
 			return err
 		}
-		return tx.Account(v.login.AccountID).InsertCredential(hash, "web", "", &expires)
+		issued = tx.Account(v.login.AccountID).IssueCredential("web", "", &expires)
+		return nil
 	})
 	if err != nil {
 		return 0, nil, err
 	}
 	// The browser's earlier sessions go; the new one has a cookie of its own.
 	req.clearPresentedSessionCookies()
-	req.issueSessionCookie(secret)
+	req.issueSessionCookie(issued.Secret)
 	return http.StatusOK, map[string]any{"account": loginAccountJSON(v.login)}, nil
 }
 
@@ -400,12 +417,14 @@ func (req *request) signOut() (int, any, error) {
 	err := req.s.cfg.Store.Write(req.ctx, func(tx *storage.WriteTx) error {
 		// Signing out deletes the caller's own credential (already gone if a
 		// successor's first use revoked it meanwhile); it needs no other right.
+		// A browser bound to its installation ends every session bound to
+		// it: the one it signed in with, bound at its registration, too.
 		acct := tx.Account(p.accountID())
-		if err := acct.DeleteCredential(p.cred.Hash); err != nil {
-			return err
-		}
 		if !p.viaWeb || p.cred.InstallID == "" {
-			return nil
+			return acct.DeleteCredential(p.cred.Hash)
+		}
+		if err := acct.DeleteInstallationCredentialsOfKind(p.cred.InstallID, "web", "sign_out"); err != nil {
+			return err
 		}
 		// A browser's sign-out also ends its handoffs, used or not, from the
 		// installation its session was bound to when it was authenticated, so a
@@ -429,7 +448,7 @@ func installationJSON(i storage.Installation, current string) map[string]any {
 	_ = json.Unmarshal([]byte(i.Capabilities), &caps)
 	out := map[string]any{"install_id": i.InstallID, "name": i.Name, "platform": i.Platform, "app_version": i.AppVersion,
 		"capabilities": caps, "created_at": i.CreatedAt, "last_seen_at": i.LastSeenAt, "revoked": i.RevokedAt != nil,
-		"superseded": i.SupersededBy != "", "current": i.InstallID == current}
+		"superseded": i.SupersededBy != "", "current": i.InstallID == current, "last_synced_at": i.LastSyncedAt}
 	return out
 }
 
@@ -480,7 +499,9 @@ func (req *request) registerWeb() (int, any, error) {
 	if req.s.cfg.beforeIssue != nil {
 		req.s.cfg.beforeIssue()
 	}
+	var bound *storage.IssuedCredential
 	err = req.s.cfg.Store.Write(req.ctx, func(tx *storage.WriteTx) error {
+		bound = nil
 		cred, err := req.revalidate(tx)
 		if err != nil {
 			return err
@@ -503,15 +524,30 @@ func (req *request) registerWeb() (int, any, error) {
 		}
 		if cred.InstallID == "" {
 			// Resuming replaces the installation's earlier sessions, as for devices.
-			if err := acct.DeleteInstallationCredentialsOfKind(body.InstallID, "web"); err != nil {
+			if err := acct.DeleteInstallationCredentialsOfKind(body.InstallID, "web", "reregister"); err != nil {
 				return err
 			}
-			return acct.BindCredential(cred.Hash, body.InstallID)
+			// The session it signed in with is bound in place, so the
+			// browser's other tabs, which may still send it, stay signed
+			// in; the browser is given a session whose claims name the
+			// installation, so a restore can re-establish it with it
+			// (PROTOCOL §17.15).
+			if err := acct.BindCredential(cred.Hash, body.InstallID); err != nil {
+				return err
+			}
+			expires := req.s.cfg.Now().Add(sessionLifetime).UnixMilli()
+			bound = acct.IssueCredential("web", body.InstallID, &expires)
 		}
 		return nil
 	})
 	if err != nil {
 		return 0, nil, err
+	}
+	if bound != nil {
+		req.issueSessionCookie(bound.Secret)
+		if name := sessionCookieName(bound.Hash); p.cookie != name {
+			req.clearCookie(p.cookie)
+		}
 	}
 	return http.StatusOK, map[string]any{"install_id": body.InstallID}, nil
 }
@@ -535,7 +571,7 @@ func bindSuperseded(acct *storage.AccountTx, installID, nonce string, now int64)
 	if err != nil {
 		return false, err
 	}
-	if old.SupersededBy == "" || old.InstanceNonce != nonce || old.Platform != "web" || old.RevokedAt != nil {
+	if old.SupersededBy == "" || !storage.SameNonce(old.InstanceNonce, nonce) || old.Platform != "web" || old.RevokedAt != nil {
 		return false, nil // attachInstallation answers as for any registration
 	}
 	next, err := acct.Installation(old.SupersededBy)
@@ -545,7 +581,7 @@ func bindSuperseded(acct *storage.AccountTx, installID, nonce string, now int64)
 	if err != nil {
 		return false, err
 	}
-	if next.InstanceNonce != old.InstanceNonce || next.RevokedAt != nil {
+	if storage.NonceHash(next.InstanceNonce) != storage.NonceHash(old.InstanceNonce) || next.RevokedAt != nil {
 		return false, nil
 	}
 	if next.PendingPredecessor == old.InstallID {
@@ -596,7 +632,7 @@ func (req *request) successor() (int, any, error) {
 		v := req.s.cfg.Now().Add(sessionLifetime).UnixMilli()
 		expires = &v
 	}
-	secret, hash := auth.NewCredential()
+	var issued *storage.IssuedCredential
 	err = req.s.cfg.Store.Write(req.ctx, func(tx *storage.WriteTx) error {
 		cred, err := req.revalidate(tx)
 		if err != nil {
@@ -615,31 +651,32 @@ func (req *request) successor() (int, any, error) {
 				CreatedFrom: authorizing.InstallID}); err != nil {
 				return err
 			}
-			if body.InstanceNonce == authorizing.InstanceNonce {
+			if storage.SameNonce(authorizing.InstanceNonce, body.InstanceNonce) {
 				if err := acct.Supersede(authorizing.InstallID, body.InstallID); err != nil {
 					return err
 				}
 			}
 		case err != nil:
 			return err
-		case existing.CreatedFrom != authorizing.InstallID || existing.InstanceNonce != body.InstanceNonce || existing.RevokedAt != nil:
+		case existing.CreatedFrom != authorizing.InstallID || !storage.SameNonce(existing.InstanceNonce, body.InstanceNonce) || existing.RevokedAt != nil:
 			return fail(http.StatusConflict, "installation_conflict", "This installation ID is already in use.")
 		default:
 			// A repeated handoff: replace the successor's earlier credential of this kind.
-			if err := acct.DeleteInstallationCredentialsOfKind(body.InstallID, kind); err != nil {
+			if err := acct.DeleteInstallationCredentialsOfKind(body.InstallID, kind, "reregister"); err != nil {
 				return err
 			}
 		}
-		return acct.InsertCredential(hash, kind, body.InstallID, expires)
+		issued = acct.IssueCredential(kind, body.InstallID, expires)
+		return nil
 	})
 	if err != nil {
 		return 0, nil, err
 	}
 	out := map[string]any{"install_id": body.InstallID}
 	if p.viaWeb {
-		req.issueSessionCookie(secret)
+		req.issueSessionCookie(issued.Secret)
 	} else {
-		out["token"] = secret
+		out["token"] = issued.Secret
 	}
 	return http.StatusOK, out, nil
 }
@@ -740,7 +777,9 @@ func (req *request) changePassword() (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
+	var kept *storage.IssuedCredential
 	err = req.s.cfg.Store.Write(req.ctx, func(tx *storage.WriteTx) error {
+		kept = nil
 		if _, err := req.revalidate(tx); err != nil {
 			return err
 		}
@@ -748,12 +787,46 @@ func (req *request) changePassword() (int, any, error) {
 		if err := v.recheck(tx); err != nil {
 			return err
 		}
-		return tx.Account(p.accountID()).SetPassword(hash, p.cred.Hash)
+		return req.changePasswordKeepingCaller(tx.Account(p.accountID()), hash, &kept)
 	})
 	if err != nil {
 		return 0, nil, err
 	}
-	return http.StatusOK, nil, nil
+	return http.StatusOK, req.deliverKept(kept), nil
+}
+
+// changePasswordKeepingCaller changes the password and keeps the caller
+// signed in: its credential's claims carry the credentials version the
+// change raises (PROTOCOL §17.15), so it is ended with every other one and
+// the caller is issued a replacement of the same kind and installation.
+func (req *request) changePasswordKeepingCaller(acct *storage.AccountTx, hash string, kept **storage.IssuedCredential) error {
+	if err := acct.SetPassword(hash); err != nil {
+		return err
+	}
+	p := req.principal
+	var expires *int64
+	if p.cred.Kind == "web" {
+		v := req.s.cfg.Now().Add(sessionLifetime).UnixMilli()
+		expires = &v
+	}
+	*kept = acct.IssueCredential(p.cred.Kind, p.cred.InstallID, expires)
+	return nil
+}
+
+// deliverKept gives the caller its replacement credential: a browser's in
+// its cookie (the old one cleared), a device's in the answer.
+func (req *request) deliverKept(kept *storage.IssuedCredential) any {
+	if kept == nil {
+		return nil
+	}
+	if req.principal.viaWeb {
+		req.issueSessionCookie(kept.Secret)
+		if req.principal.cookie != sessionCookieName(kept.Hash) {
+			req.clearCookie(req.principal.cookie)
+		}
+		return nil
+	}
+	return map[string]any{"token": kept.Secret}
 }
 
 // ---- administration
@@ -911,7 +984,9 @@ func (req *request) adminResetPassword() (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
+	var kept *storage.IssuedCredential
 	err = req.s.cfg.Store.Write(req.ctx, func(tx *storage.WriteTx) error {
+		kept = nil
 		if _, err := req.revalidate(tx); err != nil {
 			return err
 		}
@@ -919,16 +994,15 @@ func (req *request) adminResetPassword() (int, any, error) {
 		if err != nil {
 			return err
 		}
-		var keep []byte
 		if login.AccountID == req.principal.accountID() {
-			keep = req.principal.cred.Hash
+			return req.changePasswordKeepingCaller(acct, hash, &kept)
 		}
-		return acct.SetPassword(hash, keep)
+		return acct.SetPassword(hash)
 	})
 	if err != nil {
 		return 0, nil, err
 	}
-	return http.StatusOK, nil, nil
+	return http.StatusOK, req.deliverKept(kept), nil
 }
 
 func (req *request) adminDelete() (int, any, error) {

@@ -7,18 +7,10 @@ import (
 	"strings"
 )
 
-// TokenPrefix marks NotTennaPod credentials (device tokens and web sessions).
+// TokenPrefix marks the random credentials (device tokens and web sessions)
+// earlier servers issued: ntp1_ and 43 base64url characters. This server
+// issues self-checking ones (ClaimsPrefix) and accepts both.
 const TokenPrefix = "ntp1_"
-
-// NewCredential returns a random 256-bit credential and the hash to store.
-func NewCredential() (secret string, hash []byte) {
-	var b [32]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		panic(err) // crypto/rand never fails on supported platforms
-	}
-	secret = TokenPrefix + base64.RawURLEncoding.EncodeToString(b[:])
-	return secret, HashCredential(secret)
-}
 
 // HashCredential returns SHA-256 of a credential (a fast hash suffices for a
 // 256-bit random secret).
@@ -27,8 +19,13 @@ func HashCredential(secret string) []byte {
 	return sum[:]
 }
 
-// WellFormed reports whether s looks like a credential (cheap pre-check).
+// WellFormed reports whether s looks like a credential of either form
+// (cheap pre-check).
 func WellFormed(s string) bool {
+	if strings.HasPrefix(s, ClaimsPrefix) {
+		_, err := ParseClaims(s)
+		return err == nil
+	}
 	if !strings.HasPrefix(s, TokenPrefix) || len(s) != len(TokenPrefix)+43 {
 		return false
 	}

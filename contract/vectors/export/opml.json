@@ -1,0 +1,1923 @@
+{
+ "cases": [
+  {
+   "description": "OPML: subscribed podcasts only, ordered by title as SQLite's NOCASE (ASCII folding only, NULL first, then the empty title), then Feeds.id; a podcast without a title is written with its feed address; type and htmlUrl only when present (an empty type kept); attribute escaping of & < > \" tab, line feed and carriage return; dateCreated at +0545",
+   "expected": {
+    "android_db": {
+     "file_name": "NotTennaPodBackup-2026-11-29.db",
+     "ids": {
+      "feeds": {
+       "p1:0758d1860080041ff38b26f9b86d79808af8446fe533755e2d433cff0fa8d9f4": 3,
+       "p1:13be98435ca8673779f5e1dc1432d13e5ae1b97ff4ad9f8291c43d84538e1885": 7,
+       "p1:182c210e2c7c602b82fd50fa468570791c40201821bdf125fc71f55e1f7f5835": 14,
+       "p1:1a7f2d7e20e4a1573e1cf4d856b9ea0d29b704a8ec6ad2dbc6e9f7124756f633": 8,
+       "p1:2c643b3cdda0d30b8f016d8ff3b5089c5de3cb024705ff8ef58a3a13a34aa562": 9,
+       "p1:44f356e619b655f9b528c93dd5c01228026b70ca46d3a074d42c884e5b0dbdc8": 4,
+       "p1:4fdee8f40f47beebcacb358fb240058597d774f2b6a35046da8fff58d98d952f": 15,
+       "p1:585bc6a979f0d3c4ac742382c188bef6224669a4e67402af8e7dcce3ff60ac3a": 1,
+       "p1:620d46db9dee9e2f6748395da53ccfc819a207c40831540fa41eb858a4444b0d": 11,
+       "p1:71f419275ba0e3be08b42afb82b13e88a09b2fc9ae08e6017765e860c24a55b6": 5,
+       "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4": 16,
+       "p1:7495d667465228e61714b727a52c965e45e1acaba13e1ec01be03c534d1cc793": 13,
+       "p1:88f41683638f0211fabf6d09f0e2f1eddc174e6c836f8ee75b52443080ab91c3": 2,
+       "p1:8f97cd8e90d7ecf917f8d87d764926bf30b8278d77f88fef4c1ccea1796386e1": 10,
+       "p1:cbf285270c73c57307273fe211a9378ac44343965ce835439f4277f67bce8301": 6,
+       "p1:d55309d44762a48077d145f8e7a72f39965cb6686484a34d8494142d3f7e6047": 12
+      },
+      "items": {}
+     },
+     "roles": [],
+     "tables": {
+      "DownloadLog": [],
+      "Favorites": [],
+      "FeedItems": [],
+      "FeedMedia": [],
+      "Feeds": [
+       {
+        "author": null,
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": null,
+        "download_url": "https://feeds.example.invalid/untitled.xml?a=1&b=2",
+        "downloaded": 1795897807000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 1,
+        "image_url": null,
+        "include_filter": "",
+        "is_paged": 0,
+        "keep_updated": 1,
+        "language": null,
+        "last_update": null,
+        "last_update_failed": 0,
+        "link": null,
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 0,
+        "next_page_link": null,
+        "password": null,
+        "payment_link": null,
+        "sort_order": null,
+        "state": 0,
+        "tags": "#root",
+        "title": null,
+        "type": "rss",
+        "username": null
+       },
+       {
+        "author": null,
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": null,
+        "download_url": "https://feeds.example.invalid/9.xml",
+        "downloaded": 1795897807000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 2,
+        "image_url": null,
+        "include_filter": "",
+        "is_paged": 0,
+        "keep_updated": 1,
+        "language": null,
+        "last_update": null,
+        "last_update_failed": 0,
+        "link": null,
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 0,
+        "next_page_link": null,
+        "password": null,
+        "payment_link": null,
+        "sort_order": null,
+        "state": 0,
+        "tags": "#root",
+        "title": "日本語 café 😀",
+        "type": null,
+        "username": null
+       },
+       {
+        "author": null,
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": null,
+        "download_url": "https://feeds.example.invalid/8.xml",
+        "downloaded": 1795897807000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 3,
+        "image_url": null,
+        "include_filter": "",
+        "is_paged": 0,
+        "keep_updated": 1,
+        "language": null,
+        "last_update": null,
+        "last_update_failed": 0,
+        "link": "https://example.invalid/8",
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 0,
+        "next_page_link": null,
+        "password": null,
+        "payment_link": null,
+        "sort_order": null,
+        "state": 0,
+        "tags": "#root",
+        "title": "[bracket]",
+        "type": "rss",
+        "username": null
+       },
+       {
+        "author": null,
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": null,
+        "download_url": "https://feeds.example.invalid/empty.xml",
+        "downloaded": 1795897807000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 4,
+        "image_url": null,
+        "include_filter": "",
+        "is_paged": 0,
+        "keep_updated": 1,
+        "language": null,
+        "last_update": null,
+        "last_update_failed": 0,
+        "link": null,
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 0,
+        "next_page_link": null,
+        "password": null,
+        "payment_link": null,
+        "sort_order": null,
+        "state": 0,
+        "tags": "#root",
+        "title": "",
+        "type": "rss",
+        "username": null
+       },
+       {
+        "author": null,
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": null,
+        "download_url": "https://feeds.example.invalid/7.xml",
+        "downloaded": 1795897807000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 5,
+        "image_url": null,
+        "include_filter": "",
+        "is_paged": 0,
+        "keep_updated": 1,
+        "language": null,
+        "last_update": null,
+        "last_update_failed": 0,
+        "link": null,
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 0,
+        "next_page_link": null,
+        "password": null,
+        "payment_link": null,
+        "sort_order": null,
+        "state": 0,
+        "tags": "#root",
+        "title": "_under",
+        "type": "rss",
+        "username": null
+       },
+       {
+        "author": null,
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": null,
+        "download_url": "https://feeds.example.invalid/unfetched.xml",
+        "downloaded": 1795897807000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 6,
+        "image_url": null,
+        "include_filter": "",
+        "is_paged": 0,
+        "keep_updated": 1,
+        "language": null,
+        "last_update": null,
+        "last_update_failed": 0,
+        "link": null,
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 0,
+        "next_page_link": null,
+        "password": null,
+        "payment_link": null,
+        "sort_order": null,
+        "state": 0,
+        "tags": "#root",
+        "title": null,
+        "type": null,
+        "username": null
+       },
+       {
+        "author": null,
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": null,
+        "download_url": "https://feeds.example.invalid/6.xml",
+        "downloaded": 1795897807000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 7,
+        "image_url": null,
+        "include_filter": "",
+        "is_paged": 0,
+        "keep_updated": 1,
+        "language": null,
+        "last_update": null,
+        "last_update_failed": 0,
+        "link": "https://example.invalid/6",
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 0,
+        "next_page_link": null,
+        "password": null,
+        "payment_link": null,
+        "sort_order": null,
+        "state": 0,
+        "tags": "#root",
+        "title": "ÄBC",
+        "type": null,
+        "username": null
+       },
+       {
+        "author": null,
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": null,
+        "download_url": "https://feeds.example.invalid/esc.xml?x=1&y=%22",
+        "downloaded": 1795897807000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 8,
+        "image_url": null,
+        "include_filter": "",
+        "is_paged": 0,
+        "keep_updated": 1,
+        "language": null,
+        "last_update": null,
+        "last_update_failed": 0,
+        "link": "https://example.invalid/?q=<&x=\"",
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 0,
+        "next_page_link": null,
+        "password": null,
+        "payment_link": null,
+        "sort_order": null,
+        "state": 0,
+        "tags": "#root",
+        "title": "Zed & <tags> \"double\" 'single'\tTab\nLine\rCR",
+        "type": "",
+        "username": null
+       },
+       {
+        "author": null,
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": null,
+        "download_url": "https://feeds.example.invalid/archived.xml",
+        "downloaded": 1795897807000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 9,
+        "image_url": null,
+        "include_filter": "",
+        "is_paged": 0,
+        "keep_updated": 1,
+        "language": null,
+        "last_update": null,
+        "last_update_failed": 0,
+        "link": null,
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 0,
+        "next_page_link": null,
+        "password": null,
+        "payment_link": null,
+        "sort_order": null,
+        "state": 2,
+        "tags": "#root",
+        "title": "Archived (not listed)",
+        "type": "rss",
+        "username": null
+       },
+       {
+        "author": null,
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": null,
+        "download_url": "https://feeds.example.invalid/5.xml",
+        "downloaded": 1795897807000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 10,
+        "image_url": null,
+        "include_filter": "",
+        "is_paged": 0,
+        "keep_updated": 1,
+        "language": null,
+        "last_update": null,
+        "last_update_failed": 0,
+        "link": null,
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 0,
+        "next_page_link": null,
+        "password": null,
+        "payment_link": null,
+        "sort_order": null,
+        "state": 0,
+        "tags": "#root",
+        "title": "Zeta",
+        "type": "rss",
+        "username": null
+       },
+       {
+        "author": null,
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": null,
+        "download_url": "https://feeds.example.invalid/4.xml",
+        "downloaded": 1795897807000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 11,
+        "image_url": null,
+        "include_filter": "",
+        "is_paged": 0,
+        "keep_updated": 1,
+        "language": null,
+        "last_update": null,
+        "last_update_failed": 0,
+        "link": "https://example.invalid/4",
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 0,
+        "next_page_link": null,
+        "password": null,
+        "payment_link": null,
+        "sort_order": null,
+        "state": 0,
+        "tags": "#root",
+        "title": "zeta",
+        "type": "rss",
+        "username": null
+       },
+       {
+        "author": null,
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": null,
+        "download_url": "https://feeds.example.invalid/preview.xml",
+        "downloaded": 1795897807000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 12,
+        "image_url": null,
+        "include_filter": "",
+        "is_paged": 0,
+        "keep_updated": 1,
+        "language": null,
+        "last_update": null,
+        "last_update_failed": 0,
+        "link": null,
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 0,
+        "next_page_link": null,
+        "password": null,
+        "payment_link": null,
+        "sort_order": null,
+        "state": 1,
+        "tags": "#root",
+        "title": "Preview (not listed)",
+        "type": "rss",
+        "username": null
+       },
+       {
+        "author": null,
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": null,
+        "download_url": "https://feeds.example.invalid/3.xml",
+        "downloaded": 1795897807000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 13,
+        "image_url": null,
+        "include_filter": "",
+        "is_paged": 0,
+        "keep_updated": 1,
+        "language": null,
+        "last_update": null,
+        "last_update_failed": 0,
+        "link": null,
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 0,
+        "next_page_link": null,
+        "password": null,
+        "payment_link": null,
+        "sort_order": null,
+        "state": 0,
+        "tags": "#root",
+        "title": "Élan",
+        "type": null,
+        "username": null
+       },
+       {
+        "author": null,
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": null,
+        "download_url": "https://feeds.example.invalid/2.xml",
+        "downloaded": 1795897807000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 14,
+        "image_url": null,
+        "include_filter": "",
+        "is_paged": 0,
+        "keep_updated": 1,
+        "language": null,
+        "last_update": null,
+        "last_update_failed": 0,
+        "link": "https://example.invalid/2",
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 0,
+        "next_page_link": null,
+        "password": null,
+        "payment_link": null,
+        "sort_order": null,
+        "state": 0,
+        "tags": "#root",
+        "title": "alpha",
+        "type": "rss",
+        "username": null
+       },
+       {
+        "author": null,
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": null,
+        "download_url": "https://feeds.example.invalid/1.xml",
+        "downloaded": 1795897807000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 15,
+        "image_url": null,
+        "include_filter": "",
+        "is_paged": 0,
+        "keep_updated": 1,
+        "language": null,
+        "last_update": null,
+        "last_update_failed": 0,
+        "link": null,
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 0,
+        "next_page_link": null,
+        "password": null,
+        "payment_link": null,
+        "sort_order": null,
+        "state": 0,
+        "tags": "#root",
+        "title": "Alpha",
+        "type": "rss",
+        "username": null
+       },
+       {
+        "author": null,
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": null,
+        "download_url": "https://feeds.example.invalid/0.xml",
+        "downloaded": 1795897807000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 16,
+        "image_url": null,
+        "include_filter": "",
+        "is_paged": 0,
+        "keep_updated": 1,
+        "language": null,
+        "last_update": null,
+        "last_update_failed": 0,
+        "link": "https://example.invalid/0",
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 0,
+        "next_page_link": null,
+        "password": null,
+        "payment_link": null,
+        "sort_order": null,
+        "state": 0,
+        "tags": "#root",
+        "title": "beta",
+        "type": null,
+        "username": null
+       }
+      ],
+      "Queue": [],
+      "SimpleChapters": [],
+      "android_metadata": [
+       {
+        "locale": "en_US"
+       }
+      ],
+      "ntp_export": [
+       {
+        "download_url": null,
+        "duration": null,
+        "e0": null,
+        "enclosure_url": null,
+        "episode": null,
+        "feed": null,
+        "feed_url": null,
+        "filesize": null,
+        "guid": null,
+        "id": 0,
+        "k": null,
+        "measured_duration": null,
+        "media": null,
+        "media_duration": null,
+        "media_id": null,
+        "mime_type": null,
+        "never_dated": null,
+        "pub_date": null,
+        "publication_time": null,
+        "role": "format",
+        "title": null,
+        "v": null,
+        "version": 1
+       }
+      ]
+     },
+     "user_version": 3110000
+    },
+    "opml": {
+     "document": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<opml version=\"2.0\">\n  <head>\n    <title>NotTennaPod Subscriptions</title>\n    <dateCreated>29 Nov 26 02:15:07 +0545</dateCreated>\n  </head>\n  <body>\n    <outline text=\"https://feeds.example.invalid/untitled.xml?a=1&amp;b=2\" title=\"https://feeds.example.invalid/untitled.xml?a=1&amp;b=2\" type=\"rss\" xmlUrl=\"https://feeds.example.invalid/untitled.xml?a=1&amp;b=2\" />\n    <outline text=\"https://feeds.example.invalid/unfetched.xml\" title=\"https://feeds.example.invalid/unfetched.xml\" xmlUrl=\"https://feeds.example.invalid/unfetched.xml\" />\n    <outline text=\"https://feeds.example.invalid/empty.xml\" title=\"https://feeds.example.invalid/empty.xml\" type=\"rss\" xmlUrl=\"https://feeds.example.invalid/empty.xml\" />\n    <outline text=\"[bracket]\" title=\"[bracket]\" type=\"rss\" xmlUrl=\"https://feeds.example.invalid/8.xml\" htmlUrl=\"https://example.invalid/8\" />\n    <outline text=\"_under\" title=\"_under\" type=\"rss\" xmlUrl=\"https://feeds.example.invalid/7.xml\" />\n    <outline text=\"alpha\" title=\"alpha\" type=\"rss\" xmlUrl=\"https://feeds.example.invalid/2.xml\" htmlUrl=\"https://example.invalid/2\" />\n    <outline text=\"Alpha\" title=\"Alpha\" type=\"rss\" xmlUrl=\"https://feeds.example.invalid/1.xml\" />\n    <outline text=\"beta\" title=\"beta\" xmlUrl=\"https://feeds.example.invalid/0.xml\" htmlUrl=\"https://example.invalid/0\" />\n    <outline text=\"Zed &amp; &lt;tags&gt; &quot;double&quot; 'single'&#9;Tab&#10;Line&#13;CR\" title=\"Zed &amp; &lt;tags&gt; &quot;double&quot; 'single'&#9;Tab&#10;Line&#13;CR\" type=\"\" xmlUrl=\"https://feeds.example.invalid/esc.xml?x=1&amp;y=%22\" htmlUrl=\"https://example.invalid/?q=&lt;&amp;x=&quot;\" />\n    <outline text=\"Zeta\" title=\"Zeta\" type=\"rss\" xmlUrl=\"https://feeds.example.invalid/5.xml\" />\n    <outline text=\"zeta\" title=\"zeta\" type=\"rss\" xmlUrl=\"https://feeds.example.invalid/4.xml\" htmlUrl=\"https://example.invalid/4\" />\n    <outline text=\"ÄBC\" title=\"ÄBC\" xmlUrl=\"https://feeds.example.invalid/6.xml\" htmlUrl=\"https://example.invalid/6\" />\n    <outline text=\"Élan\" title=\"Élan\" xmlUrl=\"https://feeds.example.invalid/3.xml\" />\n    <outline text=\"日本語 café 😀\" title=\"日本語 café 😀\" xmlUrl=\"https://feeds.example.invalid/9.xml\" />\n  </body>\n</opml>",
+     "file_name": "nottennapod-feeds-2026-11-29.opml"
+    }
+   },
+   "format": "nottennapod-export-android-v1",
+   "input": {
+    "catalog": [],
+    "export_time": 1795897807000,
+    "podcast_ranks": {
+     "p1:0758d1860080041ff38b26f9b86d79808af8446fe533755e2d433cff0fa8d9f4": 12582912,
+     "p1:13be98435ca8673779f5e1dc1432d13e5ae1b97ff4ad9f8291c43d84538e1885": 14680064,
+     "p1:182c210e2c7c602b82fd50fa468570791c40201821bdf125fc71f55e1f7f5835": 18874368,
+     "p1:1a7f2d7e20e4a1573e1cf4d856b9ea0d29b704a8ec6ad2dbc6e9f7124756f633": 14680064,
+     "p1:2c643b3cdda0d30b8f016d8ff3b5089c5de3cb024705ff8ef58a3a13a34aa562": 15728640,
+     "p1:44f356e619b655f9b528c93dd5c01228026b70ca46d3a074d42c884e5b0dbdc8": 12582912,
+     "p1:4fdee8f40f47beebcacb358fb240058597d774f2b6a35046da8fff58d98d952f": 19922944,
+     "p1:585bc6a979f0d3c4ac742382c188bef6224669a4e67402af8e7dcce3ff60ac3a": 11534336,
+     "p1:620d46db9dee9e2f6748395da53ccfc819a207c40831540fa41eb858a4444b0d": 16777216,
+     "p1:71f419275ba0e3be08b42afb82b13e88a09b2fc9ae08e6017765e860c24a55b6": 13631488,
+     "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4": 20971520,
+     "p1:7495d667465228e61714b727a52c965e45e1acaba13e1ec01be03c534d1cc793": 17825792,
+     "p1:88f41683638f0211fabf6d09f0e2f1eddc174e6c836f8ee75b52443080ab91c3": 11534336,
+     "p1:8f97cd8e90d7ecf917f8d87d764926bf30b8278d77f88fef4c1ccea1796386e1": 15728640,
+     "p1:cbf285270c73c57307273fe211a9378ac44343965ce835439f4277f67bce8301": 13631488,
+     "p1:d55309d44762a48077d145f8e7a72f39965cb6686484a34d8494142d3f7e6047": 16777216
+    },
+    "records": [
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:0758d1860080041ff38b26f9b86d79808af8446fe533755e2d433cff0fa8d9f4",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/8.xml",
+         "url": "https://feeds.example.invalid/8.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/8.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:0758d1860080041ff38b26f9b86d79808af8446fe533755e2d433cff0fa8d9f4",
+      "value": {
+       "author": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "funding": [],
+       "image_url": null,
+       "language": null,
+       "link": "https://example.invalid/8",
+       "next_page_url": null,
+       "paged": false,
+       "revision": "00000000-0000-4000-8000-000000002331",
+       "title": "[bracket]",
+       "type": "rss"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:0758d1860080041ff38b26f9b86d79808af8446fe533755e2d433cff0fa8d9f4",
+      "value": {
+       "generation_id": "g1:4313bdcc30d301fa7dcbfca38ea6b970f3c33b010c3e56631542bb0a9d6a4de7",
+       "state": "subscribed"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:13be98435ca8673779f5e1dc1432d13e5ae1b97ff4ad9f8291c43d84538e1885",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/6.xml",
+         "url": "https://feeds.example.invalid/6.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/6.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:13be98435ca8673779f5e1dc1432d13e5ae1b97ff4ad9f8291c43d84538e1885",
+      "value": {
+       "author": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "funding": [],
+       "image_url": null,
+       "language": null,
+       "link": "https://example.invalid/6",
+       "next_page_url": null,
+       "paged": false,
+       "revision": "00000000-0000-4000-8000-00000000232b",
+       "title": "ÄBC",
+       "type": null
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:13be98435ca8673779f5e1dc1432d13e5ae1b97ff4ad9f8291c43d84538e1885",
+      "value": {
+       "generation_id": "g1:a2fb4de0219cd0a5fce2568b60fd25ca53c636e9456319679556ea6ffc232ecb",
+       "state": "subscribed"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:182c210e2c7c602b82fd50fa468570791c40201821bdf125fc71f55e1f7f5835",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/2.xml",
+         "url": "https://feeds.example.invalid/2.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/2.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:182c210e2c7c602b82fd50fa468570791c40201821bdf125fc71f55e1f7f5835",
+      "value": {
+       "author": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "funding": [],
+       "image_url": null,
+       "language": null,
+       "link": "https://example.invalid/2",
+       "next_page_url": null,
+       "paged": false,
+       "revision": "00000000-0000-4000-8000-00000000232d",
+       "title": "alpha",
+       "type": "rss"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:182c210e2c7c602b82fd50fa468570791c40201821bdf125fc71f55e1f7f5835",
+      "value": {
+       "generation_id": "g1:dee71cd1b41e83d3e9c33212d8a8b35eec3e93f3008c84e766305fa80109f519",
+       "state": "subscribed"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:1a7f2d7e20e4a1573e1cf4d856b9ea0d29b704a8ec6ad2dbc6e9f7124756f633",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/esc.xml?x=1&y=%22",
+         "url": "https://feeds.example.invalid/esc.xml?x=1&y=%22"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/esc.xml?x=1&y=%22"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:1a7f2d7e20e4a1573e1cf4d856b9ea0d29b704a8ec6ad2dbc6e9f7124756f633",
+      "value": {
+       "author": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "funding": [],
+       "image_url": null,
+       "language": null,
+       "link": "https://example.invalid/?q=<&x=\"",
+       "next_page_url": null,
+       "paged": false,
+       "revision": "00000000-0000-4000-8000-000000002352",
+       "title": "Zed & <tags> \"double\" 'single'\tTab\nLine\rCR",
+       "type": ""
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:1a7f2d7e20e4a1573e1cf4d856b9ea0d29b704a8ec6ad2dbc6e9f7124756f633",
+      "value": {
+       "generation_id": "g1:92aba3ef99ef0c3baee92001a1ffbd69b0ab4fc19ef3ce798b4d7b41faa232d1",
+       "state": "subscribed"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:2c643b3cdda0d30b8f016d8ff3b5089c5de3cb024705ff8ef58a3a13a34aa562",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/archived.xml",
+         "url": "https://feeds.example.invalid/archived.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/archived.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:2c643b3cdda0d30b8f016d8ff3b5089c5de3cb024705ff8ef58a3a13a34aa562",
+      "value": {
+       "author": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "funding": [],
+       "image_url": null,
+       "language": null,
+       "link": null,
+       "next_page_url": null,
+       "paged": false,
+       "revision": "00000000-0000-4000-8000-00000000233d",
+       "title": "Archived (not listed)",
+       "type": "rss"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:2c643b3cdda0d30b8f016d8ff3b5089c5de3cb024705ff8ef58a3a13a34aa562",
+      "value": {
+       "generation_id": "g1:1b7c747b4f7f498de8caf5d95ed2c13b59cc097ff2e28141e8f4e27811546613",
+       "state": "archived"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:44f356e619b655f9b528c93dd5c01228026b70ca46d3a074d42c884e5b0dbdc8",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/empty.xml",
+         "url": "https://feeds.example.invalid/empty.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/empty.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:44f356e619b655f9b528c93dd5c01228026b70ca46d3a074d42c884e5b0dbdc8",
+      "value": {
+       "author": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "funding": [],
+       "image_url": null,
+       "language": null,
+       "link": null,
+       "next_page_url": null,
+       "paged": false,
+       "revision": "00000000-0000-4000-8000-000000002328",
+       "title": "",
+       "type": "rss"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:44f356e619b655f9b528c93dd5c01228026b70ca46d3a074d42c884e5b0dbdc8",
+      "value": {
+       "generation_id": "g1:1cf4e633e20f1094a4c1e40796d144fb5d738833dedf544384a5fd449ddd0cae",
+       "state": "subscribed"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:4fdee8f40f47beebcacb358fb240058597d774f2b6a35046da8fff58d98d952f",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/1.xml",
+         "url": "https://feeds.example.invalid/1.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/1.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:4fdee8f40f47beebcacb358fb240058597d774f2b6a35046da8fff58d98d952f",
+      "value": {
+       "author": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "funding": [],
+       "image_url": null,
+       "language": null,
+       "link": null,
+       "next_page_url": null,
+       "paged": false,
+       "revision": "00000000-0000-4000-8000-00000000232d",
+       "title": "Alpha",
+       "type": "rss"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:4fdee8f40f47beebcacb358fb240058597d774f2b6a35046da8fff58d98d952f",
+      "value": {
+       "generation_id": "g1:7613f0e202d37bb16647c0b14984749f762128b823182793ecab90471143dc57",
+       "state": "subscribed"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:585bc6a979f0d3c4ac742382c188bef6224669a4e67402af8e7dcce3ff60ac3a",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/untitled.xml?a=1&b=2",
+         "url": "https://feeds.example.invalid/untitled.xml?a=1&b=2"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/untitled.xml?a=1&b=2"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:585bc6a979f0d3c4ac742382c188bef6224669a4e67402af8e7dcce3ff60ac3a",
+      "value": {
+       "author": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "funding": [],
+       "image_url": null,
+       "language": null,
+       "link": null,
+       "next_page_url": null,
+       "paged": false,
+       "revision": "00000000-0000-4000-8000-000000002328",
+       "title": null,
+       "type": "rss"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:585bc6a979f0d3c4ac742382c188bef6224669a4e67402af8e7dcce3ff60ac3a",
+      "value": {
+       "generation_id": "g1:e8b3ecc4a82975b4992c622e80a78773611ee2da909c137f44e45d04089aa717",
+       "state": "subscribed"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:620d46db9dee9e2f6748395da53ccfc819a207c40831540fa41eb858a4444b0d",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/4.xml",
+         "url": "https://feeds.example.invalid/4.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/4.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:620d46db9dee9e2f6748395da53ccfc819a207c40831540fa41eb858a4444b0d",
+      "value": {
+       "author": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "funding": [],
+       "image_url": null,
+       "language": null,
+       "link": "https://example.invalid/4",
+       "next_page_url": null,
+       "paged": false,
+       "revision": "00000000-0000-4000-8000-00000000232c",
+       "title": "zeta",
+       "type": "rss"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:620d46db9dee9e2f6748395da53ccfc819a207c40831540fa41eb858a4444b0d",
+      "value": {
+       "generation_id": "g1:ee9fd954c51ed5327d6b0e2c9024d4161261bf89c3e986ea95ca467f01e62515",
+       "state": "subscribed"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:71f419275ba0e3be08b42afb82b13e88a09b2fc9ae08e6017765e860c24a55b6",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/7.xml",
+         "url": "https://feeds.example.invalid/7.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/7.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:71f419275ba0e3be08b42afb82b13e88a09b2fc9ae08e6017765e860c24a55b6",
+      "value": {
+       "author": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "funding": [],
+       "image_url": null,
+       "language": null,
+       "link": null,
+       "next_page_url": null,
+       "paged": false,
+       "revision": "00000000-0000-4000-8000-00000000232e",
+       "title": "_under",
+       "type": "rss"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:71f419275ba0e3be08b42afb82b13e88a09b2fc9ae08e6017765e860c24a55b6",
+      "value": {
+       "generation_id": "g1:ca4f1e729f033304fba0890a03edaaefe71ec7a25205b13f64911f871f89d8d9",
+       "state": "subscribed"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/0.xml",
+         "url": "https://feeds.example.invalid/0.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/0.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "author": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "funding": [],
+       "image_url": null,
+       "language": null,
+       "link": "https://example.invalid/0",
+       "next_page_url": null,
+       "paged": false,
+       "revision": "00000000-0000-4000-8000-00000000232c",
+       "title": "beta",
+       "type": null
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "state": "subscribed"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:7495d667465228e61714b727a52c965e45e1acaba13e1ec01be03c534d1cc793",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/3.xml",
+         "url": "https://feeds.example.invalid/3.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/3.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:7495d667465228e61714b727a52c965e45e1acaba13e1ec01be03c534d1cc793",
+      "value": {
+       "author": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "funding": [],
+       "image_url": null,
+       "language": null,
+       "link": null,
+       "next_page_url": null,
+       "paged": false,
+       "revision": "00000000-0000-4000-8000-00000000232c",
+       "title": "Élan",
+       "type": null
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:7495d667465228e61714b727a52c965e45e1acaba13e1ec01be03c534d1cc793",
+      "value": {
+       "generation_id": "g1:b70d22c1d0643ef121e07e6238f76608b92e09d4c55a79339a41516a0ce32e09",
+       "state": "subscribed"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:88f41683638f0211fabf6d09f0e2f1eddc174e6c836f8ee75b52443080ab91c3",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/9.xml",
+         "url": "https://feeds.example.invalid/9.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/9.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:88f41683638f0211fabf6d09f0e2f1eddc174e6c836f8ee75b52443080ab91c3",
+      "value": {
+       "author": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "funding": [],
+       "image_url": null,
+       "language": null,
+       "link": null,
+       "next_page_url": null,
+       "paged": false,
+       "revision": "00000000-0000-4000-8000-000000002332",
+       "title": "日本語 café 😀",
+       "type": null
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:88f41683638f0211fabf6d09f0e2f1eddc174e6c836f8ee75b52443080ab91c3",
+      "value": {
+       "generation_id": "g1:5e34cfe6903c4202c4b281c7331462e90e5f7f617cd3748b265a9dda3c3b2213",
+       "state": "subscribed"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:8f97cd8e90d7ecf917f8d87d764926bf30b8278d77f88fef4c1ccea1796386e1",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/5.xml",
+         "url": "https://feeds.example.invalid/5.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/5.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:8f97cd8e90d7ecf917f8d87d764926bf30b8278d77f88fef4c1ccea1796386e1",
+      "value": {
+       "author": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "funding": [],
+       "image_url": null,
+       "language": null,
+       "link": null,
+       "next_page_url": null,
+       "paged": false,
+       "revision": "00000000-0000-4000-8000-00000000232c",
+       "title": "Zeta",
+       "type": "rss"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:8f97cd8e90d7ecf917f8d87d764926bf30b8278d77f88fef4c1ccea1796386e1",
+      "value": {
+       "generation_id": "g1:516452eef58de133aad81e4aba18688c5df4388773c025fdaf50b9588a63dace",
+       "state": "subscribed"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:cbf285270c73c57307273fe211a9378ac44343965ce835439f4277f67bce8301",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/unfetched.xml",
+         "url": "https://feeds.example.invalid/unfetched.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/unfetched.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:cbf285270c73c57307273fe211a9378ac44343965ce835439f4277f67bce8301",
+      "value": {
+       "generation_id": "g1:553e5b0cedab53ebee39f0f4100523bb66bc3e26dbfb4d62e2f93d7852eedddc",
+       "state": "subscribed"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:d55309d44762a48077d145f8e7a72f39965cb6686484a34d8494142d3f7e6047",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/preview.xml",
+         "url": "https://feeds.example.invalid/preview.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/preview.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:d55309d44762a48077d145f8e7a72f39965cb6686484a34d8494142d3f7e6047",
+      "value": {
+       "author": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "funding": [],
+       "image_url": null,
+       "language": null,
+       "link": null,
+       "next_page_url": null,
+       "paged": false,
+       "revision": "00000000-0000-4000-8000-00000000233c",
+       "title": "Preview (not listed)",
+       "type": "rss"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:d55309d44762a48077d145f8e7a72f39965cb6686484a34d8494142d3f7e6047",
+      "value": {
+       "generation_id": "g1:3cf520e3d55f2ee49bb9a68193ff91acf1e402be3428ea78e8129934b9432241",
+       "state": "not_subscribed"
+      }
+     }
+    ],
+    "secrets": {},
+    "utc_offset_minutes": 345
+   },
+   "name": "opml-order-and-escaping"
+  },
+  {
+   "description": "dateCreated and the file date at -0930, the day before the UTC date",
+   "expected": {
+    "android_db": {
+     "file_name": "NotTennaPodBackup-2026-11-27.db",
+     "ids": {
+      "feeds": {
+       "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4": 1
+      },
+      "items": {}
+     },
+     "roles": [],
+     "tables": {
+      "DownloadLog": [],
+      "Favorites": [],
+      "FeedItems": [],
+      "FeedMedia": [],
+      "Feeds": [
+       {
+        "author": null,
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": null,
+        "download_url": "https://feeds.example.invalid/offset.xml",
+        "downloaded": 1795842600000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 1,
+        "image_url": null,
+        "include_filter": "",
+        "is_paged": 0,
+        "keep_updated": 1,
+        "language": null,
+        "last_update": null,
+        "last_update_failed": 0,
+        "link": null,
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 0,
+        "next_page_link": null,
+        "password": null,
+        "payment_link": null,
+        "sort_order": null,
+        "state": 0,
+        "tags": "#root",
+        "title": "Offset Show",
+        "type": "rss",
+        "username": null
+       }
+      ],
+      "Queue": [],
+      "SimpleChapters": [],
+      "android_metadata": [
+       {
+        "locale": "en_US"
+       }
+      ],
+      "ntp_export": [
+       {
+        "download_url": null,
+        "duration": null,
+        "e0": null,
+        "enclosure_url": null,
+        "episode": null,
+        "feed": null,
+        "feed_url": null,
+        "filesize": null,
+        "guid": null,
+        "id": 0,
+        "k": null,
+        "measured_duration": null,
+        "media": null,
+        "media_duration": null,
+        "media_id": null,
+        "mime_type": null,
+        "never_dated": null,
+        "pub_date": null,
+        "publication_time": null,
+        "role": "format",
+        "title": null,
+        "v": null,
+        "version": 1
+       }
+      ]
+     },
+     "user_version": 3110000
+    },
+    "opml": {
+     "document": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<opml version=\"2.0\">\n  <head>\n    <title>NotTennaPod Subscriptions</title>\n    <dateCreated>27 Nov 26 19:40:00 -0930</dateCreated>\n  </head>\n  <body>\n    <outline text=\"Offset Show\" title=\"Offset Show\" type=\"rss\" xmlUrl=\"https://feeds.example.invalid/offset.xml\" />\n  </body>\n</opml>",
+     "file_name": "nottennapod-feeds-2026-11-27.opml"
+    }
+   },
+   "format": "nottennapod-export-android-v1",
+   "input": {
+    "catalog": [],
+    "export_time": 1795842600000,
+    "podcast_ranks": {
+     "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4": 1048576
+    },
+    "records": [
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/offset.xml",
+         "url": "https://feeds.example.invalid/offset.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/offset.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "author": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "funding": [],
+       "image_url": null,
+       "language": null,
+       "link": null,
+       "next_page_url": null,
+       "paged": false,
+       "revision": "00000000-0000-4000-8000-000000002333",
+       "title": "Offset Show",
+       "type": "rss"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "state": "subscribed"
+      }
+     }
+    ],
+    "secrets": {},
+    "utc_offset_minutes": -570
+   },
+   "name": "offset-minus-0930"
+  },
+  {
+   "description": "dateCreated and the file date at +1400, the day after the UTC date",
+   "expected": {
+    "android_db": {
+     "file_name": "NotTennaPodBackup-2026-11-29.db",
+     "ids": {
+      "feeds": {
+       "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4": 1
+      },
+      "items": {}
+     },
+     "roles": [],
+     "tables": {
+      "DownloadLog": [],
+      "Favorites": [],
+      "FeedItems": [],
+      "FeedMedia": [],
+      "Feeds": [
+       {
+        "author": null,
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": null,
+        "download_url": "https://feeds.example.invalid/offset.xml",
+        "downloaded": 1795863600000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 1,
+        "image_url": null,
+        "include_filter": "",
+        "is_paged": 0,
+        "keep_updated": 1,
+        "language": null,
+        "last_update": null,
+        "last_update_failed": 0,
+        "link": null,
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 0,
+        "next_page_link": null,
+        "password": null,
+        "payment_link": null,
+        "sort_order": null,
+        "state": 0,
+        "tags": "#root",
+        "title": "Offset Show",
+        "type": "rss",
+        "username": null
+       }
+      ],
+      "Queue": [],
+      "SimpleChapters": [],
+      "android_metadata": [
+       {
+        "locale": "en_US"
+       }
+      ],
+      "ntp_export": [
+       {
+        "download_url": null,
+        "duration": null,
+        "e0": null,
+        "enclosure_url": null,
+        "episode": null,
+        "feed": null,
+        "feed_url": null,
+        "filesize": null,
+        "guid": null,
+        "id": 0,
+        "k": null,
+        "measured_duration": null,
+        "media": null,
+        "media_duration": null,
+        "media_id": null,
+        "mime_type": null,
+        "never_dated": null,
+        "pub_date": null,
+        "publication_time": null,
+        "role": "format",
+        "title": null,
+        "v": null,
+        "version": 1
+       }
+      ]
+     },
+     "user_version": 3110000
+    },
+    "opml": {
+     "document": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<opml version=\"2.0\">\n  <head>\n    <title>NotTennaPod Subscriptions</title>\n    <dateCreated>29 Nov 26 01:00:00 +1400</dateCreated>\n  </head>\n  <body>\n    <outline text=\"Offset Show\" title=\"Offset Show\" type=\"rss\" xmlUrl=\"https://feeds.example.invalid/offset.xml\" />\n  </body>\n</opml>",
+     "file_name": "nottennapod-feeds-2026-11-29.opml"
+    }
+   },
+   "format": "nottennapod-export-android-v1",
+   "input": {
+    "catalog": [],
+    "export_time": 1795863600000,
+    "podcast_ranks": {
+     "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4": 1048576
+    },
+    "records": [
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/offset.xml",
+         "url": "https://feeds.example.invalid/offset.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/offset.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "author": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "funding": [],
+       "image_url": null,
+       "language": null,
+       "link": null,
+       "next_page_url": null,
+       "paged": false,
+       "revision": "00000000-0000-4000-8000-000000002333",
+       "title": "Offset Show",
+       "type": "rss"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "state": "subscribed"
+      }
+     }
+    ],
+    "secrets": {},
+    "utc_offset_minutes": 840
+   },
+   "name": "offset-plus-1400"
+  },
+  {
+   "description": "an empty library: only android_metadata; OPML with an empty body",
+   "expected": {
+    "android_db": {
+     "file_name": "NotTennaPodBackup-2026-12-31.db",
+     "ids": {
+      "feeds": {},
+      "items": {}
+     },
+     "roles": [],
+     "tables": {
+      "DownloadLog": [],
+      "Favorites": [],
+      "FeedItems": [],
+      "FeedMedia": [],
+      "Feeds": [],
+      "Queue": [],
+      "SimpleChapters": [],
+      "android_metadata": [
+       {
+        "locale": "en_US"
+       }
+      ],
+      "ntp_export": [
+       {
+        "download_url": null,
+        "duration": null,
+        "e0": null,
+        "enclosure_url": null,
+        "episode": null,
+        "feed": null,
+        "feed_url": null,
+        "filesize": null,
+        "guid": null,
+        "id": 0,
+        "k": null,
+        "measured_duration": null,
+        "media": null,
+        "media_duration": null,
+        "media_id": null,
+        "mime_type": null,
+        "never_dated": null,
+        "pub_date": null,
+        "publication_time": null,
+        "role": "format",
+        "title": null,
+        "v": null,
+        "version": 1
+       }
+      ]
+     },
+     "user_version": 3110000
+    },
+    "opml": {
+     "document": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<opml version=\"2.0\">\n  <head>\n    <title>NotTennaPod Subscriptions</title>\n    <dateCreated>31 Dec 26 23:59:59 +0000</dateCreated>\n  </head>\n  <body />\n</opml>",
+     "file_name": "nottennapod-feeds-2026-12-31.opml"
+    }
+   },
+   "format": "nottennapod-export-android-v1",
+   "input": {
+    "catalog": [],
+    "export_time": 1798761599000,
+    "podcast_ranks": {},
+    "records": [],
+    "secrets": {},
+    "utc_offset_minutes": 0
+   },
+   "name": "empty-library"
+  },
+  {
+   "description": "a title holding a character XML cannot carry: the OPML export fails (invalid_xml_character), the database export does not",
+   "expected": {
+    "android_db": {
+     "file_name": "NotTennaPodBackup-2026-11-28.db",
+     "ids": {
+      "feeds": {
+       "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4": 1
+      },
+      "items": {}
+     },
+     "roles": [],
+     "tables": {
+      "DownloadLog": [],
+      "Favorites": [],
+      "FeedItems": [],
+      "FeedMedia": [],
+      "Feeds": [
+       {
+        "author": null,
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": null,
+        "download_url": "https://feeds.example.invalid/bad.xml",
+        "downloaded": 1795897800000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 1,
+        "image_url": null,
+        "include_filter": "",
+        "is_paged": 0,
+        "keep_updated": 1,
+        "language": null,
+        "last_update": null,
+        "last_update_failed": 0,
+        "link": null,
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 0,
+        "next_page_link": null,
+        "password": null,
+        "payment_link": null,
+        "sort_order": null,
+        "state": 0,
+        "tags": "#root",
+        "title": "Bell \u0007 in a title",
+        "type": "rss",
+        "username": null
+       }
+      ],
+      "Queue": [],
+      "SimpleChapters": [],
+      "android_metadata": [
+       {
+        "locale": "en_US"
+       }
+      ],
+      "ntp_export": [
+       {
+        "download_url": null,
+        "duration": null,
+        "e0": null,
+        "enclosure_url": null,
+        "episode": null,
+        "feed": null,
+        "feed_url": null,
+        "filesize": null,
+        "guid": null,
+        "id": 0,
+        "k": null,
+        "measured_duration": null,
+        "media": null,
+        "media_duration": null,
+        "media_id": null,
+        "mime_type": null,
+        "never_dated": null,
+        "pub_date": null,
+        "publication_time": null,
+        "role": "format",
+        "title": null,
+        "v": null,
+        "version": 1
+       }
+      ]
+     },
+     "user_version": 3110000
+    },
+    "opml": {
+     "error": "invalid_xml_character"
+    }
+   },
+   "format": "nottennapod-export-android-v1",
+   "input": {
+    "catalog": [],
+    "export_time": 1795897800000,
+    "podcast_ranks": {
+     "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4": 1048576
+    },
+    "records": [
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/bad.xml",
+         "url": "https://feeds.example.invalid/bad.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/bad.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "author": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "funding": [],
+       "image_url": null,
+       "language": null,
+       "link": null,
+       "next_page_url": null,
+       "paged": false,
+       "revision": "00000000-0000-4000-8000-000000002339",
+       "title": "Bell \u0007 in a title",
+       "type": "rss"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "state": "subscribed"
+      }
+     }
+    ],
+    "secrets": {},
+    "utc_offset_minutes": 0
+   },
+   "name": "opml-invalid-character"
+  }
+ ],
+ "suite": "export_android"
+}

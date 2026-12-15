@@ -76,7 +76,7 @@ func upload(t *testing.T, r *Runner, account string, data []byte, fingerprint, k
 	if err := r.Chunk(ctx, allow, account, im.ImportID, 1, data[half:]); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Finish(ctx, allow, account, im.ImportID); err != nil {
+	if _, err := r.Finish(ctx, allow, account, im.ImportID, Confirm{}); err != nil {
 		t.Fatal(err)
 	}
 	return im
@@ -98,13 +98,13 @@ func TestImportFlow(t *testing.T) {
 	if err := r.Chunk(ctx, allow, e.account, im.ImportID, 0, data[:10]); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Finish(ctx, allow, e.account, im.ImportID); !errors.Is(err, ErrMismatch) {
+	if _, err := r.Finish(ctx, allow, e.account, im.ImportID, Confirm{}); !errors.Is(err, ErrMismatch) {
 		t.Fatalf("a short upload finished: %v", err)
 	}
 	if err := r.Chunk(ctx, allow, e.account, im.ImportID, 0, data); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Finish(ctx, allow, e.account, im.ImportID); err != nil {
+	if _, err := r.Finish(ctx, allow, e.account, im.ImportID, Confirm{}); err != nil {
 		t.Fatal(err)
 	}
 	done := waitFor(t, r, e.account, im.ImportID)
@@ -193,7 +193,7 @@ func resumeAfterACrashThen(t *testing.T, fixture string, staged int, want []stri
 		t.Fatal(err)
 	}
 	r := &Runner{Store: e.svc.Store, Service: e.svc, Dir: broken.Dir}
-	if _, err := r.stagingBase(ctx, staging, e.account); err != nil {
+	if _, err := r.stagingBase(ctx, staging, im); err != nil {
 		t.Fatal(err)
 	}
 	lib, err := androiddb.Read(ctx, fixture, t.TempDir())
@@ -253,11 +253,11 @@ func TestImportResumesAfterAStagingTimeout(t *testing.T) {
 			return nil, err
 		}
 		defer staging.Close()
-		if _, err := r.stagingBase(ctx, staging, e.account); err != nil {
-			return nil, err
-		}
 		im, err := r.Get(ctx, e.account, strings.TrimSuffix(filepath.Base(dir), ".staging"))
 		if err != nil {
+			return nil, err
+		}
+		if _, err := r.stagingBase(ctx, staging, im); err != nil {
 			return nil, err
 		}
 		plan, err := r.plan(ctx, im)
@@ -333,7 +333,7 @@ func TestConcurrentFinishAndAuthorization(t *testing.T) {
 	if err := r.Chunk(ctx, allow, e.account, im.ImportID, 0, data); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Finish(ctx, deny, e.account, im.ImportID); !errors.Is(err, denied) {
+	if _, err := r.Finish(ctx, deny, e.account, im.ImportID, Confirm{}); !errors.Is(err, denied) {
 		t.Fatalf("a revoked caller finished: %v", err)
 	}
 	var wg sync.WaitGroup
@@ -342,7 +342,7 @@ func TestConcurrentFinishAndAuthorization(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			_, errs[i] = r.Finish(ctx, allow, e.account, im.ImportID)
+			_, errs[i] = r.Finish(ctx, allow, e.account, im.ImportID, Confirm{})
 		}(i)
 	}
 	wg.Wait()

@@ -27,6 +27,15 @@ func (req *request) authenticate(e endpoint) error {
 			return err
 		})
 		if errors.Is(err, storage.ErrNotFound) {
+			// A credential whose row a rollback lost is re-established at its
+			// first use when its claims allow it (PROTOCOL §17.15).
+			err = req.s.cfg.Store.Write(req.ctx, func(tx *storage.WriteTx) error {
+				var err error
+				cred, err = tx.Reestablish(token)
+				return err
+			})
+		}
+		if errors.Is(err, storage.ErrNotFound) {
 			return errUnauthorized
 		}
 		if err != nil {
@@ -35,7 +44,7 @@ func (req *request) authenticate(e endpoint) error {
 		if cred.Kind != "device" {
 			return errUnauthorized // a session secret in a header
 		}
-		switch cred.Refusal(req.s.cfg.Now().UnixMilli()) {
+		switch cred.RefusalFor(token, req.s.cfg.Now().UnixMilli()) {
 		case storage.CredentialSignedOut:
 			return errUnauthorized
 		case storage.CredentialInactive:
@@ -139,7 +148,7 @@ func (req *request) sessionCandidates() []sessionCandidate {
 // chooseSession chooses the session a browser request acts as, among every
 // session cookie it carries (PROTOCOL §5.4):
 //
-//   - the usable ones are those Credential.Refusal accepts, a superseded one
+//   - the usable ones are those Credential.RefusalFor accepts, a superseded one
 //     included (it may repeat its handoff or sign out); with
 //     X-NotTennaPod-Account, only that account's (none of it but another's
 //     usable: 409 account_changed);
@@ -190,22 +199,28 @@ func (req *request) chooseSession(candidates []sessionCandidate) (*principal, er
 	usable := map[string]storage.Credential{}
 	var absent, expired []sessionCandidate
 	inactive := false
+	// take classifies a session as found at `at`, wherever it was found: a
+	// device token in a cookie authenticates nothing.
+	take := func(c sessionCandidate, cred storage.Credential, at int64) {
+		if cred.Kind != "web" {
+			return
+		}
+		switch cred.RefusalFor(c.secret, at) {
+		case storage.CredentialUsable, storage.CredentialSuperseded:
+			usable[string(c.hash)] = cred
+		case storage.CredentialInactive:
+			inactive = true
+		}
+	}
 	for _, c := range candidates {
 		cred, ok := creds[string(c.hash)]
 		switch {
 		case !ok:
 			absent = append(absent, c)
-		case cred.Kind != "web":
-			// a device token in a cookie authenticates nothing
-		case cred.ExpiresAt != nil && now >= *cred.ExpiresAt:
+		case cred.Kind == "web" && cred.ExpiresAt != nil && now >= *cred.ExpiresAt:
 			expired = append(expired, c)
 		default:
-			switch cred.Refusal(now) {
-			case storage.CredentialUsable, storage.CredentialSuperseded:
-				usable[string(c.hash)] = cred
-			case storage.CredentialInactive:
-				inactive = true
-			}
+			take(c, cred, now)
 		}
 	}
 	if req.s.cfg.afterSessionRead != nil {
@@ -220,11 +235,18 @@ func (req *request) chooseSession(candidates []sessionCandidate) (*principal, er
 			gone = gone[:0]
 			at := req.s.cfg.Now().UnixMilli()
 			for _, c := range absent {
-				if _, err := tx.CredentialByHash(c.hash); errors.Is(err, storage.ErrNotFound) {
+				// As the database holds it now (another request may have
+				// re-established it meanwhile), or re-established at its
+				// first use when its claims allow it (PROTOCOL §17.15).
+				cred, err := tx.Reestablish(c.secret)
+				if errors.Is(err, storage.ErrNotFound) {
 					gone = append(gone, c.name)
-				} else if err != nil {
+					continue
+				}
+				if err != nil {
 					return err
 				}
+				take(c, cred, at)
 			}
 			for _, c := range expired {
 				deleted, err := tx.DeleteIfExpired(c.hash, at)
@@ -243,12 +265,7 @@ func (req *request) chooseSession(candidates []sessionCandidate) (*principal, er
 				if err != nil {
 					return err
 				}
-				switch cred.Refusal(at) {
-				case storage.CredentialUsable, storage.CredentialSuperseded:
-					usable[string(c.hash)] = cred // renewed meanwhile
-				case storage.CredentialInactive:
-					inactive = true
-				}
+				take(c, cred, at) // renewed meanwhile
 			}
 			return nil
 		})
@@ -323,17 +340,20 @@ func (req *request) afterAuthentication(e endpoint) error {
 	inst := cred.Installation
 	finish := inst != nil && inst.PendingPredecessor != "" && !e.successor
 	touchInst := inst != nil && now.UnixMilli()-inst.LastSeenAt >= touchInterval.Milliseconds()
+	// The highest version the installation's requests have carried
+	// (PROTOCOL §17.1): written once, when it rises.
+	declare := inst != nil && req.version > inst.Protocol
 	extend := cred.Kind == "web" && !e.endsSession && now.UnixMilli()-cred.LastUsedAt >= sessionExtend.Milliseconds()
-	if (touchInst || extend) && inst != nil && req.s.cfg.Protocol != nil && req.s.cfg.Protocol.SyncWriteRunning(cred.AccountID, inst.InstallID) {
+	if (touchInst || extend || declare) && inst != nil && req.s.cfg.Protocol != nil && req.s.cfg.Protocol.SyncWriteRunning(cred.AccountID, inst.InstallID) {
 		// A push of this device or a recovery upload of its account may
 		// hold the writer for long: a retry must reach its turn and be
 		// answered within the push wait, so the activity stamp and the
 		// session's extension wait for a later request. A pending
 		// supersession is still finished: the device's first request does
 		// it, before any such work of its own.
-		touchInst, extend = false, false
+		touchInst, extend, declare = false, false, false
 	}
-	if !finish && !touchInst && !extend {
+	if !finish && !touchInst && !extend && !declare {
 		return nil
 	}
 	gone, expired, renewed := false, false, false
@@ -371,6 +391,11 @@ func (req *request) afterAuthentication(e endpoint) error {
 		}
 		if touchInst {
 			if err := acct.TouchInstallation(inst.InstallID, at); err != nil {
+				return err
+			}
+		}
+		if declare {
+			if err := acct.NoteProtocol(inst.InstallID, req.version); err != nil {
 				return err
 			}
 		}
@@ -425,7 +450,7 @@ func (req *request) recheck(cred storage.Credential, err error) (storage.Credent
 	}
 	// The rules are storage's (Credential.Refusal), which a recovery job's
 	// publication applies to its stored credential too.
-	refusal := cred.Refusal(req.s.cfg.Now().UnixMilli())
+	refusal := cred.RefusalFor(req.principal.secret, req.s.cfg.Now().UnixMilli())
 	switch refusal {
 	case storage.CredentialSignedOut:
 		return storage.Credential{}, errUnauthorized

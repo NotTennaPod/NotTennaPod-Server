@@ -18,11 +18,16 @@ type WriteTx struct {
 	store    *Store
 	accounts map[string]*AccountTx
 
-	authChange  bool        // an access-removing change was made (PROTOCOL §11)
-	authEntries []authEntry // what it removed, for the journal (PROTOCOL §11.3)
-	deleted     []string    // accounts deleted in this transaction
-	raised      int64       // the auth revision this transaction writes, once raised
-	transition  *transition // a restore transition made in this transaction (PROTOCOL §11)
+	authChange  bool           // an access-removing change was made (PROTOCOL §11)
+	authEntries []authEntry    // what it removed, for the journal (PROTOCOL §11.3)
+	deleted     []string       // accounts deleted in this transaction
+	raised      int64          // the auth revision this transaction writes, once raised
+	issues      []pendingIssue // credentials issued, written last (credentials.go)
+	// fixedNow, when set, is the transaction's time: a restore's transition
+	// of its staged copy takes the restore's start, so a resumed run writes
+	// the same database.
+	fixedNow   int64
+	transition *transition // a restore transition made in this transaction (PROTOCOL §11)
 	// heads are every account's log head just before the commit, read by
 	// write transaction gen, for the metadata (PROTOCOL §11.3; nil: not
 	// recorded).
@@ -63,11 +68,23 @@ func (s *Store) Write(ctx context.Context, fn func(*WriteTx) error) error {
 	// A test's commit observer sees each commit before the next write begins
 	// (viewobserver.go).
 	observer := commitObserver.Load()
+	if s.archive != "" {
+		// A replay base is no account's library: no reader sees it, and the
+		// read model's observer and audit do not apply.
+		observer = nil
+	}
 	if observer != nil {
 		s.gate.Lock()
 		defer s.gate.Unlock()
 	}
-	tx, err := s.writer.BeginTx(ctx, nil)
+	// The connection is the single writer, held until this transaction's
+	// heads are posted after its commit (below).
+	conn, err := s.writer.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("storage: begin: %w", err)
+	}
+	defer conn.Close()
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("storage: begin: %w", err)
 	}
@@ -89,8 +106,11 @@ func (s *Store) Write(ctx context.Context, fn func(*WriteTx) error) error {
 	if err := w.beginViewAudit(); err != nil {
 		return err
 	}
-	if err := fn(w); err != nil {
+	if err := w.fenceArchive(); err != nil {
 		return err
+	}
+	if err := fn(w); err != nil {
+		return fenceError(err)
 	}
 	// A suspended capture ends before the auth revision's first phase, so
 	// that phase stays the last step before the commit.
@@ -115,6 +135,9 @@ func (s *Store) Write(ctx context.Context, fn func(*WriteTx) error) error {
 	if err := w.raiseAuthRevision(); err != nil {
 		return err
 	}
+	if err := w.issueCredentials(); err != nil {
+		return err
+	}
 	if err := call(s.hooks.beforeCommit); err != nil {
 		return err
 	}
@@ -128,10 +151,20 @@ func (s *Store) Write(ctx context.Context, fn func(*WriteTx) error) error {
 		return fmt.Errorf("storage: commit: %w", err)
 	}
 	committed = true
+	// The next write transaction begins with this one's heads posted: an
+	// access removal's first phase records them (raiseAuthRevision).
+	if w.heads != nil {
+		s.meta.post(w.gen, w.heads)
+	}
+	conn.Close()
+	if h := s.hooks.afterCommit; h != nil {
+		h()
+	}
 	// The metadata records the heads before Write returns: no answer
 	// depends on a commit the next start cannot check (PROTOCOL §11.3).
 	w.finish()
 	s.identityChanged(w)
+	s.accountsDeleted(w)
 	s.notify(w.committedAccounts(), w.transition != nil, w.opened || len(w.changed) > 0)
 	if observed != nil {
 		s.observe(*observer, observed)
@@ -202,6 +235,13 @@ func (w *WriteTx) DeleteAccount(id string) error {
 	if err := w.SuspendViewCapture(id); err != nil {
 		return err
 	}
+	// Its credentials are ended in the journal's entry (PROTOCOL §17.15):
+	// the cascade takes the account's own records with it, and a
+	// transition that brings the account back records them again.
+	ended, err := w.endCredentials("account_deleted", `account_id = ?`, id)
+	if err != nil {
+		return err
+	}
 	res, err := w.tx.ExecContext(w.ctx, "DELETE FROM accounts WHERE account_id = ?", id)
 	if err != nil {
 		return err
@@ -209,7 +249,7 @@ func (w *WriteTx) DeleteAccount(id string) error {
 	if n, _ := res.RowsAffected(); n != 1 {
 		return ErrNoAccount
 	}
-	w.markAuthChange(authEntry{Account: id})
+	w.markAuthChange(authEntry{Account: id, Cause: "account_deleted", Ended: ended})
 	w.deleted = append(w.deleted, id)
 	w.keepHeldBack(id, HeldBack{})
 	return nil

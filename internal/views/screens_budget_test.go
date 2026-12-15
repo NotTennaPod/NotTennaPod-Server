@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/bits"
+	"os"
 	"testing"
 
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/stats"
@@ -39,6 +40,35 @@ func within(t *testing.T, what string, small, large, term int64) {
 	}
 }
 
+// A summary after a playback change can be requested by every tab.
+func TestLatestListeningBudget(t *testing.T) {
+	skipUnderRace(t)
+	podcasts, size := 10, 100
+	if os.Getenv("NTP_READMODEL_SCALE") != "" {
+		podcasts, size = 100, 1000
+	}
+	s := openShaped(t, "listen", repeatShape(podcasts, viewstest.Shape{Episodes: size, Months: 1}))
+	check := func(want string) {
+		t.Helper()
+		read := func() {
+			e := s.v.LatestListening()
+			if e == nil || e.ID != want {
+				t.Fatalf("latest listening %v, want %s", e, want)
+			}
+		}
+		first := measure(read)
+		again := measure(read)
+		t.Logf("%d episodes: first summary %d nodes, repeated summary %d nodes", s.n, first.NodesVisited, again.NodesVisited)
+		if first.NodesVisited > int64(podcasts)*8*(lg(s.n)+1) || again.NodesVisited > lg(s.n) {
+			t.Errorf("summary cost grows beyond a seek per podcast or repeats that work")
+		}
+	}
+	check(s.lib.Episodes[podcasts-1][size-1])
+	id := s.lib.Episodes[0][0]
+	s.commit(checkpoint(id, viewstest.FixedNow+365*viewstest.Day))
+	check(id)
+}
+
 // TestScreenBudget runs the screens' per-request budgets on the budget
 // libraries.
 func TestScreenBudget(t *testing.T) {
@@ -61,7 +91,7 @@ func TestScreenBudget(t *testing.T) {
 		if s == large {
 			ep = s.lib.Episodes[budgetLargePodcast][3]
 		}
-		r.summary = measure(func() { lib.Counters(); lib.AccountRecords() })
+		r.summary = measure(func() { lib.Counters(); lib.AccountRecords(); lib.V.LatestListening() })
 		r.detail = measure(func() {
 			e, p := lib.Episode(ep)
 			views.EpisodeJSON(lib.V, e)

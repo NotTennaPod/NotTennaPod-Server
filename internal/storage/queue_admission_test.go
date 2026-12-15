@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/testseed"
 )
 
 // Queue admission (PROTOCOL §7.6): the queue frontier is the admitted queue
@@ -188,7 +190,11 @@ func TestQueueAdmissionMatchesTheRangeScan(t *testing.T) {
 	} else if raceEnabled {
 		seeds, steps = 1, 120 // the race detector's size; make check runs the full one without it
 	}
-	for seed := range seeds {
+	fixed := make([]uint64, seeds)
+	for i := range fixed {
+		fixed[i] = uint64(i)
+	}
+	for _, seed := range testseed.WithExtra(fixed...) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			withGraph(t, func(g *causalGraph) {
 				r := mrand.New(mrand.NewPCG(seed, 76))

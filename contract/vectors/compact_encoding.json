@@ -1,0 +1,151 @@
+{
+ "cases": [
+  {
+   "dictionary": {
+    "01234567-89ab-4cde-8f01-23456789abcd": 2,
+    "11111111-2222-4333-8444-555555555555": 3,
+    "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee": 1
+   },
+   "effect": {
+    "kind": "session_checkpoint",
+    "ordinal": 3,
+    "position": 60000,
+    "ref": {
+     "episode": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+     "generation": "01234567-89ab-4cde-8f01-23456789abcd",
+     "podcast": "11111111-2222-4333-8444-555555555555"
+    },
+    "session": "01234567-89ab-4cde-8f01-23456789abcd",
+    "time": 1700000000000
+   },
+   "encoded": "7b226b696e64223a2273657373696f6e5f636865636b706f696e74222c226f7264696e616c223a332c22706f736974696f6e223a36303030302c22726566223a7b22657069736f6465223a23312c2267656e65726174696f6e223a23322c22706f6463617374223a23337d2c2273657373696f6e223a23322c2274696d65223a313730303030303030303030307d",
+   "values": {}
+  },
+  {
+   "dictionary": {
+    "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee": 1
+   },
+   "effect": {
+    "kind": "observation",
+    "observed": {
+     "media": null,
+     "title": "#1 $2 \"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\""
+    },
+    "ref": {
+     "episode": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    }
+   },
+   "encoded": "7b226b696e64223a226f62736572766174696f6e222c226f62736572766564223a2435653966313166356532613839623336363035303433653639353936613739622c22726566223a7b22657069736f6465223a23317d7d",
+   "values": {
+    "5e9f11f5e2a89b36605043e69596a79b": "aa56ca4d4dc94c54b2ca2bcdc9d1512ac92cc94955b25252365450315288514a8402dda4a4a4245d93e4e4645d8b949414dd542410a3a4540b1800"
+   }
+  },
+  {
+   "dictionary": {},
+   "effect": {
+    "compound": [
+     {
+      "kind": "observation",
+      "observed": {
+       "media": {
+        "url": "https://example.invalid/a.mp3"
+       },
+       "title": "A"
+      }
+     },
+     {
+      "kind": "observation",
+      "observed": {
+       "media": null,
+       "title": "A"
+      }
+     }
+    ],
+    "kind": "compound"
+   },
+   "encoded": "7b22636f6d706f756e64223a5b7b226b696e64223a226f62736572766174696f6e222c226f62736572766564223a2431313936363166636332636130633934363933363762326461366565333630637d2c7b226b696e64223a226f62736572766174696f6e222c226f62736572766564223a2463393661303365326538396438656261343635386332396336363835373135647d5d2c226b696e64223a22636f6d706f756e64227d",
+   "values": {
+    "119661fcc2ca0c9469367b2da6ee360c": "04c0c10a80300806e077f9cf310fddbcf528c284040d298b60ecddf70d847613f0c07b3b1867553e4ca4bf44ba36bb3e71eb242d72c7dc5056ae601c986b00",
+    "c96a03e2e89d8eba4658c29c6685715d": "aa56ca4d4dc94c54b2ca2bcdc9d1512ac92cc94955b2527254aa050c00"
+   }
+  },
+  {
+   "dictionary": {
+    "01234567-89ab-4cde-8f01-23456789abcd": 2,
+    "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee": 1
+   },
+   "effect": {
+    "covered": [
+     "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+     "01234567-89ab-4cde-8f01-23456789abcd",
+     "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    ],
+    "kind": "history_clear",
+    "time": 5
+   },
+   "encoded": "7b22636f7665726564223a5b23312c23322c23315d2c226b696e64223a22686973746f72795f636c656172222c2274696d65223a357d",
+   "values": {}
+  },
+  {
+   "dictionary": {
+    "01234567-89ab-4cde-8f01-23456789abcd": 1
+   },
+   "effect": {
+    "cuts": [
+     {
+      "ordinal": 2,
+      "session": "01234567-89ab-4cde-8f01-23456789abcd"
+     }
+    ],
+    "kind": "statistics_reset",
+    "note": "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE"
+   },
+   "encoded": "7b2263757473223a5b7b226f7264696e616c223a322c2273657373696f6e223a23317d5d2c226b696e64223a22737461746973746963735f7265736574222c226e6f7465223a2241414141414141412d424242422d344343432d384444442d454545454545454545454545227d",
+   "values": {}
+  },
+  {
+   "dictionary": {},
+   "effect": {
+    "kind": "observation",
+    "observed": [
+     "not",
+     "an",
+     "object"
+    ],
+    "title": "été \\\" \\\\ #"
+   },
+   "encoded": "7b226b696e64223a226f62736572766174696f6e222c226f62736572766564223a5b226e6f74222c22616e222c226f626a656374225d2c227469746c65223a22c3a974c3a9205c5c5c22205c5c5c5c2023227d",
+   "values": {}
+  },
+  {
+   "dictionary": {
+    "6f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5": 1
+   },
+   "effect": {
+    "imported": {
+     "rows": [
+      {
+       "played": true,
+       "position": 0
+      }
+     ],
+     "units": [
+      1,
+      2
+     ]
+    },
+    "key": "6f1c2d3e-4a5b-4c6d-8e7f-90a1b2c3d4e5",
+    "kind": "import"
+   },
+   "encoded": "7b22696d706f72746564223a7b22726f7773223a5b7b22706c61796564223a747275652c22706f736974696f6e223a307d5d2c22756e697473223a5b312c325d7d2c226b6579223a23312c226b696e64223a22696d706f7274227d",
+   "values": {}
+  },
+  {
+   "dictionary": {},
+   "effect": {},
+   "encoded": "7b7d",
+   "values": {}
+  }
+ ],
+ "suite": "compact_encoding"
+}

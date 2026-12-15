@@ -50,10 +50,11 @@ func forEachFormat(t *testing.T, f func(t *testing.T, format int)) {
 	}
 }
 
-// rawDatabaseOf is the database a backup of either format holds.
+// rawDatabaseOf is the main database a backup holds: a folder's main file,
+// or a single file of either format.
 func rawDatabaseOf(t *testing.T, backup string) []byte {
 	t.Helper()
-	data, err := os.ReadFile(backup)
+	data, err := os.ReadFile(BackupMainFile(backup))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,17 +110,18 @@ func writeSigned(t *testing.T, path string, db []byte, serverID string, key Rece
 	}
 }
 
-// asFormat is a copy of backup in the given format, signed again with the
-// key of the server whose data directory is dir; a version 1 copy is named
-// .db, as that writer named them.
+// asFormat is a single-file copy of backup's main database without replay
+// bases (a backup from before protocol 2) in the given format, signed again with the key of the
+// server whose data directory is dir; a version 1 copy is named .db, as
+// that writer named them.
 func asFormat(t *testing.T, backup, dir string, format int) string {
 	t.Helper()
-	db := rawDatabaseOf(t, backup)
+	db := withoutBases(t, rawDatabaseOf(t, backup))
 	serverID, ks, _, err := readReceiptKeysFile(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := strings.TrimSuffix(filepath.Base(backup), ".gz")
+	name := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(backup), ".gz"), ".db") + ".db"
 	if format == 2 {
 		name += ".gz"
 	}

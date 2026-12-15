@@ -91,6 +91,7 @@ type fakeStore struct {
 	// beforeStart delays the start or the refusal, as the store's checks before them do.
 	beforeStart time.Duration
 	running     bool // between the start and the end of a backup
+	kinds       []string
 }
 
 // errFallback is a blocked backup ended by the test's fallback.
@@ -159,6 +160,7 @@ func (f *fakeStore) BackupAs(ctx context.Context, dir string, name func(time.Tim
 	}
 	f.mu.Lock()
 	f.made++
+	f.kinds = append(f.kinds, opts.Kind)
 	f.mu.Unlock()
 	return storage.BackupInfo{Path: p, Size: 6, TakenAt: taken.UnixMilli()}, nil
 }
@@ -411,14 +413,17 @@ func TestARealDailyBackupIsVerified(t *testing.T) {
 		t.Fatalf("status %+v", st)
 	}
 	path := filepath.Join(store.Dir(), "backups", DailyDir, st.LastFile)
-	if !strings.HasSuffix(path, ".db.gz") {
-		t.Errorf("the daily backup is %s, not compressed", st.LastFile)
+	if !storage.IsBackupFolder(path) {
+		t.Errorf("the daily backup %s is not a backup folder", st.LastFile)
 	}
 	if err := store.VerifyBackup(ctx, path, nil); err != nil {
 		t.Fatal(err)
 	}
-	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o700 {
 		t.Errorf("backup mode %v", fi.Mode().Perm())
+	}
+	if ms := store.BackupManifests(ctx, filepath.Dir(path)); len(ms) != 1 || ms[0].Kind != storage.BackupDaily {
+		t.Errorf("the daily backup's manifest: %+v", ms)
 	}
 }
 
@@ -726,10 +731,10 @@ func TestRetentionCountsBothFormats(t *testing.T) {
 	if len(list) != Keep || list[0].counter != 6 || list[len(list)-1].counter != 35 {
 		t.Fatalf("kept %d, %d..%d", len(list), list[0].counter, list[len(list)-1].counter)
 	}
-	e.minutes(18 * 60) // the next quiet hour: one more, compressed
+	e.minutes(18 * 60) // the next quiet hour: one more, a folder (named without a suffix)
 	list = e.daily()
-	if len(list) != Keep || list[0].counter != 7 || list[len(list)-1].name != fmt.Sprintf("nottennapod-daily-%06d-%s.db.gz", 36,
-		strings.TrimSuffix(strings.TrimPrefix(list[len(list)-1].name, "nottennapod-daily-000036-"), ".db.gz")) {
+	if len(list) != Keep || list[0].counter != 7 || list[len(list)-1].name != fmt.Sprintf("nottennapod-daily-%06d-%s", 36,
+		strings.TrimPrefix(list[len(list)-1].name, "nottennapod-daily-000036-")) || strings.Contains(list[len(list)-1].name, ".db") {
 		t.Fatalf("after the next backup: %d kept, %d..%s", len(list), list[0].counter, list[len(list)-1].name)
 	}
 	if st := e.sched.Status(); st.Kept != Keep || st.Used != int64(3*29+6) {
@@ -770,7 +775,7 @@ func TestRecoverPublishedCompressed(t *testing.T) {
 		t.Fatal(err)
 	}
 	list := s.daily()
-	newest := filepath.Join(s.dailyDir(), list[len(list)-1].name)
+	newest := filepath.Join(s.dailyDir(), list[len(list)-1].name, "main.db.gz")
 	data, _ := os.ReadFile(newest)
 	data[len(data)/3] ^= 1
 	os.WriteFile(newest, data, 0o600)
@@ -820,7 +825,7 @@ func TestManualBackupUsesHeadroomWatchAndCap(t *testing.T) {
 			t.Fatalf("left %s", e.Name())
 		}
 		for _, e := range entries {
-			if strings.HasSuffix(e.Name(), ".db.gz") {
+			if strings.HasPrefix(e.Name(), "nottennapod-") {
 				t.Fatalf("published %s", e.Name())
 			}
 		}
@@ -837,7 +842,7 @@ func TestManualBackupUsesHeadroomWatchAndCap(t *testing.T) {
 		dir := t.TempDir()
 		// The raw copy and the compressed one both exist only while it compresses.
 		_, err := Manual(ctx, store, dir, Guard{Free: func(d string) (int64, error) {
-			if temps, _ := filepath.Glob(filepath.Join(dir, ".nottennapod-backup-*.tmp")); len(temps) >= 2 {
+			if temps, _ := filepath.Glob(filepath.Join(dir, ".nottennapod-backup-*.tmp", "main.*")); len(temps) >= 2 {
 				return 1 << 30, nil
 			}
 			return 100 << 30, nil
@@ -898,7 +903,7 @@ func TestManualBackupUsesHeadroomWatchAndCap(t *testing.T) {
 		if _, err := os.Stat(abandoned); !errors.Is(err, os.ErrNotExist) {
 			t.Fatal("the abandoned copy remains")
 		}
-		if !strings.HasSuffix(info.Path, ".db.gz") || store.VerifyBackup(ctx, info.Path, nil) != nil {
+		if !storage.IsBackupFolder(info.Path) || store.VerifyBackup(ctx, info.Path, nil) != nil {
 			t.Fatalf("the backup %+v", info)
 		}
 	})
@@ -968,5 +973,50 @@ func TestTheWatchRunsOnlyWithTheBackup(t *testing.T) {
 	}
 	if n := checks.Load(); n != 0 {
 		t.Fatalf("a refused backup checked the disks %d times", n)
+	}
+}
+
+// An import asks for an anchor backup (PROTOCOL §17.15): taken at once, of
+// kind anchor; one that fails is shown and retried with the next daily
+// backup, not before.
+func TestAnchorAfterAnImportRetriedWithTheDaily(t *testing.T) {
+	e := newEnv(t, Config{})
+	e.store.fail = errors.New("disk on fire")
+	e.start()
+	e.settle()
+	e.sched.RequestAnchor()
+	<-e.checks
+	st := e.sched.Status()
+	if st.AnchorDue == 0 || st.AnchorError == "" {
+		t.Fatalf("a failed anchor: %+v", st.State)
+	}
+	e.store.mu.Lock()
+	e.store.fail = nil
+	e.store.mu.Unlock()
+	e.minutes(60) // 11:00: no retry before the daily
+	if e.store.made != 0 {
+		t.Fatalf("retried before the daily: %d backups", e.store.made)
+	}
+	e.minutes(16*60 + 31) // 03:31: the daily, then the anchor
+	st = e.sched.Status()
+	e.store.mu.Lock()
+	kinds := append([]string{}, e.store.kinds...)
+	e.store.mu.Unlock()
+	if st.AnchorDue != 0 || st.AnchorError != "" || st.LastAnchor == "" || len(kinds) != 2 || kinds[0] != storage.BackupDaily ||
+		kinds[1] != storage.BackupAnchor {
+		t.Fatalf("after the daily: %+v, kinds %v", st.State, kinds)
+	}
+}
+
+// Replay bases a start set aside, without a database a restore kept beside
+// them, are counted as a kept copy of their own (PROTOCOL §14, §17.15).
+func TestUsageCountsSetAsideBases(t *testing.T) {
+	data := t.TempDir()
+	aside := filepath.Join(data, "bases.pre-restore-20261001-120000", "account")
+	os.MkdirAll(aside, 0o700)
+	os.WriteFile(filepath.Join(aside, "library.db"), make([]byte, 10), 0o600)
+	u := GetUsage(filepath.Join(data, "backups"), data)
+	if u.PreRestore.Count != 1 || u.PreRestore.Bytes != 10 {
+		t.Fatalf("pre-restore usage %+v", u.PreRestore)
 	}
 }

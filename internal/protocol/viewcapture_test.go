@@ -6,9 +6,9 @@ import (
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/storage"
 )
 
-// The read-model clock across rebuilds: an in-place rebuild
-// (storage.ClearDerived) and a staged one (storage.PublishStaged) raise the rebuilt account's
-// read-model generation and tick and clear its stamps; another account's
+// The read-model clock across rebuilds: a rebuild (storage.ClearDerived,
+// in place whatever the staging threshold) raises the rebuilt account's
+// read-model generation and tick and clears its stamps; another account's
 // clock is unchanged. (The capture audit, on in every test of the package,
 // checks the same of every transaction.)
 func TestRebuildsRaiseTheReadModelGenerationOfTheirAccountOnly(t *testing.T) {
@@ -67,7 +67,7 @@ func TestRebuildsRaiseTheReadModelGenerationOfTheirAccountOnly(t *testing.T) {
 		before, _ := clock(h.account)
 		otherBefore, otherStamps := clock(other)
 		report, err := h.svc.Rebuild(h.ctx, h.account)
-		if err != nil || report.Staged != staged {
+		if err != nil || report.Staged {
 			t.Fatalf("rebuild (staged %v): %v %+v", staged, err, report)
 		}
 		after, stamps := clock(h.account)

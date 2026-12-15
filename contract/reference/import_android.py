@@ -70,6 +70,10 @@ Design points, applied here:
    listening (skipped) are client rules and an inherent skip: expected differences, not
    mismatches.
 
+A NotTennaPod export's own table (`ntp_export`, PROTOCOL §11.7) is applied when it describes
+the file's rows exactly (`verify_export_table`): its episode rows are the episodes, with their
+units and registered identities; otherwise the file is read as any other.
+
 Every difference between Android's numbers and the projection is attributed: each detected
 cause names the source rows involved and an adjustment of a scratch copy of the file (delete
 the skipped feeds' rows, list the joined preview feed, ...). A difference that disappears
@@ -306,6 +310,22 @@ def _table(conn, name):
     return [dict(r) for r in conn.execute("SELECT * FROM %s ORDER BY id" % name)]
 
 
+def _export_table(conn):
+    """The rows of a NotTennaPod export's table (PROTOCOL §11.7), `{columns, rows}`; None when
+    the file has none; `{error}` when it cannot be read as a table with an `id` column."""
+    found = conn.execute("SELECT type FROM sqlite_master WHERE name = ?", (EXPORT_TABLE,)).fetchone()
+    if found is None:
+        return None
+    if found[0] != "table":
+        return {"error": "not a table"}
+    try:
+        cur = conn.execute("SELECT * FROM %s ORDER BY id" % EXPORT_TABLE)
+        columns = [d[0] for d in cur.description]
+        return {"columns": columns, "rows": [dict(zip(columns, r)) for r in cur.fetchall()]}
+    except sqlite3.DatabaseError as e:
+        return {"error": str(e)}
+
+
 def read_library(path):
     """Reads a 3.12.1 backup into plain rows. Raises UnsupportedFile for another version."""
     digest = hashlib.sha256()
@@ -332,6 +352,7 @@ def read_library(path):
             "queue": _table(conn, "Queue"),
             "favorites": _table(conn, "Favorites"),
             "chapters": _table(conn, "SimpleChapters"),
+            "export_table": _export_table(conn),
         }
     except sqlite3.DatabaseError as e:
         raise UnsupportedFile("unreadable: %s" % e)
@@ -454,6 +475,127 @@ def _has_user_state(item, media, favorite_items, queue_items):
             or _positive(media.get("last_played_time")) is not None or _int(media.get("played_duration")) != 0)
 
 
+def _same(a, b):
+    """Equal values of the same SQLite storage class (NULL equals NULL)."""
+    return type(a) is type(b) and a == b
+
+
+def _is_int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _clamp32(n):
+    return max(-2 ** 31, min(2 ** 31 - 1, n))
+
+
+def verify_export_table(lib, items, media_by_item):
+    """PROTOCOL §11.7, "The export table": the table of a NotTennaPod export, when the file has
+    one and it still describes the file's rows exactly. Returns (table, status): `table` maps
+    each FeedItems.id to its row (None when the import does not apply it), `status` is the
+    result's `export_table` (None without a table): `{status: "applied"}`, or `{status:
+    "ignored", reason}` with reason `unsupported_version`, `invalid` (not a table this format
+    describes) or `rows_changed` (the file's rows are no longer the ones it describes)."""
+    t = lib.get("export_table")
+    if t is None:
+        return None, None
+
+    def ignored(reason):
+        return None, {"status": "ignored", "reason": reason}
+
+    if "error" in t or sorted(t["columns"]) != sorted(EXPORT_TABLE_COLUMNS):
+        return ignored("invalid")
+    rows = {r["id"]: r for r in t["rows"]}
+    if len(rows) != len(t["rows"]):
+        return ignored("invalid")
+    head = rows.pop(0, None)
+    if head is None or head["role"] != "format" or not _is_int(head["version"]) \
+            or any(v is not None for c, v in head.items() if c not in ("id", "role", "version")):
+        return ignored("invalid")
+    if head["version"] != EXPORT_TABLE_VERSION:
+        return ignored("unsupported_version")
+    text = lambda v: v is None or isinstance(v, str)  # noqa: E731
+    integer = lambda v: v is None or _is_int(v)  # noqa: E731
+    for r in rows.values():
+        if r["version"] is not None:
+            return ignored("invalid")
+        if not (_is_int(r["id"]) and _is_int(r["feed"]) and text(r["feed_url"]) and integer(r["pub_date"])
+                and integer(r["media_id"])
+                and text(r["download_url"]) and integer(r["filesize"]) and text(r["mime_type"])
+                and integer(r["duration"])):
+            return ignored("invalid")
+        if r["role"] == "unit":
+            if any(r[c] is not None for c in EXPORT_EPISODE_COLUMNS) or not _is_int(r["episode"]) \
+                    or r["media_id"] is None:
+                return ignored("invalid")
+        elif r["role"] == "episode":
+            if r["episode"] is not None or r["e0"] not in (0, 1) or r["k"] not in EPISODE_KINDS \
+                    or not isinstance(r["v"], str):
+                return ignored("invalid")
+            if r["e0"] == 0 and (r["k"] == "none" or r["v"] == ""):  # an ID derived from (k, v)
+                return ignored("invalid")
+            if not (text(r["guid"]) and text(r["enclosure_url"]) and text(r["title"])
+                    and integer(r["publication_time"]) and r["never_dated"] in (0, 1) and r["media"] in (0, 1)
+                    and integer(r["media_duration"]) and integer(r["measured_duration"])):
+                return ignored("invalid")
+            if r["media"] == 0 and r["media_duration"] is not None:
+                return ignored("invalid")
+        else:
+            return ignored("invalid")
+    for r in rows.values():
+        if r["role"] == "unit":
+            e = rows.get(r["episode"])
+            if e is None or e["role"] != "episode" or e["feed"] != r["feed"]:
+                return ignored("invalid")
+    # The rows it describes: exactly the file's items, each with its feed (and that feed's
+    # address), date and media row.
+    if sorted(rows) != sorted(items):
+        return ignored("rows_changed")
+    if sorted(m["id"] for m in lib["media"]) != sorted(r["media_id"] for r in rows.values()
+                                                       if r["media_id"] is not None):
+        return ignored("rows_changed")
+    feed_urls = {f["id"]: f.get("download_url") for f in lib["feeds"]}
+    for i, r in rows.items():
+        it, m = items[i], media_by_item.get(i)
+        if not (_same(r["feed"], it.get("feed")) and _same(r["feed_url"], feed_urls.get(it.get("feed")))
+                and _same(r["pub_date"], it.get("pubDate"))):
+            return ignored("rows_changed")
+        got = (None, None, None, None, None) if m is None else (
+            m["id"], m.get("download_url"), m.get("filesize"), m.get("mime_type"), m.get("duration"))
+        if not all(_same(a, b) for a, b in zip(got, (r["media_id"], r["download_url"], r["filesize"],
+                                                       r["mime_type"], r["duration"]))):
+            return ignored("rows_changed")
+        e = rows[r["episode"]] if r["role"] == "unit" else r
+        guid = e["guid"] if e["guid"] else None
+        if not _same(it.get("item_identifier"), guid):
+            return ignored("rows_changed")
+        if r["role"] == "episode" and r["media"] == 1 and m is None:
+            return ignored("rows_changed")
+        if r["role"] == "episode" and m is not None:
+            # The episode's own row holds what §11.7 writes from these values.
+            measured, media_d = r["measured_duration"], r["media_duration"]
+            effective = measured if measured is not None else (media_d if media_d is not None else 0)
+            if r["duration"] != _clamp32(effective):
+                return ignored("rows_changed")
+            if r["media"] == 1 and not r["download_url"]:
+                return ignored("rows_changed")
+            if r["media"] == 0 and not (_same(r["download_url"], r["enclosure_url"] or None)
+                                        and r["filesize"] == 0 and r["mime_type"] is None):
+                return ignored("rows_changed")
+    # What the table's episodes assume of the rows' state: each episode row is still its
+    # episode's state row (a unit Android played later would be the import's), and a unit row
+    # holds no chapters (they are its episode row's).
+    members = {}
+    for i, r in rows.items():
+        members.setdefault(r["episode"] if r["role"] == "unit" else i, []).append(i)
+    if any(state_row(ids, media_by_item) != e for e, ids in members.items()):
+        return ignored("rows_changed")
+    chaptered = {_int(c.get("feeditem")) for c in lib.get("chapters", ())}
+    if any(r["role"] == "unit" and (_java_int(items[i].get("has_simple_chapters")) > 0 or i in chaptered)
+           for i, r in rows.items()):
+        return ignored("rows_changed")
+    return rows, {"status": "applied"}
+
+
 def plan_import(lib):
     """The expected import of a library read by `read_library` (or built by hand).
 
@@ -525,6 +667,27 @@ def plan_import(lib):
             order.append(key)
         groups[key].append(fid)
 
+    # A NotTennaPod export's table (PROTOCOL §11.7) decides the episodes when it verifies: its
+    # episode rows and their units, each with its identity, unique within its podcast.
+    table, table_status = verify_export_table(lib, items, media_by_item)
+    units_of = {}
+    if table is not None:
+        for key in order:
+            seen = set()
+            for iid in sorted(i for fid in groups[key] for i in items_by_feed.get(fid, ())):
+                r = table[iid]
+                if r["role"] == "episode" and r["e0"] == 0:
+                    if (r["k"], r["v"]) in seen:
+                        table, table_status = None, {"status": "ignored", "reason": "invalid"}
+                        break
+                    seen.add((r["k"], r["v"]))
+            if table is None:
+                break
+    if table is not None:
+        for iid, r in table.items():
+            if r["role"] == "unit":
+                units_of.setdefault(r["episode"], []).append(iid)
+
     podcasts = []
     item_episode = {}
     for key in order:
@@ -571,6 +734,22 @@ def plan_import(lib):
                 alone.append(iid)
 
         groups_out = []  # (members, identity)
+        if table is not None:
+            by_guid, by_enc, alone = {}, {}, []
+            for iid in pitems:
+                r = table[iid]
+                if r["role"] != "episode":
+                    continue
+                members = sorted([iid] + units_of.get(iid, []))
+                if r["e0"] == 0:
+                    ident = {"k": r["k"], "v": r["v"]}
+                elif r["guid"] or r["enclosure_url"]:
+                    ident = {"k": "e0", "reason": "release_id_taken", "source_item_id": iid}
+                else:
+                    ident = {"k": "e0", "reason": "no_guid_no_enclosure", "source_item_id": iid}
+                    ambiguous.append({"reason": "no_guid_no_enclosure", "podcast": podcast["title"],
+                                      "title": items[iid].get("title") or "", "source_item_id": iid})
+                groups_out.append((members, ident))
         for g, occs in by_guid.items():
             rels = release_groups(occs)
             taken = []
@@ -593,7 +772,16 @@ def plan_import(lib):
 
         for members, ident in groups_out:
             ep = _episode(members, ident, items, media_by_item, favorite_items, queue_rank)
-            ep["chapters"] = episode_chapters(members, items, chapters_by_item)
+            if table is not None:
+                # The episode row holds the episode's metadata, chapters included; its flag
+                # set without rows is an empty list (the export writes an empty list so).
+                row = min(i for i in members if table[i]["role"] == "episode")
+                ep["chapters"] = episode_chapters([row], items, chapters_by_item)
+                if ep["chapters"] is None and _java_int(items[row].get("has_simple_chapters")) > 0:
+                    ep["chapters"] = []
+                ep["export_table"] = export_table_episode(table[row])
+            else:
+                ep["chapters"] = episode_chapters(members, items, chapters_by_item)
             podcast["episodes"].append(ep)
             for iid in members:
                 item_episode[iid] = ep
@@ -637,12 +825,30 @@ def plan_import(lib):
                           "source_feed_id": fid, "settings": changed_settings(feeds[fid])}
                          for fid in sorted(fid for key in order for fid in groups[key])
                          if changed_settings(feeds[fid])],
+            # With the export table applied, an episode's unit rows are the export's own (it writes
+            # them with auto_download 0): only its episode row says what a person chose.
             "episode_auto_download_off": sum(
                 1 for ep in episodes if ep["play_state"] != "played"
-                and any(_int(items[i].get("auto_download")) <= 0 for i in ep["source_item_ids"])),
+                and any(_int(items[i].get("auto_download")) <= 0
+                        for i in ([ep["export_table"]["item_id"]] if "export_table" in ep else ep["source_item_ids"]))),
         },
     }
+    if table_status is not None:
+        result["export_table"] = table_status
     return {"podcasts": podcasts, "queue": queue, "result": result, "ignored": ignored}
+
+
+def export_table_episode(r):
+    """What an applied export table gives an episode beyond its rows (PROTOCOL §11.7): its
+    metadata row, the occurrence it was registered with, whether its date is the catalog's
+    (`never_dated`: its metadata has none), whether its media row holds its metadata's media,
+    that media's duration and its measured duration (zero included)."""
+    occ = {"k": r["k"], "v": r["v"]}
+    for k in ("guid", "enclosure_url", "title", "publication_time"):
+        if r[k] is not None:
+            occ[k] = r[k]
+    return {"item_id": r["id"], "occurrence": occ, "never_dated": r["never_dated"] == 1, "media": r["media"] == 1,
+            "media_duration_ms": r["media_duration"], "measured_duration_ms": r["measured_duration"]}
 
 
 def _text(v):
@@ -717,17 +923,23 @@ def changed_settings(feed):
     return [name for name, changed in checks if changed]
 
 
+def state_row(members, media_by_item):
+    """An episode's state row among its source rows: the greatest last_played_time (NULL 0),
+    then the highest item ID."""
+    def lpt(iid):
+        m = media_by_item.get(iid)
+        return _int(m.get("last_played_time")) if m is not None else 0
+
+    return max(members, key=lambda iid: (lpt(iid), iid))
+
+
 def _episode(members, ident, items, media_by_item, favorite_items, queue_rank):
     """One episode from its source rows (PROTOCOL §11.5, rulings 1 and 4). CHOICE: the state
     row is the greatest last_played_time (NULL 0), then the highest item ID; play state,
     position, duration and history are its own; its baseline exists only when one of its
     three values is non-zero. Every other row with media is a unit carrying its own values,
     PLAYED flag and position."""
-    def lpt(iid):
-        m = media_by_item.get(iid)
-        return _int(m.get("last_played_time")) if m is not None else 0
-
-    state_id = max(members, key=lambda iid: (lpt(iid), iid))
+    state_id = state_row(members, media_by_item)
     st = items[state_id]
     sm = media_by_item.get(state_id)
     baseline = None
@@ -834,6 +1046,26 @@ def _windows(oldest_date, months):
 
 def _json_to(t):
     return None if t == JAVA_LONG_MAX else t
+
+
+def android_counters(path):
+    """The queue and Inbox counters Android 3.12.1's drawer and bottom navigation show for the
+    file, by the SQL Android builds. Copied from NotTennaPod-iOS
+    TestSupport/BackupChecker/navigation_counters.py (`counters`: its queue and inbox):
+      queue  PodDBAdapter.getQueueSize (:1300-1308): SELECT COUNT(id) FROM Queue.
+      inbox  DBReader.getTotalEpisodeCount(new FeedItemFilter(NEW)) (DBReader.java:237-248)
+             through PodDBAdapter.getEpisodeCountCursor (:1128-1134) and FeedItemFilterQuery
+             (:23-101): read = -1, in subscribed feeds (state 0) only."""
+    conn = open_readonly(path)
+    try:
+        queue = conn.execute("SELECT COUNT(id) FROM Queue").fetchone()[0]
+        new_filter = " (FeedItems.read = -1  AND FeedItems.feed IN (SELECT id FROM Feeds WHERE state IN (0))) "
+        inbox = conn.execute("SELECT count(FeedItems.id) FROM FeedItems"
+                             " LEFT JOIN FeedMedia ON FeedItems.id=FeedMedia.feeditem "
+                             " WHERE " + new_filter).fetchone()[0]
+    finally:
+        conn.close()
+    return {"queue": queue, "inbox": inbox}
 
 
 def android_numbers(path, adjust=(), windows=None):
@@ -1238,6 +1470,22 @@ SCHEMA_3_12_1 = [
     "CREATE INDEX Queue_feeditem ON Queue (feeditem)",
     "CREATE INDEX SimpleChapters_feeditem ON SimpleChapters (feeditem)",
 ]
+
+
+# A NotTennaPod export's own table (PROTOCOL §11.7, "The export table"), which Android 3.12.1
+# keeps and ignores: row 0 is the header, every other row describes the FeedItems row of its ID.
+EXPORT_TABLE = "ntp_export"
+EXPORT_TABLE_VERSION = 1
+EXPORT_TABLE_DDL = (
+    "CREATE TABLE ntp_export (id INTEGER PRIMARY KEY,role TEXT NOT NULL,version INTEGER,episode INTEGER,"
+    "feed INTEGER,feed_url TEXT,pub_date INTEGER,media_id INTEGER,download_url TEXT,filesize INTEGER,mime_type TEXT,"
+    "duration INTEGER,e0 INTEGER,k TEXT,v TEXT,guid TEXT,enclosure_url TEXT,title TEXT,publication_time INTEGER,"
+    "never_dated INTEGER,media INTEGER,media_duration INTEGER,measured_duration INTEGER)")
+EXPORT_TABLE_COLUMNS = tuple(c.split()[0] for c in EXPORT_TABLE_DDL[EXPORT_TABLE_DDL.index("(") + 1:-1].split(","))
+# The columns of an episode row that describe the server's episode; a unit row holds none.
+EXPORT_EPISODE_COLUMNS = ("e0", "k", "v", "guid", "enclosure_url", "title", "publication_time", "never_dated", "media",
+                          "media_duration", "measured_duration")
+EPISODE_KINDS = nc.EPISODE_KINDS + ("none",)
 
 
 def write_library(path, feeds=(), items=(), media=(), queue=(), favorites=(), chapters=()):

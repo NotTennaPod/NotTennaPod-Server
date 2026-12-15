@@ -29,6 +29,8 @@ type importVector struct {
 		Ambiguous  []json.RawMessage `json:"ambiguous"`
 		Merged     []json.RawMessage `json:"merged"`
 		NotCarried json.RawMessage   `json:"not_carried"`
+		// ExportTable is the export table's status (absent: none in the file).
+		ExportTable json.RawMessage `json:"export_table"`
 	} `json:"result"`
 	Podcasts []struct {
 		CreatingFeedID    int64   `json:"creating_feed_id"`
@@ -68,6 +70,15 @@ type importVector struct {
 				PositionMS    *int64 `json:"position_ms"`
 			} `json:"units"`
 			Chapters json.RawMessage `json:"chapters"` // the metadata's expected chapters
+			// ExportTable is what an applied export table gives the episode.
+			ExportTable *struct {
+				ItemID             int64          `json:"item_id"`
+				Occurrence         map[string]any `json:"occurrence"`
+				NeverDated         bool           `json:"never_dated"`
+				Media              bool           `json:"media"`
+				MediaDurationMS    *int64         `json:"media_duration_ms"`
+				MeasuredDurationMS *int64         `json:"measured_duration_ms"`
+			} `json:"export_table"`
 		} `json:"episodes"`
 	} `json:"podcasts"`
 	Queue []int64 `json:"queue"`
@@ -75,9 +86,11 @@ type importVector struct {
 
 func TestImportVectors(t *testing.T) {
 	files, _ := filepath.Glob("../../contract/vectors/import/*.json")
-	if len(files) == 0 {
-		t.Skip("no import vectors")
+	tables, _ := filepath.Glob("../../contract/vectors/import-table/*.json")
+	if len(files) == 0 || len(tables) == 0 {
+		t.Fatal("no import vectors")
 	}
+	files = append(files, tables...)
 	for _, file := range files {
 		t.Run(strings.TrimSuffix(filepath.Base(file), ".json"), func(t *testing.T) {
 			data, err := os.ReadFile(file)
@@ -137,6 +150,13 @@ func checkImportVector(t *testing.T, v importVector) {
 	compareEntries(t, "merged", res.Merged, v.Result.Merged)
 	if b, _ := json.Marshal(res.NotCarried); canonical(t, b) != canonical(t, v.Result.NotCarried) {
 		t.Errorf("not carried %s, want %s", b, v.Result.NotCarried)
+	}
+	if v.Result.ExportTable == nil {
+		if res.ExportTable != nil {
+			t.Errorf("export table %+v, want none", *res.ExportTable)
+		}
+	} else if b, _ := json.Marshal(res.ExportTable); canonical(t, b) != canonical(t, v.Result.ExportTable) {
+		t.Errorf("export table %s, want %s", b, v.Result.ExportTable)
 	}
 	// Podcasts.
 	if len(plan.Podcasts) != len(v.Podcasts) {
@@ -217,6 +237,40 @@ func checkImportVector(t *testing.T, v importVector) {
 			if we.DurationMS != nil {
 				wantDur = *we.DurationMS
 			}
+			if x := we.ExportTable; x != nil {
+				// What the export table gives the episode (docs/CONTRACT.md,
+				// "How a Go test should compare", 10).
+				wantDur = 0
+				if x.MeasuredDurationMS != nil {
+					wantDur = *x.MeasuredDurationMS
+				}
+				if _, has := recs["episode/"+ep+"/measured_duration"]; has != (x.MeasuredDurationMS != nil) {
+					t.Errorf("%s: measured duration record %v, want one exactly when the table has one (%v)", what, r("measured_duration"),
+						x.MeasuredDurationMS)
+				}
+				gotOcc, _ := json.Marshal(r("identity")["occurrence"])
+				wantOcc, _ := json.Marshal(x.Occurrence)
+				if canonical(t, gotOcc) != canonical(t, wantOcc) {
+					t.Errorf("%s: registered with %s, want %s", what, gotOcc, wantOcc)
+				}
+				meta := r("metadata")
+				if _, dated := meta["pub_date"].(float64); dated == x.NeverDated {
+					t.Errorf("%s: metadata date %v, never dated %v", what, meta["pub_date"], x.NeverDated)
+				}
+				m, hasMedia := meta["media"].(map[string]any)
+				if hasMedia != x.Media {
+					t.Errorf("%s: metadata media %v, want media %v", what, meta["media"], x.Media)
+				}
+				if hasMedia {
+					var want any
+					if x.MediaDurationMS != nil {
+						want = float64(*x.MediaDurationMS)
+					}
+					if m["duration"] != want {
+						t.Errorf("%s: media duration %v, want %v", what, m["duration"], want)
+					}
+				}
+			}
 			if n := num(r("measured_duration")["duration_ms"]); n != wantDur {
 				t.Errorf("%s: duration %d, want %d", what, n, wantDur)
 			}
@@ -279,6 +333,38 @@ func checkImportVector(t *testing.T, v importVector) {
 					(wu.PositionMS != nil && num(gu["position"]) != *wu.PositionMS) {
 					t.Errorf("%s: unit %d is %v, want %+v", what, wu.SourceMediaID, gu, wu)
 				}
+			}
+		}
+	}
+	// An applied table: the episodes that share a GUID are its releases.
+	for i, want := range v.Podcasts {
+		byGUID := map[string][]string{}
+		for _, we := range want.Episodes {
+			if we.ExportTable == nil {
+				continue
+			}
+			if g, ok := we.ExportTable.Occurrence["guid"].(string); ok && g != "" {
+				byGUID[g] = append(byGUID[g], episodeOf[we.SourceItemIDs[0]])
+			}
+		}
+		for g, eps := range byGUID {
+			var got []string
+			if err := e.svc.Store.Write(ctx, func(tx *storage.WriteTx) error {
+				rels, err := tx.Account(e.account).Releases(pods[i].PodcastID, g)
+				for _, r := range rels {
+					got = append(got, r.EpisodeID)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			sort.Strings(got)
+			sort.Strings(eps)
+			if len(eps) > 1 && fmt.Sprint(got) != fmt.Sprint(eps) {
+				t.Errorf("GUID %q: releases %v, want the episodes %v", g, got, eps)
+			}
+			if len(eps) == 1 && len(got) != 0 {
+				t.Errorf("GUID %q of one episode: releases %v", g, got)
 			}
 		}
 	}

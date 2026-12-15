@@ -1,0 +1,691 @@
+{
+ "cases": [
+  {
+   "description": "the same export after Android refreshed a feed (a new episode row): the export table no longer describes the rows, so the import reports it ignored (rows_changed) and imports the file as any Android backup, merging the reset release into the first",
+   "fixture": "contract/vectors/import/export-table-rows-changed.db",
+   "format": "nottennapod-import-android-v1",
+   "ignored": {
+    "dropped_favorite_rows": [],
+    "dropped_queue_rows": [],
+    "extra_media": [],
+    "orphan_items": [],
+    "orphan_media": []
+   },
+   "podcasts": [
+    {
+     "creating_feed_id": 1,
+     "credentials": false,
+     "credentials_feed_id": null,
+     "episodes": [
+      {
+       "baseline": {
+        "history": null,
+        "last_played": 1706788800000,
+        "played_ms": 0,
+        "source_item_id": 2,
+        "source_media_id": 2
+       },
+       "chapters": null,
+       "duration_ms": 1000000,
+       "favorite": false,
+       "history": null,
+       "identity": {
+        "k": "rss-guid",
+        "v": "late"
+       },
+       "inbox": false,
+       "play_state": "unplayed",
+       "position_ms": 500000,
+       "queued": false,
+       "source_item_ids": [
+        1,
+        2
+       ],
+       "state_item_id": 2,
+       "title": "Late (re-dated)",
+       "units": [
+        {
+         "duration_ms": 1000000,
+         "history": 1704196800000,
+         "last_played": 1704196800000,
+         "played": true,
+         "played_ms": 0,
+         "position_ms": 0,
+         "source_item_id": 1,
+         "source_media_id": 1
+        }
+       ]
+      }
+     ],
+     "k": "rss-guid",
+     "keep_updated": true,
+     "new_episodes_action": "global",
+     "normalized_url": "https://reset.example.invalid/feed.xml",
+     "populated": true,
+     "properties_feed_id": 1,
+     "source_feed_ids": [
+      1
+     ],
+     "state": "subscribed",
+     "title": "Reused GUID (reset)",
+     "url": "https://reset.example.invalid/feed.xml"
+    },
+    {
+     "creating_feed_id": 2,
+     "credentials": false,
+     "credentials_feed_id": null,
+     "episodes": [
+      {
+       "baseline": {
+        "history": 1704196800000,
+        "last_played": 1704196800000,
+        "played_ms": 500000,
+        "source_item_id": 3,
+        "source_media_id": 3
+       },
+       "chapters": null,
+       "duration_ms": 1000000,
+       "favorite": false,
+       "history": 1704196800000,
+       "identity": {
+        "k": "rss-guid",
+        "v": "late"
+       },
+       "inbox": false,
+       "play_state": "played",
+       "position_ms": 0,
+       "queued": false,
+       "source_item_ids": [
+        3
+       ],
+       "state_item_id": 3,
+       "title": "Late (first)",
+       "units": []
+      },
+      {
+       "baseline": {
+        "history": null,
+        "last_played": 1706788800000,
+        "played_ms": 500000,
+        "source_item_id": 5,
+        "source_media_id": 5
+       },
+       "chapters": null,
+       "duration_ms": 1000000,
+       "favorite": false,
+       "history": null,
+       "identity": {
+        "k": "rss-guid+enclosure",
+        "v": "late\u001fhttps://cdn.example.invalid/now.mp3"
+       },
+       "inbox": false,
+       "play_state": "unplayed",
+       "position_ms": 500000,
+       "queued": false,
+       "source_item_ids": [
+        4,
+        5
+       ],
+       "state_item_id": 5,
+       "title": "Late (moved)",
+       "units": [
+        {
+         "duration_ms": 1100000,
+         "history": null,
+         "last_played": null,
+         "played": false,
+         "played_ms": 0,
+         "position_ms": 0,
+         "source_item_id": 4,
+         "source_media_id": 4
+        }
+       ]
+      }
+     ],
+     "k": "rss-guid",
+     "keep_updated": true,
+     "new_episodes_action": "global",
+     "normalized_url": "https://redated.example.invalid/feed.xml",
+     "populated": true,
+     "properties_feed_id": 2,
+     "source_feed_ids": [
+      2
+     ],
+     "state": "subscribed",
+     "title": "Reused GUID (redated)",
+     "url": "https://redated.example.invalid/feed.xml"
+    },
+    {
+     "creating_feed_id": 3,
+     "credentials": false,
+     "credentials_feed_id": null,
+     "episodes": [
+      {
+       "baseline": {
+        "history": null,
+        "last_played": 1769947200000,
+        "played_ms": 0,
+        "source_item_id": 7,
+        "source_media_id": 7
+       },
+       "chapters": null,
+       "duration_ms": 0,
+       "favorite": false,
+       "history": null,
+       "identity": {
+        "k": "rss-guid",
+        "v": "zero"
+       },
+       "inbox": false,
+       "play_state": "played",
+       "position_ms": 0,
+       "queued": false,
+       "source_item_ids": [
+        6,
+        7
+       ],
+       "state_item_id": 7,
+       "title": "Measured zero",
+       "units": [
+        {
+         "duration_ms": 1500000,
+         "history": null,
+         "last_played": null,
+         "played": false,
+         "played_ms": 0,
+         "position_ms": 0,
+         "source_item_id": 6,
+         "source_media_id": 6
+        }
+       ]
+      },
+      {
+       "baseline": null,
+       "chapters": null,
+       "duration_ms": 1800000,
+       "favorite": false,
+       "history": null,
+       "identity": {
+        "k": "rss-guid",
+        "v": "undated"
+       },
+       "inbox": true,
+       "play_state": "new",
+       "position_ms": 0,
+       "queued": false,
+       "source_item_ids": [
+        8
+       ],
+       "state_item_id": 8,
+       "title": "Never dated",
+       "units": []
+      },
+      {
+       "baseline": {
+        "history": null,
+        "last_played": 1772798400000,
+        "played_ms": 60000,
+        "source_item_id": 9,
+        "source_media_id": 9
+       },
+       "chapters": null,
+       "duration_ms": 0,
+       "favorite": false,
+       "history": null,
+       "identity": {
+        "k": "rss-guid",
+        "v": "no-media"
+       },
+       "inbox": false,
+       "play_state": "unplayed",
+       "position_ms": 60000,
+       "queued": false,
+       "source_item_ids": [
+        9
+       ],
+       "state_item_id": 9,
+       "title": "Feed dropped the enclosure",
+       "units": []
+      },
+      {
+       "baseline": null,
+       "chapters": null,
+       "duration_ms": 1000,
+       "favorite": false,
+       "history": null,
+       "identity": {
+        "k": "rss-guid",
+        "v": "new-1"
+       },
+       "inbox": true,
+       "play_state": "new",
+       "position_ms": 0,
+       "queued": false,
+       "source_item_ids": [
+        100
+       ],
+       "state_item_id": 100,
+       "title": "New after the import",
+       "units": []
+      }
+     ],
+     "k": "rss-guid",
+     "keep_updated": true,
+     "new_episodes_action": "global",
+     "normalized_url": "https://other.example.invalid/feed.xml",
+     "populated": true,
+     "properties_feed_id": 3,
+     "source_feed_ids": [
+      3
+     ],
+     "state": "subscribed",
+     "title": "Other rules",
+     "url": "https://other.example.invalid/feed.xml"
+    }
+   ],
+   "queue": [],
+   "result": {
+    "ambiguous": [],
+    "export_table": {
+     "reason": "rows_changed",
+     "status": "ignored"
+    },
+    "imported": {
+     "episodes": 7,
+     "favorites": 0,
+     "history": 1,
+     "inbox": 2,
+     "podcasts": 3,
+     "queue": 0
+    },
+    "merged": [
+     {
+      "kind": "episode",
+      "podcast": "Reused GUID (reset)",
+      "source_item_ids": [
+       1,
+       2
+      ],
+      "title": "Late (re-dated)"
+     },
+     {
+      "kind": "episode",
+      "podcast": "Reused GUID (redated)",
+      "source_item_ids": [
+       4,
+       5
+      ],
+      "title": "Late (moved)"
+     },
+     {
+      "kind": "episode",
+      "podcast": "Other rules",
+      "source_item_ids": [
+       6,
+       7
+      ],
+      "title": "Measured zero"
+     }
+    ],
+    "not_carried": {
+     "episode_auto_download_off": 1,
+     "podcasts": []
+    },
+    "skipped": []
+   },
+   "sha256": "5fd8da5aeeaacbc84cecb28b374863246083624d34c87759dc4598618fbfa75d",
+   "statistics": {
+    "android": {
+     "monthly": [
+      {
+       "month": 1,
+       "played_ms": 500000,
+       "year": 2024
+      },
+      {
+       "month": 2,
+       "played_ms": 500000,
+       "year": 2024
+      },
+      {
+       "month": 3,
+       "played_ms": 60000,
+       "year": 2026
+      }
+     ],
+     "per_feed": [
+      {
+       "episodes": 2,
+       "episodes_started": 0,
+       "episodes_started_marked": 2,
+       "feed_id": 1,
+       "played_marked_ms": 1000000,
+       "played_ms": 0,
+       "total_ms": 2000000
+      },
+      {
+       "episodes": 3,
+       "episodes_started": 1,
+       "episodes_started_marked": 2,
+       "feed_id": 2,
+       "played_marked_ms": 1000000,
+       "played_ms": 1000000,
+       "total_ms": 3100000
+      },
+      {
+       "episodes": 5,
+       "episodes_started": 0,
+       "episodes_started_marked": 2,
+       "feed_id": 3,
+       "played_marked_ms": 60000,
+       "played_ms": 60000,
+       "total_ms": 3301000
+      }
+     ],
+     "per_podcast": [
+      {
+       "creating_feed_id": 1,
+       "episodes": 2,
+       "episodes_started": 0,
+       "episodes_started_marked": 2,
+       "played_marked_ms": 1000000,
+       "played_ms": 0,
+       "total_ms": 2000000
+      },
+      {
+       "creating_feed_id": 2,
+       "episodes": 3,
+       "episodes_started": 1,
+       "episodes_started_marked": 2,
+       "played_marked_ms": 1000000,
+       "played_ms": 1000000,
+       "total_ms": 3100000
+      },
+      {
+       "creating_feed_id": 3,
+       "episodes": 5,
+       "episodes_started": 0,
+       "episodes_started_marked": 2,
+       "played_marked_ms": 60000,
+       "played_ms": 60000,
+       "total_ms": 3301000
+      }
+     ],
+     "windows": [
+      {
+       "from": 0,
+       "per_podcast": [
+        {
+         "creating_feed_id": 1,
+         "played_ms": 0
+        },
+        {
+         "creating_feed_id": 2,
+         "played_ms": 1000000
+        },
+        {
+         "creating_feed_id": 3,
+         "played_ms": 60000
+        }
+       ],
+       "to": null
+      },
+      {
+       "from": 1704067200000,
+       "per_podcast": [
+        {
+         "creating_feed_id": 1,
+         "played_ms": 0
+        },
+        {
+         "creating_feed_id": 2,
+         "played_ms": 1000000
+        },
+        {
+         "creating_feed_id": 3,
+         "played_ms": 60000
+        }
+       ],
+       "to": null
+      },
+      {
+       "from": 1704067200000,
+       "per_podcast": [
+        {
+         "creating_feed_id": 1,
+         "played_ms": 0
+        },
+        {
+         "creating_feed_id": 2,
+         "played_ms": 500000
+        },
+        {
+         "creating_feed_id": 3,
+         "played_ms": 0
+        }
+       ],
+       "to": 1706745600000
+      },
+      {
+       "from": 1706745600000,
+       "per_podcast": [
+        {
+         "creating_feed_id": 1,
+         "played_ms": 0
+        },
+        {
+         "creating_feed_id": 2,
+         "played_ms": 500000
+        },
+        {
+         "creating_feed_id": 3,
+         "played_ms": 0
+        }
+       ],
+       "to": 1709251200000
+      },
+      {
+       "from": 1769904000000,
+       "per_podcast": [
+        {
+         "creating_feed_id": 1,
+         "played_ms": 0
+        },
+        {
+         "creating_feed_id": 2,
+         "played_ms": 0
+        },
+        {
+         "creating_feed_id": 3,
+         "played_ms": 0
+        }
+       ],
+       "to": 1772323200000
+      },
+      {
+       "from": 1772323200000,
+       "per_podcast": [
+        {
+         "creating_feed_id": 1,
+         "played_ms": 0
+        },
+        {
+         "creating_feed_id": 2,
+         "played_ms": 0
+        },
+        {
+         "creating_feed_id": 3,
+         "played_ms": 60000
+        }
+       ],
+       "to": 1775001600000
+      }
+     ]
+    },
+    "causes": [],
+    "expected_differences": [],
+    "mismatches": [],
+    "projection": {
+     "monthly": [
+      {
+       "month": 1,
+       "played_ms": 500000,
+       "year": 2024
+      },
+      {
+       "month": 2,
+       "played_ms": 500000,
+       "year": 2024
+      },
+      {
+       "month": 3,
+       "played_ms": 60000,
+       "year": 2026
+      }
+     ],
+     "per_podcast": [
+      {
+       "creating_feed_id": 1,
+       "episodes": 2,
+       "episodes_started": 0,
+       "episodes_started_marked": 2,
+       "played_marked_ms": 1000000,
+       "played_ms": 0,
+       "total_ms": 2000000
+      },
+      {
+       "creating_feed_id": 2,
+       "episodes": 3,
+       "episodes_started": 1,
+       "episodes_started_marked": 2,
+       "played_marked_ms": 1000000,
+       "played_ms": 1000000,
+       "total_ms": 3100000
+      },
+      {
+       "creating_feed_id": 3,
+       "episodes": 5,
+       "episodes_started": 0,
+       "episodes_started_marked": 2,
+       "played_marked_ms": 60000,
+       "played_ms": 60000,
+       "total_ms": 3301000
+      }
+     ],
+     "windows": [
+      {
+       "from": 0,
+       "per_podcast": [
+        {
+         "creating_feed_id": 1,
+         "played_ms": 0
+        },
+        {
+         "creating_feed_id": 2,
+         "played_ms": 1000000
+        },
+        {
+         "creating_feed_id": 3,
+         "played_ms": 60000
+        }
+       ],
+       "to": null
+      },
+      {
+       "from": 1704067200000,
+       "per_podcast": [
+        {
+         "creating_feed_id": 1,
+         "played_ms": 0
+        },
+        {
+         "creating_feed_id": 2,
+         "played_ms": 1000000
+        },
+        {
+         "creating_feed_id": 3,
+         "played_ms": 60000
+        }
+       ],
+       "to": null
+      },
+      {
+       "from": 1704067200000,
+       "per_podcast": [
+        {
+         "creating_feed_id": 1,
+         "played_ms": 0
+        },
+        {
+         "creating_feed_id": 2,
+         "played_ms": 500000
+        },
+        {
+         "creating_feed_id": 3,
+         "played_ms": 0
+        }
+       ],
+       "to": 1706745600000
+      },
+      {
+       "from": 1706745600000,
+       "per_podcast": [
+        {
+         "creating_feed_id": 1,
+         "played_ms": 0
+        },
+        {
+         "creating_feed_id": 2,
+         "played_ms": 500000
+        },
+        {
+         "creating_feed_id": 3,
+         "played_ms": 0
+        }
+       ],
+       "to": 1709251200000
+      },
+      {
+       "from": 1769904000000,
+       "per_podcast": [
+        {
+         "creating_feed_id": 1,
+         "played_ms": 0
+        },
+        {
+         "creating_feed_id": 2,
+         "played_ms": 0
+        },
+        {
+         "creating_feed_id": 3,
+         "played_ms": 0
+        }
+       ],
+       "to": 1772323200000
+      },
+      {
+       "from": 1772323200000,
+       "per_podcast": [
+        {
+         "creating_feed_id": 1,
+         "played_ms": 0
+        },
+        {
+         "creating_feed_id": 2,
+         "played_ms": 0
+        },
+        {
+         "creating_feed_id": 3,
+         "played_ms": 60000
+        }
+       ],
+       "to": 1775001600000
+      }
+     ]
+    }
+   },
+   "user_version": 3110000
+  }
+ ],
+ "suite": "import_android"
+}

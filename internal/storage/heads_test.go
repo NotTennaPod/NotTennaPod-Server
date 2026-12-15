@@ -187,10 +187,12 @@ func TestAnEarlierTransactionNeverReplacesLaterHeads(t *testing.T) {
 	}
 	later := map[string]logHead{"a": {LogID: "l", Epoch: 1, Seq: 5, Digest: "d5"}}
 	earlier := map[string]logHead{"a": {LogID: "l", Epoch: 1, Seq: 4, Digest: "d4"}}
-	if err := m.updateHeads("heads", 2, later, nil); err != nil {
+	m.post(2, later)
+	if err := m.updateHeads("heads", nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.updateHeads("heads", 1, earlier, nil); err != nil {
+	m.post(1, earlier)
+	if err := m.updateHeads("heads", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := m.state().Heads; !maps.Equal(got, later) {
@@ -231,10 +233,11 @@ func TestAnEarlierTransactionNeverPutsBackADeletedHead(t *testing.T) {
 	if err := m.update("first", func(st *restoreState) { st.ServerID = contract.NewUUID(); st.Heads = maps.Clone(both) }); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.updateFencing("auth-pending", 2, func(st *restoreState) { delete(st.Heads, "a") }); err != nil {
+	m.post(1, both) // an earlier transaction committed
+	if err := m.updateHeads("auth-pending", func(st *restoreState) bool { delete(st.Heads, "a"); return true }); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.updateHeads("heads", 1, both, nil); err != nil { // the earlier transaction finishing late
+	if err := m.updateHeads("heads", nil); err != nil { // the earlier transaction finishing late
 		t.Fatal(err)
 	}
 	if _, ok := m.state().Heads["a"]; ok {
@@ -328,17 +331,14 @@ func TestARestoreAcrossAnAccessRemovalSignsOutOnlyWhatItRemoved(t *testing.T) {
 		{"signing in again on an installation (its credential replaced)", func(fx *accessFixture) func(w *WriteTx) error {
 			return func(w *WriteTx) error {
 				a := w.Account(fx.ids[0])
-				if err := a.DeleteInstallationCredentials(fx.install["tablet"]); err != nil {
+				if err := a.DeleteInstallationCredentials(fx.install["tablet"], "reregister"); err != nil {
 					return err
 				}
 				return a.InsertCredential([]byte("a-new-credential-hash-0123456789"), "device", fx.install["tablet"], nil)
 			}
 		}, []string{"tablet"}},
-		{"a password change", func(fx *accessFixture) func(w *WriteTx) error {
-			return func(w *WriteTx) error { return w.Account(fx.ids[0]).SetPassword("new", fx.tokens["browser"]) }
-		}, firstAccountTokens},
-		{"a password reset", func(fx *accessFixture) func(w *WriteTx) error {
-			return func(w *WriteTx) error { return w.Account(fx.ids[0]).SetPassword("new", nil) }
+		{"a password change or reset", func(fx *accessFixture) func(w *WriteTx) error {
+			return func(w *WriteTx) error { return w.Account(fx.ids[0]).SetPassword("new") }
 		}, firstAccountTokens},
 		{"removing administrator", func(fx *accessFixture) func(w *WriteTx) error {
 			return func(w *WriteTx) error { return w.Account(fx.ids[0]).SetAdmin(false) }

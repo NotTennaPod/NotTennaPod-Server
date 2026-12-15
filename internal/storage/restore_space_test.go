@@ -84,9 +84,15 @@ func (d *disk) used() int64 {
 	entries, _ := os.ReadDir(d.dir)
 	for _, e := range entries {
 		if strings.HasPrefix(e.Name(), stagedName) || strings.HasPrefix(e.Name(), restoreTempPrefix) {
-			if fi, err := e.Info(); err == nil {
-				n += fi.Size()
-			}
+			// Files only: the staged bases are a folder of them.
+			filepath.WalkDir(filepath.Join(d.dir, e.Name()), func(_ string, f os.DirEntry, err error) error {
+				if err == nil && f.Type().IsRegular() {
+					if fi, err := f.Info(); err == nil {
+						n += fi.Size()
+					}
+				}
+				return nil
+			})
 		}
 	}
 	return n

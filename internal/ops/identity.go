@@ -3,6 +3,7 @@ package ops
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"sort"
 
@@ -192,6 +193,9 @@ func (v *idView) mergeEpisodes(m *storage.PodcastMerge) map[string]string {
 	out := map[string]string{}
 	v.pmEps[m.Node] = out
 	raw, err := v.acct.DecisionBytes(m.Node)
+	if err == nil && raw == nil {
+		err = fmt.Errorf("ops: the podcast merge %s: %w", m.Node, storage.ErrCompacted) // kept whole for life (PROTOCOL §17.3)
+	}
 	if err != nil {
 		v.fail(err)
 		return out
@@ -814,8 +818,12 @@ func (a aliasPrec) less(b aliasPrec) bool {
 }
 
 func aliasPrecOf(acct *storage.AccountTx, node, src string) (aliasPrec, error) {
-	if raw, err := acct.DecisionBytes(node); err == nil {
-		v, err := contract.DecodeJSON(raw)
+	if row, err := acct.ArchivedDecision(node); err == nil {
+		if row.Decision == nil {
+			// Compacted: its rank columns, which compaction checked equal the body's.
+			return aliasPrec{class: 0, epoch: row.Epoch, seq: row.Seq, id: node, src: src}, nil
+		}
+		v, err := contract.DecodeJSON(row.Decision)
 		if err != nil {
 			return aliasPrec{}, err
 		}

@@ -48,7 +48,7 @@ if args[0] == "list" and "select" in config:
     sys.exit(0)
 
 def levels(flag):
-    return args[args.index(flag) + 1].split("/") if config.get("go_filters") and flag in args else None
+    return args[args.index(flag) + 1].split("/") if ("select" not in config or config.get("go_filters")) and flag in args else None
 
 def runs(name):
     """go test's -run and -skip, level by level, as Go applies them."""
@@ -57,21 +57,24 @@ def runs(name):
         return False
     return not (skip and len(parts) >= len(skip) and all(re.search(e, p) for e, p in zip(skip, parts)))
 
+def meet():
+    # Wait up to five seconds for the other invocations to start.
+    import time
+    mine = root / f".work/meet-{os.getpid()}"
+    mine.write_text("")
+    deadline = time.monotonic() + 5
+    while len(list((root / ".work").glob("meet-*"))) < config["meet"]:
+        if time.monotonic() > deadline:
+            print("ran alone", file=sys.stderr)
+            sys.exit(4)
+        time.sleep(0.01)
+
 if "select" in config:
     (root / ".work/fake-args.json").write_text(json.dumps(args))
     with (root / ".work/fake-selects.jsonl").open("a") as log:
         log.write(json.dumps(args) + "\n")
     if config.get("meet"):
-        # Invocations of one selection meet: each waits (5 s at most) for another to start.
-        import time
-        mine = root / f".work/meet-{os.getpid()}"
-        mine.write_text("")
-        deadline = time.monotonic() + 5
-        while len(list((root / ".work").glob("meet-*"))) < 2:
-            if time.monotonic() > deadline:
-                print("ran alone", file=sys.stderr)
-                sys.exit(4)
-            time.sleep(0.01)
+        meet()
     skip = args[args.index("-skip") + 1] if "-skip" in args and not config.get("go_filters") else None
     print(json.dumps({"ImportPath": "example", "Action": "build-output", "Output": "# example\n"}), flush=True)
     failed = False
@@ -105,7 +108,7 @@ def skipped(name):
 def body(name, skip=None):
     if skipped(name):
         return
-    if failure == "omit" and "/" in name:
+    if failure == "omit" and "_generated_" in name:
         return
     emit("run", name)
     if failure == "missing-terminal":
@@ -154,17 +157,28 @@ if "./internal/ops" not in args:
         body("TestRaceOnly")
         emit("pass")
     sys.exit(0)
+if config.get("meet"):
+    meet()
 if failure == "invalid-json":
     print("not JSON")
     sys.exit(0)
 if failure != "no-tests":
     for top in config["tops"]:
-        if skipped(top):
+        if failure == "omit-top" and top == "TestPlain":
             continue
-        if top == "TestRuleVectors":
+        if failure == "skip-ignored" and top == "TestPlain":
+            body(top)
+            continue
+        if skipped(top) or ("-run" in args and not runs(top)):
+            continue
+        if top in ("TestRuleVectors", "TestRefoldDirtyEqualsRefoldAll", "TestRebuildFromBaseEqualsFullRebuild", "TestCompactionRuleVectorsEquivalent"):
             emit("run", top)
-            for case in config["cases"]:
-                body(top + "/" + case)
+            cases = list(config["cases"])
+            if top == "TestRefoldDirtyEqualsRefoldAll":
+                cases += ["random_restore", "a_dirty_set_that_misses_a_scope"]
+            for case in cases:
+                if runs(top + "/" + case):
+                    body(top + "/" + case)
             if failure == "renamed":
                 body(top + "/" + config["cases"][0] + "#01")
             emit("pass", top)
@@ -178,6 +192,113 @@ if failure != "no-tests":
 emit("fail" if failure == "failure-receipt" else "pass")
 sys.exit(3 if failure == "nonzero" else 0)
 '''
+
+
+class ReleaseTests(unittest.TestCase):
+    def test_docs_and_docker_are_not_go_changes(self):
+        for path in ("docs/PROTOCOL.md", "docs/CONTRACT.md", "Dockerfile", ".dockerignore", "docker/root/init"):
+            with self.subTest(path=path):
+                plan = check_ops.scope([path])
+                self.assertFalse(plan.everything or plan.core or plan.sequences or plan.packages)
+                self.assertEqual(plan.deep, set() if path.startswith("docs/") else {"docker"})
+        plan = check_ops.scope(["Dockerfile", "internal/api/read.go"])
+        self.assertEqual(plan.packages, {"internal/api"})
+        self.assertIn("docker", plan.deep)
+        self.assertIn("docker", check_ops.scope(["unknown", "Dockerfile"]).deep)
+
+    def test_release_includes_production_and_test_importers(self):
+        for path, expected in [
+            ("internal/auth/password.go", {"internal/storage", "internal/api", "cmd/nottennapod-server"}),
+            ("internal/keys/bundle.go", {"internal/storage", "internal/export", "internal/protocol"}),
+            ("internal/storage/store.go", {"internal/feed", "internal/export/scale", "internal/ops", "internal/refresh"}),
+            ("internal/version/version.go", {"internal/api", "cmd/nottennapod-server"}),
+        ]:
+            with self.subTest(path=path):
+                plan = check_ops.scope([path], release=True)
+                self.assertLessEqual(expected, plan.packages)
+                self.assertNotIn("internal/keys", plan.packages - {path.rsplit("/", 1)[0]})
+        plan = check_ops.scope(["internal/compactenc/encode.go"], release=True)
+        self.assertLessEqual({"random-contract", "ops-default", "loads", "scale-disk", "scale-ram", "budgets"}, plan.deep)
+        self.assertEqual(check_ops.scope(["internal/auth/password.go"]).packages, {"internal/auth"})
+
+    def test_scopes_are_shared_and_unmapped_changes_widen(self):
+        for path in ["internal/protocol/snapshot.go", "internal/ops/replay_base_test.go",
+                     "internal/storage/migrations/new.sql", "internal/export/jobs.go", "internal/importer/job.go"]:
+            with self.subTest(path=path):
+                plan = check_ops.scope([path])
+                self.assertTrue(plan.core)
+                self.assertIn("/".join(path.split("/")[:2]), plan.packages)
+        plan = check_ops.scope(["internal/views/cache.go", "internal/media/reader.go"])
+        self.assertFalse(plan.core)
+        self.assertTrue(plan.sequences)
+        self.assertLessEqual({"budgets", "scale-disk", "scale-ram"}, plan.deep)
+        self.assertNotIn("export-timing", plan.deep)
+        self.assertFalse(plan.all_bases)
+        for path in ["internal/storage/base.go", "internal/ops/compaction.go", "internal/ops/replay_base_test.go"]:
+            self.assertTrue(check_ops.scope([path]).all_bases)
+        for path in ["internal/api/export.go", "internal/protocol/push.go", "internal/storage/storage.go"]:
+            self.assertIn("export-timing", check_ops.scope([path]).deep)
+        self.assertNotIn("export-timing", check_ops.scope(["internal/storage/backupgz.go"]).deep)
+        self.assertIn("export-timing", check_ops.scope(["internal/storage/tx.go"]).deep)
+        self.assertIn("internal/ops", check_ops.scope(["internal/rebuildtest/rebuildtest.go"]).packages)
+        self.assertFalse(check_ops.scope(["docs/TESTING.md"]).packages)
+        self.assertTrue(check_ops.scope(["docs/TESTING.md", "unknown/input"]).everything)
+        self.assertTrue(check_ops.scope(["internal/newpackage/x.go"]).everything)
+
+    def test_changed_paths_include_deletion_and_new_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def git(*args):
+                subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, env=dict(os.environ, TZ="UTC"))
+            git("init")
+            (root/"old").touch()
+            git("add", "old")
+            git("-c", "user.name=No", "-c", "user.email=No@ty.com", "commit", "-m", "base")
+            (root/"old").rename(root/"new")
+            git("add", "-A")
+            (root/"also new").touch()
+            self.assertCountEqual(check_ops.changed_paths("HEAD", root), ["old", "new", "also new"])
+            with self.assertRaises(check_ops.CheckFailure):
+                check_ops.changed_paths("no-such-ref", root)
+
+    def test_release_finishes_independent_groups_once_and_runs_timing_last(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "scripts").symlink_to(Path(__file__).resolve().parent)
+            (root / "Dockerfile").touch()
+            runner = root / "run.py"
+            runner.write_text("""
+import json, os, pathlib, sys, time
+group = sys.argv[1].removeprefix('server-')
+with open('calls', 'a') as f:
+    print(json.dumps([group, '--quiet' in sys.argv, os.environ['CONTRACT_SEED'], os.environ['GOMAXPROCS']]), file=f)
+if group in ('build', 'format'):
+    pathlib.Path(group).touch()
+    until = time.monotonic()+5
+    while not all(pathlib.Path(n).exists() for n in ('build', 'format')):
+        if time.monotonic() > until:
+            sys.exit(3)
+        time.sleep(.01)
+if group in ('race', 'budgets'):
+    sys.exit(1)
+""")
+            makefile = Path(__file__).resolve().parents[1] / "Makefile"
+            result = subprocess.run(["make", "-f", str(makefile), "full"], cwd=root, text=True,
+                                    env=dict(os.environ, NTP_RUNNER=str(runner), GOMAXPROCS="5"),
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            calls = [json.loads(line) for line in (root / "calls").read_text().splitlines()]
+            names = [g for g, *_ in calls]
+            self.assertEqual(len(names), len(set(names)), result.stdout)
+            self.assertLessEqual({"build", "format", "race", "scale-ram", "scale-disk", "budgets"}, set(names))
+            self.assertTrue({"ops-race", "other-race"}.isdisjoint(names))
+            self.assertEqual([g for g, quiet, *_ in calls if quiet], ["recovery-timing", "export-timing"])
+            self.assertEqual(names[-1], "export-timing")
+            self.assertEqual(calls[-1][3], "5", "the two builds and pushes need the configured parallelism")
+            self.assertEqual(len({seed for _, _, seed, _ in calls}), 1)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertNotIn("exit 3", result.stdout)
+            self.assertIn("race", result.stdout)
+            self.assertIn("budgets", result.stdout)
 
 
 class RunnerTests(unittest.TestCase):
@@ -196,10 +317,16 @@ class RunnerTests(unittest.TestCase):
                      "TestUnsubscribeManyEpisodeScopes", "TestHistoryClearAndResetLoad",
                      "TestLongOfflineSessionUpload", "TestRebuildLoad", "TestRotationPerformance",
                      "TestSortedAddWithLongQueueHistory", "TestConcentratedHistoryIsStaged", "TestQueueEditWorkBudget",
-                     "TestPushCostFollowsWhatItCarries", "TestRecoveryCostFollowsWhatWasLost",
-                     "TestObservingAMergedAwayPodcastCostsWhatItCarries"],
+                     "TestPushCostFollowsWhatItCarries", "TestRecoveryHoldsTheWriterWithinItsBudget",
+                     "TestObservingAMergedAwayPodcastCostsWhatItCarries", "TestPullCostFollowsWhatItCarries", "TestBaseAdvanceCost",
+                     "TestRestoreDerivationBudget100k", "TestBackupPairRestore100k", "TestStateSnapshotAtScale",
+                     "TestRecoveryDrill", "TestReplaceFence100k"],
             "cases": [],
             "race_skips": {
+                "TestBackupPairRestore100k": "load test (make check runs it without the race detector)",
+                "TestStateSnapshotAtScale": "load test (make check runs it without the race detector)",
+                "TestRecoveryDrill": "load test (make check runs it without the race detector)",
+                "TestReplaceFence100k": "load test (make check runs it without the race detector)",
                 "TestUnsubscribeManyEpisodeScopes": "load test (make check runs it without the race detector)",
                 "TestHistoryClearAndResetLoad": "load test (make check runs it without the race detector)",
                 "TestLongOfflineSessionUpload": "load test (make check runs it without the race detector)",
@@ -209,12 +336,15 @@ class RunnerTests(unittest.TestCase):
                 "TestConcentratedHistoryIsStaged": "load test",
                 "TestQueueEditWorkBudget": "load test (make check runs it without the race detector)",
                 "TestPushCostFollowsWhatItCarries": "load test (make check runs it without the race detector)",
-                "TestRecoveryCostFollowsWhatWasLost": "load test (make check runs it without the race detector)",
+                "TestRecoveryHoldsTheWriterWithinItsBudget": "load test (make check runs it without the race detector)",
                 "TestObservingAMergedAwayPodcastCostsWhatItCarries": "load test (make check runs it without the race detector)",
+                "TestPullCostFollowsWhatItCarries": "load test (make check runs it without the race detector)",
+                "TestBaseAdvanceCost": "load test (make check runs it without the race detector)",
+                "TestRestoreDerivationBudget100k": "load test (make check runs it without the race detector)",
             },
         }
         # The fixed cases TestRuleVectors finds itself; generated ones are added below.
-        self.config["cases"] = ["rules_shared_0", "rules_server_0"]
+        self.config["cases"] = [f"rules_shared_{i}" for i in range(12)] + ["rules_server_0"]
 
     def add_input(self, relative, count):
         """A generated rule file, whose cases TestRuleVectors runs."""
@@ -224,11 +354,11 @@ class RunnerTests(unittest.TestCase):
         self.config["cases"].extend(f"{path.stem}_{i}" for i in range(count))
 
     def runner(self, mode="ops", env=None, go_args=(), tests=(), packages=(), timeout=None,
-               race=False, race_skips=(), race_full_only=(), short=()):
+               race=False, race_separate=(), short=()):
         (self.root / ".work/fake-config.json").write_text(json.dumps(self.config))
         return check_ops.Runner(self.root, mode, self.go, env={} if env is None else env,
                                 go_args=go_args, tests=tests, packages=packages, timeout=timeout,
-                                race=race, race_skips=race_skips, race_full_only=race_full_only, short=short)
+                                race=race, race_separate=race_separate, short=short)
 
     def declare(self, relative, *names):
         path = self.root / relative
@@ -256,21 +386,39 @@ class RunnerTests(unittest.TestCase):
             runner.run()
         return dict(json.loads((runner.output / "coverage.json").read_text()), output=str(runner.output))
 
-    def test_ops_runs_every_compiled_test_once_in_one_invocation(self):
-        self.config["tops"].extend(["TestFreshMethod", "ExampleFresh", "FuzzFresh"])
+    def test_ops_runs_every_compiled_test_and_each_rule_case_once(self):
+        slow = {"TestDerivationPublishesUnderSteadyPushes", "TestAcceptanceDataFolderMovedIsNoRestore",
+                "TestFirstCompactionScale", "TestAcceptanceRestoreOfTheOldestDaily", "TestAcceptanceRestoreAfterARestore"}
+        self.config["tops"].extend([*slow, "TestFreshMethod", "ExampleFresh", "FuzzFresh"])
+        self.config["meet"] = 5
         manifest = self.run_quietly(self.runner(race=True))
         self.assertEqual(manifest["status"], "pass")
-        [run] = [r for r in manifest["invocations"] if r["label"] == "ops"]
-        self.assertEqual(run["command"][-1], "./internal/ops")
-        self.assertIn("-race", run["command"])
-        self.assertNotIn("-run", run["command"])
-        self.assertEqual(run["coverage"]["tops"], sorted(self.config["tops"]))
-        # Under race the eleven loads skip with their reason, and the opt-in measurement.
-        self.assertEqual(len(run["coverage"]["skips"]), 12)
+        runs = [r for r in manifest["invocations"] if "coverage" in r]
+        self.assertEqual(len(runs), 5)
+        for run in runs:
+            self.assertEqual(run["command"][-1], "./internal/ops")
+            self.assertIn("-race", run["command"])
+            self.assertEqual(len(slow.intersection(run["coverage"]["tops"])), 1)
+        self.assertCountEqual([n for r in runs for n in r["coverage"]["tops"]], self.config["tops"])
+        self.assertCountEqual([n.split("/")[1] for r in runs for n in r["coverage"]["terminal_tests"]
+                               if n.startswith("TestRuleVectors/")], self.config["cases"])
+        # Under race the loads skip with their reason, and the opt-in measurement.
+        self.assertEqual(sum(len(r["coverage"]["skips"]) for r in runs), 19)
+        del self.config["meet"]
         manifest = self.run_quietly(self.runner())
         [run] = [r for r in manifest["invocations"] if r["label"] == "ops"]
+        cases = [n.split("/")[1] for r in manifest["invocations"] if "coverage" in r
+                 for n in r["coverage"]["terminal_tests"] if n.startswith("TestRuleVectors/")]
+        self.assertCountEqual(cases, self.config["cases"])
         self.assertNotIn("-race", run["command"])
         self.assertEqual([s["test"] for s in run["coverage"]["skips"]], ["TestQueueReplayMeasure"])
+
+    def test_a_missing_or_extra_result_in_a_race_shard_fails_the_run(self):
+        for failure in ("omit-top", "extra", "duplicate", "unexpected-skip", "nonzero"):
+            with self.subTest(failure=failure):
+                self.config["failure"] = failure
+                with self.assertRaises(check_ops.CheckFailure):
+                    self.run_quietly(self.runner(race=True))
 
     def test_receipt_and_invocation_failures_fail_command_and_retain_manifest(self):
         # Independent synthetic event corruption verifies the checks, not a second
@@ -290,31 +438,77 @@ class RunnerTests(unittest.TestCase):
                     self.assertTrue((runner.output / invocation["stdout"]).is_file())
                     self.assertTrue((runner.output / invocation["stderr"]).is_file())
 
-    def test_no_mode_limits_its_run_time(self):
-        # Every go test runs with -timeout 0, and no invocation has a deadline.
+    def test_each_test_binary_gets_the_time_limit(self):
         for mode, race in (("ops", True), ("ops", False), ("other-race", False)):
             with self.subTest(mode=mode, race=race):
-                manifest = self.run_quietly(self.runner(mode, race=race))
-                self.assertNotIn("deadline_seconds", manifest)
+                manifest = self.run_quietly(self.runner(mode, race=race, timeout="15m"))
                 tests = [r["command"] for r in manifest["invocations"] if "test" in r["command"]]
                 self.assertTrue(tests)
                 for command in tests:
-                    self.assertEqual(command[command.index("-timeout") + 1], "0")
+                    self.assertEqual(command[command.index("-timeout") + 1], "15m")
                     self.assertIn("-count=1", command)
-                for invocation in manifest["invocations"]:
-                    self.assertNotIn("timed_out", invocation)
+
+    def test_refold_descriptions_and_each_rule_case_report_once(self):
+        self.config['tops'].extend([check_ops.REBUILD, "TestRefoldDirtyEqualsRefoldAll"])
+        env = {"NTP_REBUILD_ALL_BASES": "0"}
+        manifest = self.run_quietly(self.runner(env=env))
+        rules = [r for r in manifest["invocations"] if r["label"].startswith("rules-")]
+        for name in [check_ops.REBUILD, "TestRuleVectors", "TestRefoldDirtyEqualsRefoldAll"]:
+            cases = [n.split("/")[1] for r in rules for n in r["coverage"]["terminal_tests"] if n.startswith(name + "/")]
+            expected = list(self.config["cases"])
+            if name == "TestRefoldDirtyEqualsRefoldAll":
+                expected.extend(["random_restore", "a_dirty_set_that_misses_a_scope"])
+            self.assertCountEqual(cases, expected)
+            for row in rules:
+                if name in row["coverage"]["tops"]:
+                    self.assertEqual("-short" in row["command"], name == check_ops.REBUILD)
+        manifest = self.run_quietly(self.runner(env={"NTP_REBUILD_ALL_BASES": "1"}))
+        self.assertFalse(any("-short" in r["command"] for r in manifest["invocations"]))
+
+    def test_compaction_change_runs_every_base_without_enlarging_other_checks(self):
+        self.config["tops"].append(check_ops.REBUILD)
+        runner = self.runner("change-packages", env={"NTP_REBUILD_ALL_BASES": "1"}, short=["internal/ops"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            runner.rule_shards({check_ops.REBUILD, check_ops.RULE_PARENT})
+        for row in runner.manifest["invocations"]:
+            self.assertEqual("-short" in row["command"], check_ops.REBUILD not in row["coverage"]["tops"])
+
+    def test_change_deduplicates_core_and_touched_tests(self):
+        specs, a, b, c = self.core_tree()
+        self.config["go_filters"] = True
+        manifest = self.run_quietly(self.runner("change-packages", packages=["./internal/a", "./internal/c"],
+                                                tests=specs, timeout="10m"))
+        ran = self.ran(manifest, "changed") + self.ran(manifest, "core-tests")
+        self.assertEqual(len(set(ran)), len(ran))
+        self.assertIn((b, "TestB"), ran)
+        self.assertIn((a, "TestOther"), ran)
+        self.assertIn((a, "TestOne"), ran)
 
     def test_nonrace_ops_runs_the_loads_at_their_defaults(self):
         manifest = self.run_quietly(self.runner())
-        [run] = [r for r in manifest["invocations"] if r["label"] == "ops"]
-        passed = {n for n, a in run["coverage"]["terminal_tests"].items() if a == "pass"}
-        self.assertLessEqual(set(self.config["race_skips"]), passed)
-        self.assertNotIn("-short", run["command"])
+        loads = [r for r in manifest["invocations"] if r["label"].startswith("loads-")]
+        self.assertEqual(len(loads), 2)
+        self.assertCountEqual([n for r in loads for n in r["coverage"]["tops"]], self.config["race_skips"].keys())
+        for run in loads:
+            self.assertEqual(run["env"]["TMPDIR"], "")
+            self.assertNotIn("-short", run["command"])
         for variable in ("NTP_LISTEN_LOAD", "NTP_REBUILD_LOAD", "NTP_REBUILD_EPISODES", "NTP_REBUILD_STAGING", "NTP_IDENTITY_PERF",
                          "NTP_QUEUE_BUDGET_MAX"):
             with self.subTest(variable=variable):
                 with self.assertRaisesRegex(check_ops.CheckFailure, "reject environment overrides"):
                     self.run_quietly(self.runner(env={variable: "1"}))
+
+    def test_release_measures_recovery_alone_and_runs_every_load_once(self):
+        seen = []
+        for part in ("loads", "recovery-timing"):
+            runner = self.runner()
+            runner.part = part
+            manifest = self.run_quietly(runner)
+            tests = [name for r in manifest["invocations"] if "coverage" in r for name in r["coverage"]["tops"]]
+            if part == "recovery-timing":
+                self.assertEqual(tests, ["TestRecoveryHoldsTheWriterWithinItsBudget"])
+            seen.extend(tests)
+        self.assertCountEqual(seen, self.config["race_skips"])
 
     def test_every_generated_rule_case_must_report(self):
         self.add_input(".work/generated/rules_random_generated.json", 2)
@@ -338,35 +532,62 @@ class RunnerTests(unittest.TestCase):
         with self.assertRaisesRegex(check_ops.CheckFailure, "lacks a classified test"):
             self.run_quietly(self.runner(race=True))
 
-    def test_tests_named_to_run_without_race_are_left_out_of_the_race_runs_only(self):
-        self.declare("internal/ops/plain_test.go", "TestPlain", "TestRuleVectors")
-        self.declare("internal/storage/single_test.go", "TestStorageSingleGoroutine")
-        skips = ["internal/ops:TestPlain", "internal/ops:TestRuleVectors", "internal/storage:TestStorageSingleGoroutine"]
-        manifest = self.run_quietly(self.runner(race=True, race_skips=skips))
-        [run] = [r for r in manifest["invocations"] if r["label"] == "ops"]
-        self.assertEqual(run["command"][run["command"].index("-skip") + 1], "^(?:TestPlain|TestRuleVectors)$")
-        self.assertNotIn("TestPlain", run["coverage"]["tops"])
-        self.assertNotIn("TestRuleVectors", run["coverage"]["tops"])
-        self.assertEqual(manifest["race_skipped"], {"internal/ops": ["TestPlain", "TestRuleVectors"],
-                                                    "internal/storage": ["TestStorageSingleGoroutine"]})
-        manifest = self.run_quietly(self.runner("other-race", race_skips=skips))
-        command = manifest["invocations"][-1]["command"]
-        self.assertEqual(command[command.index("-skip") + 1], "^(?:TestStorageSingleGoroutine)$")
-        # A run that does not leave them out fails.
-        self.config["failure"] = "skip-ignored"
-        for mode, race in (("other-race", False), ("ops", True)):
-            with self.subTest(mode=mode):
-                with self.assertRaisesRegex(check_ops.CheckFailure, "ran under it|coverage mismatch"):
-                    self.run_quietly(self.runner(mode, race=race, race_skips=skips))
-        del self.config["failure"]
-        # Only a race run takes them; a name must be declared, and only in its directory.
-        with self.assertRaisesRegex(check_ops.CheckFailure, "only valid for other-race and ops --race"):
-            self.run_quietly(self.runner(race_skips=skips))
-        with self.assertRaisesRegex(check_ops.CheckFailure, "declares no test TestGone"):
-            self.run_quietly(self.runner(race=True, race_skips=["internal/ops:TestGone"]))
-        self.declare("internal/views/twin_test.go", "TestPlain")
-        with self.assertRaisesRegex(check_ops.CheckFailure, "TestPlain is declared outside internal/ops too"):
-            self.run_quietly(self.runner(race=True, race_skips=skips))
+    def test_change_keeps_the_queue_history_and_release_also_races_it(self):
+        history = "TestIncrementalPublicationEqualsFull"
+        self.config["tops"] += [history, "TestNewWriter", "TestCompactionRuleVectorsEquivalent",
+                                "TestRefoldDirtyEqualsRefoldAll", "TestRebuildFromBaseEqualsFullRebuild"]
+        (self.root/"scripts").mkdir()
+        (self.root/"scripts/race-tests.txt").write_text(f"internal/ops:\n{history}\nTestNewWriter\n")
+        for part, expected in [("change", ["TestNewWriter"]), (None, ["TestNewWriter", history])]:
+            runner = self.runner("race", packages=["./internal/ops"])
+            runner.part = part
+            receipt = self.run_quietly(runner)
+            self.assertCountEqual([test for r in receipt["invocations"] for _, test in self.ran(receipt, r["label"])],
+                                  expected)
+
+        ordinary = self.run_quietly(self.runner("change-packages", packages=["./internal/ops"],
+                                               timeout="10m", short=["internal/ops"]))
+        names = [test for r in ordinary["invocations"] if r["stdout"].endswith(".jsonl")
+                 for _, test in self.ran(ordinary, r["label"])]
+        for name in (history, "TestNewWriter", "TestPlain"):
+            self.assertEqual(names.count(name), 1)
+
+    def test_race_list_is_scoped_and_every_selected_test_must_pass(self):
+        (self.root/"scripts").mkdir()
+        (self.root/"scripts/race-tests.txt").write_text("internal/a:\nTestConcurrent\ninternal/b:\nTestConcurrent\n")
+        self.config.update(go_filters=True, select=[
+            {"package": "example/internal/a", "tests": {"TestConcurrent": "pass", "TestSerial": "pass"}},
+            {"package": "example/internal/b", "tests": {"TestConcurrent": "fail"}}])
+        manifest = self.run_quietly(self.runner("race", packages=["./internal/a"]))
+        self.assertEqual(self.ran(manifest, "internal-a-0"), [("example/internal/a", "TestConcurrent")])
+        self.assertIn("-race", manifest["invocations"][0]["command"])
+        for outcome in ["fail", "skip", None]:
+            if outcome:
+                self.config["select"][0]["tests"]["TestConcurrent"] = outcome
+            else:
+                self.config["select"][0]["tests"].pop("TestConcurrent")
+            with self.assertRaises(check_ops.CheckFailure):
+                self.run_quietly(self.runner("race", packages=["./internal/a"]))
+
+    def test_failure_names_the_leaf_and_replays_only_its_seed(self):
+        cases = {"TestSequence": "pass", "TestSequence/seed_123": "fail", "TestSequence/seed_1234": "pass"}
+        self.config.update(go_filters=True, select=[{"package": "example/internal/a", "tests": cases}])
+        failed = self.runner("select", env={"NTP_EXTRA_SEED": "123"},
+                             go_args=["-timeout", "1m", "-race", "-short", "./internal/a"])
+        with self.assertRaises(check_ops.CheckFailure):
+            self.run_quietly(failed)
+        test = "internal/a:TestSequence/seed_123"
+        saved = json.loads((failed.output / "coverage.json").read_text())
+        self.assertEqual(saved["invocations"][-1]["failed"], [test])
+        cases["TestSequence/seed_123"] = "pass"
+        cases["TestSequence/seed_1234"] = "fail"
+        retry = self.runner("rerun")
+        with contextlib.redirect_stdout(io.StringIO()):
+            retry.run(failed.output, test)
+        self.assertEqual(retry.env["NTP_EXTRA_SEED"], "123")
+        command = retry.manifest["invocations"][-1]["command"]
+        self.assertIn("-short", command)
+        self.assertIn("-race", command)
 
     def test_other_packages_exclude_ops_and_preserve_platform_skips(self):
         manifest = self.run_quietly(self.runner("other-race"))
@@ -467,56 +688,6 @@ class RunnerTests(unittest.TestCase):
         with self.assertRaisesRegex(check_ops.CheckFailure, "builds the -run selector itself"):
             self.run_quietly(self.runner("select", go_args=["-timeout", "40m", "-run", "x"], tests=specs))
 
-    def test_a_test_named_to_run_without_race_must_not_reach_a_goroutine(self):
-        def write(source, other=None):
-            for name in ("plain_test.go", "ops.go"):
-                (self.root / "internal/ops" / name).unlink(missing_ok=True)
-            (self.root / "internal/ops/plain_test.go").write_text("package ops\n\n" + source)
-            if other:
-                (self.root / "internal/ops/ops.go").write_text("package ops\n\n" + other)
-        refused = {
-            # A helper the test calls starts a goroutine.
-            "helper": ("func TestPlain(t *testing.T) { helper() }\nfunc helper() { go func() {}() }\n", None),
-            "in the test": ("func TestPlain(t *testing.T) {\n\tdone := make(chan bool)\n\tgo work(done)\n\t<-done\n}\n", None),
-            "through helpers, in the package's own code": (
-                "func TestPlain(t *testing.T) { e := env(); e.push() }\nfunc env() *E { return &E{} }\n",
-                "type E struct{}\n\nfunc (e *E) push() (struct{}, error) {\n\tgo e.apply()\n\treturn struct{}{}, nil\n}\n"),
-            "an entry point": ("func TestPlain(t *testing.T) { svc.SubmitRecoveryUpload(ctx, req) }\n", None),
-            "a parallel test": ("func TestPlain(t *testing.T) {\n\tt.Parallel()\n}\n", None),
-            # A helper reached as a function value.
-            "a helper run as a subtest": (
-                "func TestPlain(t *testing.T) { t.Run(\"helper\", helper) }\nfunc helper(t *testing.T) { go func() {}() }\n", None),
-            "a helper run as a cleanup": (
-                "func TestPlain(t *testing.T) { t.Cleanup(helper) }\nfunc helper() { go func() {}() }\n", None),
-            "a helper called through a variable": (
-                "func TestPlain(t *testing.T) { h := helper; h() }\nfunc helper() { go func() {}() }\n", None),
-            "a helper a package variable holds": (
-                "var hooks = []func(){helper}\n\nfunc TestPlain(t *testing.T) { hooks[0]() }\nfunc helper() { go func() {}() }\n", None),
-            "a hook another test sets": (
-                "var hook func()\n\nfunc TestSetter(t *testing.T) { hook = helper }\nfunc TestPlain(t *testing.T) { hook() }\n",
-                "func helper() { go func() {}() }\n"),
-            "a goroutine started before every test": (
-                "func init() { go func() {}() }\nfunc TestPlain(t *testing.T) {}\n", None),
-            "a call the scan cannot resolve": (
-                "import . \"example.test/other\"\n\nfunc TestPlain(t *testing.T) { Work() }\n", None),
-        }
-        for case, (source, other) in refused.items():
-            with self.subTest(case=case):
-                write(source, other)
-                with self.assertRaisesRegex(check_ops.CheckFailure, "internal/ops:TestPlain may run goroutines of its own"):
-                    check_ops.race_skipped(self.root, ["internal/ops:TestPlain"])
-                with self.assertRaisesRegex(check_ops.CheckFailure, "may run goroutines of its own"):
-                    self.run_quietly(self.runner(race=True, race_skips=["internal/ops:TestPlain"]))
-        # A goroutine the test does not reach leaves it on the list, however
-        # the test reaches its helpers.
-        write("func TestPlain(t *testing.T) { helper() }\nfunc helper() {}\nfunc TestOther(t *testing.T) { go helper() }\n")
-        self.assertEqual(check_ops.race_skipped(self.root, ["internal/ops:TestPlain"]), {"internal/ops": {"TestPlain"}})
-        write("var hooks = []func(*testing.T){helper}\n\n"
-              "func TestPlain(t *testing.T) {\n\tt.Run(\"x\", helper)\n\th := helper\n\th(t)\n"
-              "\tfor _, f := range hooks {\n\t\tf(t)\n\t}\n\tdo(func(s string) { _ = len(s) })\n}\n"
-              "func helper(t *testing.T) {}\nfunc do(f func(string)) { f(\"x\") }\nfunc TestOther(t *testing.T) { go helper(t) }\n")
-        self.assertEqual(check_ops.race_skipped(self.root, ["internal/ops:TestPlain"]), {"internal/ops": {"TestPlain"}})
-
     def test_every_test_a_file_declares_is_found_whatever_its_parameter(self):
         path = self.root / "internal/m/mixed_test.go"
         path.parent.mkdir(parents=True)
@@ -611,10 +782,10 @@ class RunnerTests(unittest.TestCase):
             with self.subTest(go_args=go_args):
                 with self.assertRaisesRegex(check_ops.CheckFailure, message):
                     self.run_quietly(self.runner("select", go_args=go_args, short=["internal/b"]))
-        with self.assertRaisesRegex(check_ops.CheckFailure, "only valid for select and core"):
+        with self.assertRaisesRegex(check_ops.CheckFailure, "only valid for select, core and medium"):
             self.run_quietly(self.runner("ops", short=["internal/a"]))
         # A selection's short and full parts run side by side: each waits for the other to start.
-        self.config["meet"] = True
+        self.config["meet"] = 2
         manifest = self.run_quietly(self.runner("select", go_args=["-timeout", "40m", "./internal/b", "./internal/c"],
                                                 short=["internal/b"]))
         self.assertEqual(manifest["status"], "pass")
@@ -634,35 +805,14 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(json.loads((self.root / ".work/fake-args.json").read_text())[-5:],
                          ["-timeout", "1m", "-run", "^TestNothing$", "./a"])
 
-    def test_a_test_whose_race_run_is_the_long_runs_alone_is_left_out_of_the_race_run(self):
-        # The API's read-model sequence starts goroutines (parallel seeds), so
-        # it cannot be a race skip; as full-only it is left out all the same.
+    def test_whole_package_race_leaves_the_api_soak_to_long(self):
         self.declare("internal/api/seq_test.go", "TestReadModelRandomCommits")
-        (self.root / "internal/api/seq_test.go").write_text(
-            "package api\n\nfunc TestReadModelRandomCommits(t *testing.T) {\n\tt.Parallel()\n}\n")
-        with self.assertRaisesRegex(check_ops.CheckFailure, "may run goroutines of its own"):
-            self.run_quietly(self.runner("other-race", race_skips=["internal/api:TestReadModelRandomCommits"]))
-        self.declare("internal/storage/single_test.go", "TestStorageSingleGoroutine")
-        manifest = self.run_quietly(self.runner("other-race", race_skips=["internal/storage:TestStorageSingleGoroutine"],
-                                                race_full_only=["internal/api:TestReadModelRandomCommits"]))
-        self.assertEqual(manifest["status"], "pass")
-        self.assertEqual([r["label"] for r in manifest["invocations"]], ["package-inventory", "other-race"])
-        command = manifest["invocations"][-1]["command"]
-        self.assertEqual(command[command.index("-skip") + 1], "^(?:TestReadModelRandomCommits|TestStorageSingleGoroutine)$")
-        self.assertEqual(manifest["race_skipped"], {"internal/api": ["TestReadModelRandomCommits"],
-                                                    "internal/storage": ["TestStorageSingleGoroutine"]})
-        # One that runs all the same fails; one must be declared, only in its directory.
+        runner = self.runner("other-race", race_separate=["internal/api:TestReadModelRandomCommits"])
+        command = self.run_quietly(runner)["invocations"][-1]["command"]
+        self.assertEqual(command[command.index("-skip") + 1], "^(?:TestReadModelRandomCommits)$")
         self.config["failure"] = "skip-ignored"
         with self.assertRaisesRegex(check_ops.CheckFailure, "ran under it"):
-            self.run_quietly(self.runner("other-race", race_full_only=["internal/api:TestReadModelRandomCommits"]))
-        del self.config["failure"]
-        with self.assertRaisesRegex(check_ops.CheckFailure, "declares no test TestGone"):
-            self.run_quietly(self.runner("other-race", race_full_only=["internal/api:TestGone"]))
-        self.declare("internal/views/twin_test.go", "TestReadModelRandomCommits")
-        with self.assertRaisesRegex(check_ops.CheckFailure, "declared outside internal/api too"):
-            self.run_quietly(self.runner("other-race", race_full_only=["internal/api:TestReadModelRandomCommits"]))
-        with self.assertRaisesRegex(check_ops.CheckFailure, "only valid for other-race and ops --race"):
-            self.run_quietly(self.runner("select", go_args=["-timeout", "1m", "./a"], race_full_only=["internal/api:TestGone"]))
+            self.run_quietly(self.runner("other-race", race_separate=["internal/api:TestReadModelRandomCommits"]))
 
     def test_cli_returns_nonzero_for_missing_case_receipt(self):
         self.add_input(".work/generated/rules_random_generated.json", 2)
@@ -686,8 +836,41 @@ REAL_GO_ENV = {"GOTOOLCHAIN": "local", "GOENV": "off", "GOFLAGS": "", "GOWORK": 
 
 
 class RealGoCoreTests(unittest.TestCase):
-    """make core's runner on a small module with the real Go command (GO, or
-    go on PATH): what the test bodies did decides."""
+    """Exercise the runner on small modules with real Go test binaries."""
+
+    def test_runtime_guard_finds_a_finished_worker_through_an_import_and_cleanup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            module = check_ops.OPS.removesuffix("/internal/ops")
+            (root/"go.mod").write_text(f"module {module}\n\ngo 1.26\n")
+            (root/"cmd").mkdir()
+            (root/"internal/helper").mkdir(parents=True)
+            shutil.copytree(Path(check_ops.__file__).parent/"raceguard", root/"scripts/raceguard")
+            (root/"internal/helper/work.go").write_text("""package helper
+func Start() {
+    done := make(chan bool)
+    go func(){ done <- true }()
+    <-done
+}
+""")
+            (root/"internal/sample_test.go").write_text(f"""package sample
+import ("testing"; "{module}/internal/helper"; "sync")
+func TestCleanup(t *testing.T) {{ t.Cleanup(helper.Start) }}
+func TestJoined(t *testing.T) {{ var wg sync.WaitGroup; wg.Go(func(){{}}); wg.Wait() }}
+func TestParallel(t *testing.T) {{ t.Parallel() }}
+func TestSerial(t *testing.T) {{ if false {{ helper.Start() }} }}
+func Testlower() {{}}
+""")
+            listing = root/"scripts/race-tests.txt"
+            listing.write_text("internal:\nTestJoined\n")
+            run = check_ops.Runner(root, "select", go_args=["-timeout", "30s", "./internal"])
+            with self.assertRaises(check_ops.CheckFailure), contextlib.redirect_stdout(io.StringIO()):
+                run.run()
+            self.assertCountEqual(run.manifest["invocations"][-1]["failed"],
+                                  ["internal:TestCleanup", "internal:TestParallel"])
+            listing.write_text("internal:\nTestCleanup\nTestParallel\nTestJoined\n")
+            with contextlib.redirect_stdout(io.StringIO()):
+                check_ops.Runner(root, "select", go_args=["-timeout", "30s", "./internal"]).run()
 
     def setUp(self):
         self.go = os.environ.get("GO") or shutil.which("go")

@@ -120,15 +120,19 @@ func newRestoreFixture(t *testing.T) *restoreFixture {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// Alice's library has a replay base: the backup folder holds it, and it
+	// changes after the backup (its Last mark tells the two apart).
+	putTestBase(t, s, alice, 1)
 	info, err := s.Backup(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	fx.backup = info.Path
 	// After the backup.
+	putTestBase(t, s, alice, 9)
 	bobInstall := tokenInstall(t, s, fx.tokens["bob"])
 	for _, step := range []func(w *WriteTx) error{
-		func(w *WriteTx) error { return w.Account(alice).SetPassword("hash-alice-reset", nil) },
+		func(w *WriteTx) error { return w.Account(alice).SetPassword("hash-alice-reset") },
 		func(w *WriteTx) error { return w.Account(fx.ids["bob"]).RevokeInstallation(bobInstall) },
 		func(w *WriteTx) error { return w.DeleteAccount(fx.ids["carol"]) },
 		func(w *WriteTx) error { return w.Account(fx.ids["bob"]).Rename("carol", "carol") },
@@ -165,20 +169,22 @@ func tokenInstall(t *testing.T, s *Store, hash []byte) string {
 	return install
 }
 
-// newRestoreFixtureIn is the fixture with its backup in the given format.
+// newRestoreFixtureIn is the fixture with its backup as a single file in
+// the given format (a backup from before protocol 2), or, for format 0, the
+// server's own backup folder.
 func newRestoreFixtureIn(t *testing.T, format int) *restoreFixture {
 	t.Helper()
 	fx := newRestoreFixture(t)
-	if format == 1 {
-		fx.backup = asFormat(t, fx.backup, fx.dir, 1)
+	if format != 0 {
+		fx.backup = asFormat(t, fx.backup, fx.dir, format)
 	}
 	return fx
 }
 
-// format is the fixture's backup's format.
+// format is the fixture's backup's (main file's) format.
 func (fx *restoreFixture) format(t *testing.T) int {
 	t.Helper()
-	data, err := os.ReadFile(fx.backup)
+	data, err := os.ReadFile(BackupMainFile(fx.backup))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,6 +201,9 @@ func (fx *restoreFixture) clone(t *testing.T) *restoreFixture {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
+		if e.IsDir() && e.Name() == basesDir {
+			copyTree(t, filepath.Join(fx.dir, basesDir), filepath.Join(c.dir, basesDir))
+		}
 		if !e.Type().IsRegular() {
 			continue
 		}
@@ -206,10 +215,28 @@ func (fx *restoreFixture) clone(t *testing.T) *restoreFixture {
 			t.Fatal(err)
 		}
 	}
-	data, _ := os.ReadFile(fx.backup)
-	c.backup = filepath.Join(t.TempDir(), filepath.Base(fx.backup))
-	os.WriteFile(c.backup, data, 0o600)
+	c.backup = copyBackup(t, fx.backup)
 	return &c
+}
+
+// copyBackup copies a backup (a folder or a single file) into a new folder.
+func copyBackup(t *testing.T, backup string) string {
+	t.Helper()
+	to := filepath.Join(t.TempDir(), filepath.Base(backup))
+	if !IsBackupFolder(backup) {
+		data, _ := os.ReadFile(backup)
+		os.WriteFile(to, data, 0o600)
+		return to
+	}
+	if err := os.Mkdir(to, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := os.ReadDir(backup)
+	for _, e := range entries {
+		data, _ := os.ReadFile(filepath.Join(backup, e.Name()))
+		os.WriteFile(filepath.Join(to, e.Name()), data, 0o600)
+	}
+	return to
 }
 
 func (fx *restoreFixture) restore(cfg config) (*RestoreReport, error) {
@@ -256,9 +283,10 @@ func dump(t *testing.T, path string) map[string][]string {
 					v = hex.EncodeToString(b)
 				}
 				switch {
-				case table == "server_meta" && c == "value" && vals[0] == metaIncarnation,
+				case table == "server_meta" && c == "value" && (vals[0] == metaIncarnation || vals[0] == metaCredentialFloorAt),
 					table == "account_logins" && c == "credentials_changed_at",
-					table == "schema_migrations" && c == "applied_at":
+					table == "schema_migrations" && c == "applied_at",
+					table == "server_alive" && c == "end", table == "recovery_periods" && c == "opened_at":
 					v = "*"
 				}
 				parts = append(parts, c+"="+v)
@@ -305,7 +333,7 @@ func testRestoreProcedure(t *testing.T, format int) {
 	}
 	// Every account is at epoch 1 (the high-water mark of a first start with no
 	// accounts is 0): E is 2.
-	want := &RestoreReport{Backup: fx.backup, Epoch: max(before.EpochHighWater, 1) + 1, PreRestore: rep.PreRestore,
+	want := &RestoreReport{Backup: fx.backup, Epoch: max(before.EpochHighWater, 1) + 1, PreRestore: rep.PreRestore, BasesAside: basesAsideName(rep.PreRestore),
 		LoginsFrom:       "carried from the previous database where the account still exists",
 		Restored:         []string{"alice", "carol", "carol-restored", "root"},
 		NotRestored:      []string{"dave"},
@@ -325,8 +353,9 @@ func testRestoreProcedure(t *testing.T, format int) {
 	if _, hash, _, _ := loginOf(t, filepath.Join(fx.dir, rep.PreRestore), fx.ids["alice"]); hash != aliceHash {
 		t.Fatal("the pre-restore database is not the previous database")
 	}
-	// A password reset after the backup survives; credentials version + 1.
-	if name, hash, state, version := loginOf(t, live, fx.ids["alice"]); hash != "hash-alice-reset" || version != aliceVersion+1 || state != "active" || name != "alice" {
+	// A password reset after the backup survives, with its credentials
+	// version (a transition changes none, PROTOCOL §17.15).
+	if name, hash, state, version := loginOf(t, live, fx.ids["alice"]); hash != "hash-alice-reset" || version != aliceVersion || state != "active" || name != "alice" {
 		t.Fatalf("alice: %s %s %s %d", name, hash, state, version)
 	}
 	// A renamed account keeps its new name; the deleted one returns disabled.
@@ -356,13 +385,14 @@ func testRestoreProcedure(t *testing.T, format int) {
 	}
 	db := rawDB(t, fx.dir)
 	for q, n := range map[string]int{
-		`SELECT COUNT(*) FROM accounts`:                                   4,
-		`SELECT COUNT(*) FROM auth_tokens`:                                1,
-		`SELECT COUNT(*) FROM push_parts`:                                 0,
-		`SELECT COUNT(*) FROM secrets`:                                    1,
-		`SELECT COUNT(*) FROM server_meta WHERE key = 'backup'`:           0,
-		`SELECT COUNT(*) FROM receipt_keys`:                               0,
-		`SELECT COUNT(*) FROM installations WHERE revoked_at IS NOT NULL`: 0,
+		`SELECT COUNT(*) FROM accounts`:                         4,
+		`SELECT COUNT(*) FROM auth_tokens`:                      1,
+		`SELECT COUNT(*) FROM push_parts`:                       0,
+		`SELECT COUNT(*) FROM secrets`:                          1,
+		`SELECT COUNT(*) FROM server_meta WHERE key = 'backup'`: 0,
+		`SELECT COUNT(*) FROM receipt_keys`:                     0,
+		// bob's revocation after the backup is carried (PROTOCOL §17.15).
+		`SELECT COUNT(*) FROM installations WHERE revoked_at IS NOT NULL`: 1,
 	} {
 		if got := countRows(t, db, q); got != n {
 			t.Errorf("%s: %d, want %d", q, got, n)
@@ -379,8 +409,19 @@ func testRestoreProcedure(t *testing.T, format int) {
 // operation, then the procedure (or a server start) runs again: every run
 // reaches the same database, metadata and report; the high-water mark never
 // decreases and the new epoch is above every earlier one.
+// A single-file backup from before protocol 2 runs the version 1 path; a
+// version 2 file is a backup folder's main file, whose every step and
+// fault TestRestoreBothFilesAtomic runs.
 func TestRestoreResumesAfterACrashAtEveryPoint(t *testing.T) {
-	forEachFormat(t, testRestoreResumesAfterACrashAtEveryPoint)
+	testRestoreResumesAfterACrashAtEveryPoint(t, 1)
+}
+
+// RestoreBothFilesAtomic (PROTOCOL §17.15): a backup folder's main file and
+// replay base, restored with a crash at every step: every run ends with the
+// backup's pair installed (the base and the main file's record of it both
+// the backup's), the live base set aside, never a mixed set.
+func TestRestoreBothFilesAtomic(t *testing.T) {
+	testRestoreResumesAfterACrashAtEveryPoint(t, 0)
 }
 
 func testRestoreResumesAfterACrashAtEveryPoint(t *testing.T, format int) {
@@ -400,10 +441,11 @@ func testRestoreResumesAfterACrashAtEveryPoint(t *testing.T, format int) {
 		points = append(points, point{"before", "restore-" + step}, point{"after", "restore-" + step})
 	}
 	faults := []string{"staged-source-copied", "staged-copied", "staged-migrated", "staged-transitioned", "old-wal-moved", "old-moved", "staged-moved"}
-	if format == 2 {
+	if format != 1 {
 		faults = append(faults, "verify-copied", "verify-authenticated", "verify-decompressed", "staged-authenticated", "staged-decompressed",
 			"staged-source-removed")
 	}
+	faults = append(faults, "staged-bases", "bases-set-aside", "bases-installed")
 	for _, f := range faults {
 		points = append(points, point{"fault", f})
 	}
@@ -428,6 +470,7 @@ func testRestoreResumesAfterACrashAtEveryPoint(t *testing.T, format int) {
 			if _, err := c.restore(config{hooks: h}); !errors.Is(err, crash) {
 				t.Fatalf("faulted run: %v", err)
 			}
+			finished := false
 			mid := readState(t, c.dir)
 			if mid.EpochHighWater < hw {
 				t.Fatalf("high-water mark decreased: %d < %d", mid.EpochHighWater, hw)
@@ -451,10 +494,19 @@ func testRestoreResumesAfterACrashAtEveryPoint(t *testing.T, format int) {
 				if rep, err = c.restore(config{}); err != nil {
 					t.Fatal(err)
 				}
+				finished = true
+			}
+			if finished || p.kind == "after" && p.name == "restore-clear" {
+				// Before any start: the restore itself installed the pair, or
+				// no base at all, never leaving the live base to be read.
+				if got := baseLast(t, filepath.Join(c.dir, basesDir, fx.ids["alice"], aliceLog(t, c.dir, fx.ids["alice"])+".db"), fx.ids["alice"]); got == 9 {
+					t.Fatalf("the live base is still installed after the restore")
+				}
 			}
 			if rep != nil {
 				got, want := *rep, *refReport
 				got.PreRestore, want.PreRestore = "", ""
+				got.BasesAside, want.BasesAside = "", ""
 				got.Backup = filepath.Base(got.Backup)
 				want.Backup = filepath.Base(want.Backup)
 				if !reflect.DeepEqual(got, want) {
@@ -489,6 +541,7 @@ func testRestoreResumesAfterACrashAtEveryPoint(t *testing.T, format int) {
 				t.Fatalf("detected after the restore: %s", s.restoredBecause)
 			}
 			assertSettled(t, s)
+			checkRestoredBases(t, s, fx.ids["alice"], format == 0)
 		})
 	}
 }
@@ -511,15 +564,19 @@ func restoreLeftovers(t *testing.T, dir string) []string {
 func snapshotDir(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
-	entries, _ := os.ReadDir(dir)
-	for _, e := range entries {
-		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+	filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		sum := sha256.Sum256(data)
-		out[e.Name()] = hex.EncodeToString(sum[:])
-	}
+		rel, _ := filepath.Rel(dir, path)
+		out[rel] = hex.EncodeToString(sum[:])
+		return nil
+	})
 	return out
 }
 
@@ -529,7 +586,7 @@ func snapshotDir(t *testing.T, dir string) map[string]string {
 func (fx *restoreFixture) resigned(t *testing.T, change func(path string)) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "tampered.db")
-	if err := os.WriteFile(path, rawDatabaseOf(t, fx.backup), 0o600); err != nil {
+	if err := os.WriteFile(path, withoutBases(t, rawDatabaseOf(t, fx.backup)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	change(path)

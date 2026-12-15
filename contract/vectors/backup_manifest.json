@@ -1,0 +1,418 @@
+{
+ "cases": [
+  {
+   "key": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+   "manifest": {
+    "created_at": 1760000100000,
+    "format": "nottennapod-backup-manifest",
+    "key_id": "k1",
+    "kind": "daily",
+    "libraries": [
+     {
+      "account_id": "0a0b0c0d-0e0f-4011-8213-141516171819",
+      "base": null,
+      "base_position": null,
+      "epoch": 1,
+      "head_digest": "44e589e66763e00880de7e27c5c5da4731cd608eb16e657b511d69a6f72f1727",
+      "head_seq": 120,
+      "log_id": "6c000000-0000-4000-8000-000000000002",
+      "settled": false
+     },
+     {
+      "account_id": "11111111-2222-4333-8444-555555555555",
+      "base": {
+       "file": "base-11111111-2222-4333-8444-555555555555-6c000000-0000-4000-8000-000000000001.db.gz",
+       "sha256": "5ba737d217a1ec5552a88a0ecbbc8eb03e662e79805892018145bacf6cbafc0d",
+       "size": 82620
+      },
+      "base_position": [
+       1,
+       700
+      ],
+      "epoch": 1,
+      "head_digest": "abbdf80f35921e9ebeb353c15b7cf9bbbfaa9de50fb650ad3fa2fc48a1f527bc",
+      "head_seq": 980,
+      "log_id": "6c000000-0000-4000-8000-000000000001",
+      "settled": true
+     }
+    ],
+    "main": {
+     "file": "main.db.gz",
+     "sha256": "d9449c78043c47e438cb40ac4b24592b66c5f2367195e77ac428101659a73d43",
+     "size": 1048576
+    },
+    "server_id": "5e000000-0000-4000-8000-000000000009",
+    "version": 1
+   },
+   "output": "1W2Qf+Gs7JtqlWcblPtWLUvDhXiYpPkAzNne1Vu7iCY="
+  },
+  {
+   "key": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+   "manifest": {
+    "created_at": 1760000105000,
+    "format": "nottennapod-backup-manifest",
+    "key_id": "k1",
+    "kind": "anchor",
+    "libraries": [
+     {
+      "account_id": "11111111-2222-4333-8444-555555555555",
+      "base": {
+       "file": "base-11111111-2222-4333-8444-555555555555-6c000000-0000-4000-8000-000000000001.db.gz",
+       "sha256": "5ba737d217a1ec5552a88a0ecbbc8eb03e662e79805892018145bacf6cbafc0d",
+       "size": 82620
+      },
+      "base_position": [
+       1,
+       700
+      ],
+      "epoch": 1,
+      "head_digest": "e63fefaa302577030952fdad3632250d7aba93a778b88767a4fcee572adca4bb",
+      "head_seq": 981,
+      "log_id": "6c000000-0000-4000-8000-000000000001",
+      "settled": false
+     }
+    ],
+    "main": {
+     "file": "main.db.gz",
+     "sha256": "7f5428ce5f25fa11292c5d48b4ca8061445aca48a1ddb18c5c2c941da7da4427",
+     "size": 1048576
+    },
+    "server_id": "5e000000-0000-4000-8000-000000000009",
+    "version": 1
+   },
+   "output": "9xC904oEigDktU3ZdP2JoNZPriw7XBM1q/Bc6fdWe+U="
+  },
+  {
+   "key": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+   "manifest": {
+    "created_at": 1760000109000,
+    "format": "nottennapod-backup-manifest",
+    "key_id": "k1",
+    "kind": "first_compaction",
+    "libraries": [
+     {
+      "account_id": "11111111-2222-4333-8444-555555555555",
+      "base": null,
+      "base_position": null,
+      "epoch": 1,
+      "head_digest": "650e36f5adc196bb3533f44e4c7132132dd9a7510024f7a180d77bc2441673ee",
+      "head_seq": 500,
+      "log_id": "6c000000-0000-4000-8000-000000000001",
+      "settled": false
+     }
+    ],
+    "main": {
+     "file": "main.db.gz",
+     "sha256": "186e8e41fbc7965d4e33a492bb39e4d4186496f4e310482766e3a1b2bc062992",
+     "size": 1048576
+    },
+    "server_id": "5e000000-0000-4000-8000-000000000009",
+    "version": 1
+   },
+   "output": "XS/IRwleaCC4zaexb3SywjaKtBUTbazkb2/xG8FyWIg="
+  },
+  {
+   "key": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5aa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+   "manifest": {
+    "created_at": 1760000100001,
+    "format": "nottennapod-backup-manifest",
+    "key_id": "k2",
+    "kind": "pre_replace",
+    "libraries": [],
+    "main": {
+     "file": "main.db.gz",
+     "sha256": "1519cedc8cde97fc707b615bbfb3a0d9de8de23d43700403a172976c7ba6cc01",
+     "size": 1048576
+    },
+    "server_id": "5e000000-0000-4000-8000-000000000009",
+    "version": 1
+   },
+   "output": "GGVWHRBv/LHP0u1JgMLuaPTve5fDBYrrm4dJpPvNMMg="
+  },
+  {
+   "key": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+   "manifest": {
+    "created_at": 1760000100000,
+    "format": "nottennapod-backup-manifest",
+    "key_id": "k1",
+    "kind": "on_demand",
+    "libraries": [
+     {
+      "account_id": "0a0b0c0d-0e0f-4011-8213-141516171819",
+      "base": {
+       "file": "base-0a0b0c0d-0e0f-4011-8213-141516171819-6c000000-0000-4000-8000-000000000002.db.gz",
+       "sha256": "bd0490c1a677c00aad1f152d20ff8acdefb015b8a027afd91610f2feffe8b073",
+       "size": 82020
+      },
+      "base_position": [
+       3,
+       100
+      ],
+      "epoch": 3,
+      "head_digest": "44e589e66763e00880de7e27c5c5da4731cd608eb16e657b511d69a6f72f1727",
+      "head_seq": 120,
+      "log_id": "6c000000-0000-4000-8000-000000000002",
+      "settled": true
+     }
+    ],
+    "main": {
+     "file": "main.db.gz",
+     "sha256": "d9449c78043c47e438cb40ac4b24592b66c5f2367195e77ac428101659a73d43",
+     "size": 1048576
+    },
+    "server_id": "5e000000-0000-4000-8000-000000000009",
+    "version": 1
+   },
+   "output": "cHufwMqCGZT2W1BYFeNjF2PkMnX6CDpkuDZhMRy0tlA="
+  },
+  {
+   "description": "libraries not sorted by account_id",
+   "error": true,
+   "key": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+   "manifest": {
+    "created_at": 1760000100000,
+    "format": "nottennapod-backup-manifest",
+    "key_id": "k1",
+    "kind": "daily",
+    "libraries": [
+     {
+      "account_id": "11111111-2222-4333-8444-555555555555",
+      "base": {
+       "file": "base-11111111-2222-4333-8444-555555555555-6c000000-0000-4000-8000-000000000001.db.gz",
+       "sha256": "5ba737d217a1ec5552a88a0ecbbc8eb03e662e79805892018145bacf6cbafc0d",
+       "size": 82620
+      },
+      "base_position": [
+       1,
+       700
+      ],
+      "epoch": 1,
+      "head_digest": "abbdf80f35921e9ebeb353c15b7cf9bbbfaa9de50fb650ad3fa2fc48a1f527bc",
+      "head_seq": 980,
+      "log_id": "6c000000-0000-4000-8000-000000000001",
+      "settled": true
+     },
+     {
+      "account_id": "0a0b0c0d-0e0f-4011-8213-141516171819",
+      "base": null,
+      "base_position": null,
+      "epoch": 1,
+      "head_digest": "44e589e66763e00880de7e27c5c5da4731cd608eb16e657b511d69a6f72f1727",
+      "head_seq": 120,
+      "log_id": "6c000000-0000-4000-8000-000000000002",
+      "settled": false
+     }
+    ],
+    "main": {
+     "file": "main.db.gz",
+     "sha256": "d9449c78043c47e438cb40ac4b24592b66c5f2367195e77ac428101659a73d43",
+     "size": 1048576
+    },
+    "server_id": "5e000000-0000-4000-8000-000000000009",
+    "version": 1
+   }
+  },
+  {
+   "description": "an account listed twice",
+   "error": true,
+   "key": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+   "manifest": {
+    "created_at": 1760000100000,
+    "format": "nottennapod-backup-manifest",
+    "key_id": "k1",
+    "kind": "daily",
+    "libraries": [
+     {
+      "account_id": "0a0b0c0d-0e0f-4011-8213-141516171819",
+      "base": null,
+      "base_position": null,
+      "epoch": 1,
+      "head_digest": "44e589e66763e00880de7e27c5c5da4731cd608eb16e657b511d69a6f72f1727",
+      "head_seq": 120,
+      "log_id": "6c000000-0000-4000-8000-000000000002",
+      "settled": false
+     },
+     {
+      "account_id": "11111111-2222-4333-8444-555555555555",
+      "base": {
+       "file": "base-11111111-2222-4333-8444-555555555555-6c000000-0000-4000-8000-000000000001.db.gz",
+       "sha256": "5ba737d217a1ec5552a88a0ecbbc8eb03e662e79805892018145bacf6cbafc0d",
+       "size": 82620
+      },
+      "base_position": [
+       1,
+       700
+      ],
+      "epoch": 1,
+      "head_digest": "abbdf80f35921e9ebeb353c15b7cf9bbbfaa9de50fb650ad3fa2fc48a1f527bc",
+      "head_seq": 980,
+      "log_id": "6c000000-0000-4000-8000-000000000001",
+      "settled": true
+     },
+     {
+      "account_id": "11111111-2222-4333-8444-555555555555",
+      "base": {
+       "file": "base-11111111-2222-4333-8444-555555555555-6c000000-0000-4000-8000-000000000001.db.gz",
+       "sha256": "5ba737d217a1ec5552a88a0ecbbc8eb03e662e79805892018145bacf6cbafc0d",
+       "size": 82620
+      },
+      "base_position": [
+       1,
+       700
+      ],
+      "epoch": 1,
+      "head_digest": "abbdf80f35921e9ebeb353c15b7cf9bbbfaa9de50fb650ad3fa2fc48a1f527bc",
+      "head_seq": 980,
+      "log_id": "6c000000-0000-4000-8000-000000000001",
+      "settled": true
+     }
+    ],
+    "main": {
+     "file": "main.db.gz",
+     "sha256": "d9449c78043c47e438cb40ac4b24592b66c5f2367195e77ac428101659a73d43",
+     "size": 1048576
+    },
+    "server_id": "5e000000-0000-4000-8000-000000000009",
+    "version": 1
+   }
+  },
+  {
+   "description": "a base position without a base file",
+   "error": true,
+   "key": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+   "manifest": {
+    "created_at": 1760000100000,
+    "format": "nottennapod-backup-manifest",
+    "key_id": "k1",
+    "kind": "daily",
+    "libraries": [
+     {
+      "account_id": "0a0b0c0d-0e0f-4011-8213-141516171819",
+      "base": null,
+      "base_position": null,
+      "epoch": 1,
+      "head_digest": "44e589e66763e00880de7e27c5c5da4731cd608eb16e657b511d69a6f72f1727",
+      "head_seq": 120,
+      "log_id": "6c000000-0000-4000-8000-000000000002",
+      "settled": false
+     },
+     {
+      "account_id": "11111111-2222-4333-8444-555555555555",
+      "base": null,
+      "base_position": [
+       1,
+       700
+      ],
+      "epoch": 1,
+      "head_digest": "abbdf80f35921e9ebeb353c15b7cf9bbbfaa9de50fb650ad3fa2fc48a1f527bc",
+      "head_seq": 980,
+      "log_id": "6c000000-0000-4000-8000-000000000001",
+      "settled": true
+     }
+    ],
+    "main": {
+     "file": "main.db.gz",
+     "sha256": "d9449c78043c47e438cb40ac4b24592b66c5f2367195e77ac428101659a73d43",
+     "size": 1048576
+    },
+    "server_id": "5e000000-0000-4000-8000-000000000009",
+    "version": 1
+   }
+  },
+  {
+   "description": "a library without a base marked settled",
+   "error": true,
+   "key": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+   "manifest": {
+    "created_at": 1760000100000,
+    "format": "nottennapod-backup-manifest",
+    "key_id": "k1",
+    "kind": "daily",
+    "libraries": [
+     {
+      "account_id": "0a0b0c0d-0e0f-4011-8213-141516171819",
+      "base": null,
+      "base_position": null,
+      "epoch": 1,
+      "head_digest": "44e589e66763e00880de7e27c5c5da4731cd608eb16e657b511d69a6f72f1727",
+      "head_seq": 120,
+      "log_id": "6c000000-0000-4000-8000-000000000002",
+      "settled": true
+     },
+     {
+      "account_id": "11111111-2222-4333-8444-555555555555",
+      "base": {
+       "file": "base-11111111-2222-4333-8444-555555555555-6c000000-0000-4000-8000-000000000001.db.gz",
+       "sha256": "5ba737d217a1ec5552a88a0ecbbc8eb03e662e79805892018145bacf6cbafc0d",
+       "size": 82620
+      },
+      "base_position": [
+       1,
+       700
+      ],
+      "epoch": 1,
+      "head_digest": "abbdf80f35921e9ebeb353c15b7cf9bbbfaa9de50fb650ad3fa2fc48a1f527bc",
+      "head_seq": 980,
+      "log_id": "6c000000-0000-4000-8000-000000000001",
+      "settled": true
+     }
+    ],
+    "main": {
+     "file": "main.db.gz",
+     "sha256": "d9449c78043c47e438cb40ac4b24592b66c5f2367195e77ac428101659a73d43",
+     "size": 1048576
+    },
+    "server_id": "5e000000-0000-4000-8000-000000000009",
+    "version": 1
+   }
+  },
+  {
+   "description": "an unknown kind",
+   "error": true,
+   "key": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+   "manifest": {
+    "created_at": 1760000100000,
+    "format": "nottennapod-backup-manifest",
+    "key_id": "k1",
+    "kind": "weekly",
+    "libraries": [
+     {
+      "account_id": "0a0b0c0d-0e0f-4011-8213-141516171819",
+      "base": null,
+      "base_position": null,
+      "epoch": 1,
+      "head_digest": "44e589e66763e00880de7e27c5c5da4731cd608eb16e657b511d69a6f72f1727",
+      "head_seq": 120,
+      "log_id": "6c000000-0000-4000-8000-000000000002",
+      "settled": false
+     },
+     {
+      "account_id": "11111111-2222-4333-8444-555555555555",
+      "base": {
+       "file": "base-11111111-2222-4333-8444-555555555555-6c000000-0000-4000-8000-000000000001.db.gz",
+       "sha256": "5ba737d217a1ec5552a88a0ecbbc8eb03e662e79805892018145bacf6cbafc0d",
+       "size": 82620
+      },
+      "base_position": [
+       1,
+       700
+      ],
+      "epoch": 1,
+      "head_digest": "abbdf80f35921e9ebeb353c15b7cf9bbbfaa9de50fb650ad3fa2fc48a1f527bc",
+      "head_seq": 980,
+      "log_id": "6c000000-0000-4000-8000-000000000001",
+      "settled": true
+     }
+    ],
+    "main": {
+     "file": "main.db.gz",
+     "sha256": "d9449c78043c47e438cb40ac4b24592b66c5f2367195e77ac428101659a73d43",
+     "size": 1048576
+    },
+    "server_id": "5e000000-0000-4000-8000-000000000009",
+    "version": 1
+   }
+  }
+ ],
+ "suite": "backup_manifest"
+}

@@ -70,6 +70,10 @@ def compare(expected, actual):
         for op in sorted(set(exp_sv) | set(act_sv)):
             if not same(exp_sv.get(op), act_sv.get(op)):
                 diffs.append("sort values of %s: expected %s, got %s" % (op, short(exp_sv.get(op)), short(act_sv.get(op))))
+    # recovery_rules (docs/CONTRACT.md): each upload entry's answer, the archive and the base.
+    for part in ("answers", "archive", "base"):
+        if part in expected and not same(expected[part], actual.get(part)):
+            diffs.append("%s: expected %s, got %s" % (part, short(expected[part]), short(actual.get(part))))
     exp_recs, act_recs = expected.get("records"), actual["records"]
     if not isinstance(exp_recs, list) or not all(isinstance(r, dict) for r in exp_recs):
         diffs.append("expected.records is not an array of objects")

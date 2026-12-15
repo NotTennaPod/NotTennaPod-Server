@@ -323,7 +323,8 @@ func (c *Cache) get(ctx context.Context, account string, check func(*storage.Rea
 			if cur != nil && cur.inc != inc {
 				cur = nil // of an older incarnation: never served, never a base
 			}
-			exact := cur != nil && cmpKey(cur.Head, cur.V.Clock, head, clock) == 0 && string(cur.Head.Digest) == string(head.Digest)
+			exact := cur != nil && cur.Head.LogID == head.LogID && cmpKey(cur.Head, cur.V.Clock, head, clock) == 0 &&
+				string(cur.Head.Digest) == string(head.Digest)
 			switch {
 			case exact && m != modeVerify:
 				lib = cur
@@ -337,7 +338,7 @@ func (c *Cache) get(ctx context.Context, account string, check func(*storage.Rea
 				c.mu.Unlock()
 				result = VerifyNotCached
 				return nil
-			case cur != nil && cur.Head.LogID == head.LogID && cmpKey(cur.Head, cur.V.Clock, head, clock) > 0:
+			case cur != nil && cmpKey(cur.Head, cur.V.Clock, head, clock) > 0:
 				c.mu.Unlock()
 				return errRestart // an older snapshot than the published version's
 			}
@@ -477,7 +478,7 @@ func (c *Cache) lead(ctx context.Context, acct *storage.AccountReader, account s
 		c.checked[account] = true
 		a.suspect = max(a.suspect-1, 0)
 	}
-	if cur := a.current; cur != nil && cur.inc == f.inc && cur.Head.LogID == head.LogID && cmpKey(head, clock, cur.Head, cur.V.Clock) <= 0 {
+	if cur := a.current; cur != nil && cur.inc == f.inc && cmpKey(head, clock, cur.Head, cur.V.Clock) <= 0 {
 		return outcome{}, nil // never older than the published version
 	}
 	c.serial++
@@ -491,14 +492,14 @@ func (c *Cache) lead(ctx context.Context, acct *storage.AccountReader, account s
 	return outcome{lib: lib}, nil
 }
 
-// cmpKey orders two snapshots' keys of one log: by epoch, generation, tick,
-// then head sequence, all of which never go back within it. Keys of
-// different logs compare as 0 only if equal (and are otherwise unordered;
-// an account's log never changes while the server runs).
+// cmpKey orders two snapshots' keys of an account: by epoch, generation,
+// tick, then head sequence. While the server runs (epoch, generation) never
+// goes back, and within it the log is fixed and (tick, seq) never goes back:
+// a restore transition raises the epoch, and every bulk rewrite raises the
+// generation, among them Replace library's publication, the one transition
+// that gives the account another log. Equal keys of different logs are no
+// exact hit (Cache.get compares the log too).
 func cmpKey(h1 storage.Head, c1 storage.ViewClock, h2 storage.Head, c2 storage.ViewClock) int {
-	if h1.LogID != h2.LogID {
-		return cmp.Compare(h1.LogID, h2.LogID)
-	}
 	return cmp.Or(cmp.Compare(h1.Epoch, h2.Epoch), cmp.Compare(c1.Generation, c2.Generation), cmp.Compare(c1.Tick, c2.Tick), cmp.Compare(h1.Seq, h2.Seq))
 }
 

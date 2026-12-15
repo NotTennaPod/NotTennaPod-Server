@@ -79,15 +79,18 @@ func KeyWriteRowsRead() int64 { return keyWriteRows.Load() }
 // rebuild cleared it (the rebuild's copy), else as it is now (ErrNotFound
 // for none): an unchanged record keeps its provenance (PROTOCOL §7.6).
 func (a *AccountTx) PriorRecord(entity, id, group string) (RecordRow, error) {
-	var rewound int
-	if err := a.w.tx.QueryRowContext(a.w.ctx, `SELECT COUNT(*) FROM sqlite_temp_master WHERE type = 'table' AND name = 'rebuild_rewound'`).
-		Scan(&rewound); err != nil {
-		return RecordRow{}, err
-	} else if rewound > 0 {
-		return a.rewoundPrior(entity, id, group)
-	}
 	r, err := a.Record(entity, id, group)
 	if err == nil || !errors.Is(err, ErrNotFound) {
+		return r, err
+	}
+	if a.IsBase() {
+		// A replay base's published records are its main file's.
+		r = RecordRow{Entity: entity, EntityID: id, FieldGroup: group}
+		err = a.w.tx.QueryRowContext(a.w.ctx, `SELECT value, provenance FROM arch.records WHERE account_id = ? AND entity = ? AND entity_id = ?
+			AND field_group = ?`, a.id, entity, id, group).Scan(&r.Value, &r.Provenance)
+		if errors.Is(err, sql.ErrNoRows) {
+			return r, ErrNotFound
+		}
 		return r, err
 	}
 	var n int
@@ -139,15 +142,108 @@ type QueueStepRow struct {
 	Fact, Receipt  []byte
 	NodeDecision   []byte // the decision the node is (nil for a fact)
 	Resolver       []byte // the resolving decision (nil for none)
+	// ImportSummary is an import manifest's self-contained summary of the
+	// import's decisions (nil until written; PROTOCOL §17.3).
+	ImportSummary []byte
+	// Compacted reports a body the step reads that compaction deleted
+	// without its self-contained form: the step cannot be loaded.
+	Compacted bool
 }
 
 // PutQueueStep records a node as a replay step; a decision, once recorded,
 // stays when the step is recorded again without one.
 func (a *AccountTx) PutQueueStep(node, decision string) error {
 	_, err := a.w.tx.ExecContext(a.w.ctx, `INSERT INTO queue_steps (account_id, node_id, decision_id) VALUES (?, ?, ?)
-		ON CONFLICT (account_id, node_id) DO UPDATE SET decision_id = CASE WHEN excluded.decision_id != '' THEN excluded.decision_id ELSE decision_id END`,
+		ON CONFLICT (account_id, node_id) DO UPDATE SET
+		m_resolver = CASE WHEN excluded.decision_id != '' AND excluded.decision_id != decision_id THEN NULL ELSE m_resolver END,
+		decision_id = CASE WHEN excluded.decision_id != '' THEN excluded.decision_id ELSE decision_id END`,
 		a.id, node, decision)
 	return err
+}
+
+// SetQueueStepForm records a step's self-contained form (PROTOCOL §17.3):
+// what the replay's loader reads of its own body (a fact's payload and
+// receipt, or the decision it is).
+func (a *AccountTx) SetQueueStepForm(node string, fact, receipt, decision []byte) error {
+	return a.execOne(`UPDATE queue_steps SET m_fact = ?, m_receipt = ?, m_decision = ? WHERE account_id = ? AND node_id = ?`, fact, receipt, decision,
+		a.id, node)
+}
+
+// SetQueueStepResolverForm records what the loader reads of a step's
+// resolving decision.
+func (a *AccountTx) SetQueueStepResolverForm(node string, resolver []byte) error {
+	return a.execOne(`UPDATE queue_steps SET m_resolver = ? WHERE account_id = ? AND node_id = ?`, resolver, a.id, node)
+}
+
+// SetImportSummary records an import manifest step's summary of its import's
+// decisions.
+func (a *AccountTx) SetImportSummary(node string, summary []byte) error {
+	return a.execOne(`UPDATE queue_steps SET m_import = ? WHERE account_id = ? AND node_id = ?`, summary, a.id, node)
+}
+
+// QueueStepsResolvedBy returns the steps a decision resolves.
+func (a *AccountTx) QueueStepsResolvedBy(decision string) ([]string, error) {
+	return queryStrings(a.w.ctx, a.w.tx, `SELECT node_id FROM queue_steps WHERE account_id = ? AND decision_id = ? ORDER BY node_id`, a.id, decision)
+}
+
+// QueueStep returns one replay step with what the loader reads of it.
+func (a *AccountTx) QueueStep(node string) (QueueStepRow, bool, error) {
+	rows, err := a.w.tx.QueryContext(a.w.ctx, `SELECT `+a.queueStepColumns()+` FROM queue_steps s CROSS JOIN node_order o ON o.account_id = s.account_id
+		AND o.node_id = s.node_id `+a.queueStepJoins()+` WHERE s.account_id = ?1 AND s.node_id = ?2`, a.id, node)
+	if err != nil {
+		return QueueStepRow{}, false, err
+	}
+	out, err := scanQueueSteps(rows)
+	if err != nil || len(out) == 0 {
+		return QueueStepRow{}, false, err
+	}
+	return out[0], true, nil
+}
+
+// queueStepColumns and queueStepJoins read a step with its bodies, or their
+// self-contained forms once the bodies are compacted. Compaction writes the
+// forms in the main file's steps only (PROTOCOL §17.3): a replay base reads
+// them from its archive's step of the same node, the resolver's only for the
+// same resolving decision.
+func (a *AccountTx) queueStepColumns() string {
+	form := func(c string) string { return "s." + c }
+	resolver := "s.m_resolver"
+	if a.IsBase() {
+		form = func(c string) string { return "COALESCE(s." + c + ", m." + c + ")" }
+		resolver = "COALESCE(s.m_resolver, CASE WHEN m.decision_id = s.decision_id THEN m.m_resolver END)"
+	}
+	fact, receipt, decision := form("m_fact"), form("m_receipt"), form("m_decision")
+	return `s.node_id, s.decision_id, s.writes, s.refused, s.closed, o.rank, COALESCE(f.type, ''), COALESCE(f.outcome, ''),
+	COALESCE(f.fact, ` + fact + `), COALESCE(f.receipt, ` + receipt + `), COALESCE(d.decision, ` + decision + `), COALESCE(r.decision, ` + resolver + `),
+	` + form("m_import") + `,
+	(f.op_id IS NOT NULL AND f.outcome != 'rejected' AND (COALESCE(f.fact, ` + fact + `) IS NULL OR COALESCE(f.receipt, ` + receipt + `) IS NULL))
+	OR (d.decision_id IS NOT NULL AND COALESCE(d.decision, ` + decision + `) IS NULL)
+	OR (r.decision_id IS NOT NULL AND COALESCE(r.decision, ` + resolver + `) IS NULL)`
+}
+
+func (a *AccountTx) queueStepJoins() string {
+	forms := ``
+	if a.IsBase() {
+		forms = `
+	LEFT JOIN ` + a.archive("queue_steps") + ` m ON m.account_id = s.account_id AND m.node_id = s.node_id`
+	}
+	return `LEFT JOIN ` + a.archive("facts") + ` f ON f.account_id = s.account_id AND f.op_id = s.node_id
+	LEFT JOIN decisions d ON d.account_id = s.account_id AND d.decision_id = s.node_id
+	LEFT JOIN decisions r ON r.account_id = s.account_id AND r.decision_id = s.decision_id` + forms
+}
+
+func scanQueueSteps(rows *sql.Rows) ([]QueueStepRow, error) {
+	defer rows.Close()
+	var out []QueueStepRow
+	for rows.Next() {
+		var r QueueStepRow
+		if err := rows.Scan(&r.Node, &r.Decision, &r.Writes, &r.Refused, &r.Closed, &r.Rank, &r.FactType, &r.FactOutcome, &r.Fact, &r.Receipt,
+			&r.NodeDecision, &r.Resolver, &r.ImportSummary, &r.Compacted); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 // PutQueueStepWrites records a fact as a replay step with its key writers
@@ -181,25 +277,12 @@ func queueRange(table, alias, key string, rank int64) string {
 // QueueStepsAfter returns the replay steps ranked after rank, in rank order,
 // with what the replay reads of each.
 func (a *AccountTx) QueueStepsAfter(rank int64) ([]QueueStepRow, error) {
-	rows, err := a.w.tx.QueryContext(a.w.ctx, `SELECT s.node_id, s.decision_id, s.writes, s.refused, s.closed, o.rank, COALESCE(f.type, ''), COALESCE(f.outcome, ''), f.fact, f.receipt,
-		d.decision, r.decision FROM `+queueRange("queue_steps", "s", "node_id", rank)+`
-		LEFT JOIN facts f ON f.account_id = s.account_id AND f.op_id = s.node_id
-		LEFT JOIN decisions d ON d.account_id = s.account_id AND d.decision_id = s.node_id
-		LEFT JOIN decisions r ON r.account_id = s.account_id AND r.decision_id = s.decision_id
+	rows, err := a.w.tx.QueryContext(a.w.ctx, `SELECT `+a.queueStepColumns()+` FROM `+queueRange("queue_steps", "s", "node_id", rank)+` `+a.queueStepJoins()+`
 		WHERE s.account_id = ?1 AND o.account_id = ?1 AND o.rank > ?2 ORDER BY o.rank`, a.id, rank)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []QueueStepRow
-	for rows.Next() {
-		var r QueueStepRow
-		if err := rows.Scan(&r.Node, &r.Decision, &r.Writes, &r.Refused, &r.Closed, &r.Rank, &r.FactType, &r.FactOutcome, &r.Fact, &r.Receipt, &r.NodeDecision, &r.Resolver); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	return scanQueueSteps(rows)
 }
 
 // QueueEventRow is a membership effect that took effect at its node in an

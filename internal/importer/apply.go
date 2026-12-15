@@ -21,6 +21,9 @@ type Result struct {
 	// NotCarried is what an Android backup held that is not imported because
 	// it stays on each device (PROTOCOL §1.4, §11.5); absent for OPML.
 	NotCarried *NotCarried `json:"not_carried,omitempty"`
+	// ExportTable is what became of a NotTennaPod export's table (PROTOCOL
+	// §11.7): applied, or ignored with the reason; absent without one.
+	ExportTable *ExportTableStatus `json:"export_table,omitempty"`
 }
 
 // NotCarried lists the imported feeds with changed device-only settings and
@@ -99,9 +102,19 @@ func Progress(ctx context.Context, store *storage.Store, accountID string) (int,
 // resumed import reports everything) and the plan's skipped and merged
 // feeds, in the shapes of docs/CONTRACT.md "Import vectors", "result".
 func Summarize(ctx context.Context, store *storage.Store, accountID string, plan Plan) (Result, error) {
-	res := Result{Skipped: orEmpty(plan.Skipped), Merged: append([]Entry{}, plan.Merged...), Ambiguous: []Entry{}}
+	res := Result{Skipped: orEmpty(plan.Skipped), Merged: append([]Entry{}, plan.Merged...), Ambiguous: []Entry{}, ExportTable: plan.ExportTable}
 	if plan.AutoDownloadOff != nil {
 		res.NotCarried = &NotCarried{Podcasts: append([]SettingsEntry{}, plan.NotCarried...)}
+	}
+	// With an applied export table, an episode's own row is its table
+	// episode row; its unit rows may hold lower IDs.
+	episodeRows := map[int64]bool{}
+	for _, p := range plan.Podcasts {
+		for _, r := range p.Rows {
+			if r.Table != nil {
+				episodeRows[r.SourceItem] = true
+			}
+		}
 	}
 	err := store.Read(ctx, func(r *storage.ReadTx) error {
 		a := r.Account(accountID)
@@ -163,7 +176,13 @@ func Summarize(ctx context.Context, store *storage.Store, accountID string, plan
 			// "none"). An e0: ID allocated to a release is not ambiguous.
 			occurrence, _ := result["occurrence"].(map[string]any)
 			if id, _ := result["episode_id"].(string); strings.HasPrefix(id, "e0:") && occurrence["k"] == "none" && len(items) > 0 {
-				res.Ambiguous = append(res.Ambiguous, Entry{Reason: "no_guid_no_enclosure", Podcast: podcast, Title: title, SourceItemID: items[0]})
+				own := items[0]
+				for _, it := range items {
+					if episodeRows[it] {
+						own = it
+					}
+				}
+				res.Ambiguous = append(res.Ambiguous, Entry{Reason: "no_guid_no_enclosure", Podcast: podcast, Title: title, SourceItemID: own})
 			}
 			if len(items) > 1 {
 				res.Merged = append(res.Merged, Entry{Kind: "episode", Podcast: podcast, Title: title, SourceItemIDs: items})

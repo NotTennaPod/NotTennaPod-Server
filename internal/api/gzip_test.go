@@ -35,6 +35,7 @@ func (e *env) rawDo(method, path string, body any, opts ...opt) *httptest.Respon
 	for _, o := range opts {
 		o(req)
 	}
+	e.jar(req)
 	rec := httptest.NewRecorder()
 	e.srv.ServeHTTP(rec, req)
 	return rec
@@ -220,23 +221,22 @@ func TestGzipNeverEncodesEvents(t *testing.T) {
 	rd := bufio.NewReader(res.Body)
 	got := make(chan string, 1)
 	go func() {
-		var seen []string
-		for {
+		var seen strings.Builder
+		for frames := 0; frames < 2; {
 			line, err := rd.ReadString('\n')
 			if err != nil {
-				got <- strings.Join(seen, "")
-				return
+				break
 			}
-			seen = append(seen, line)
-			if strings.HasPrefix(line, ": heartbeat") {
-				got <- strings.Join(seen, "")
-				return
+			seen.WriteString(line)
+			if line == "\n" {
+				frames++
 			}
 		}
+		got <- seen.String()
 	}()
 	select {
 	case s := <-got:
-		if !strings.HasPrefix(s, "event: changed\n") || !strings.Contains(s, ": heartbeat\n") {
+		if !strings.HasPrefix(s, "event: changed\n") || !strings.HasSuffix(s, "\n\nevent: heartbeat\ndata: {}\n\n") {
 			t.Fatalf("stream %q", s)
 		}
 	case <-time.After(10 * time.Second):

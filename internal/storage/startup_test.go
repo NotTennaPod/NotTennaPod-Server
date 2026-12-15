@@ -620,7 +620,6 @@ func TestAccessRemovingChangesRaiseTheAuthRevision(t *testing.T) {
 		raise bool
 		fn    func(w *WriteTx) error
 	}{
-		{"expired-session cleanup", false, func(w *WriteTx) error { return w.DeleteExpiredSessions(w.nowMillis()) }},
 		{"a new credential", false, func(w *WriteTx) error {
 			return w.Account(ids[0]).InsertCredential(bytes.Repeat([]byte{1}, 32), "web", "", nil)
 		}},
@@ -665,7 +664,7 @@ func TestAccessRemovingChangesRaiseTheAuthRevision(t *testing.T) {
 			return a.DeleteWebSessionsOnSupersessionPath(from)
 		}},
 		{"revoking an installation", true, func(w *WriteTx) error { return w.Account(ids[0]).RevokeInstallation(succ) }},
-		{"a password change", true, func(w *WriteTx) error { return w.Account(ids[0]).SetPassword("new", nil) }},
+		{"a password change", true, func(w *WriteTx) error { return w.Account(ids[0]).SetPassword("new") }},
 		{"disabling", true, func(w *WriteTx) error { return w.Account(ids[1]).SetState("disabled") }},
 		{"removing administrator", true, func(w *WriteTx) error { return w.Account(ids[1]).SetAdmin(false) }},
 		{"deleting an account", true, func(w *WriteTx) error { return w.DeleteAccount(ids[1]) }},
@@ -714,7 +713,9 @@ func TestRestoreTransition(t *testing.T) {
 	if st.EpochHighWater <= max(before.EpochHighWater, beforeFacts.maxEpoch) {
 		t.Fatalf("high-water mark %d, before %d", st.EpochHighWater, before.EpochHighWater)
 	}
-	if f.authRevision <= max(beforeFacts.authRevision, before.AuthRevision) || st.AuthRevision != f.authRevision || st.PendingAuthRevision != 0 {
+	// It removes nothing: the auth revision stays at max(r_B, R), and so
+	// does the credential floor (PROTOCOL §17.15).
+	if f.authRevision != max(beforeFacts.authRevision, before.AuthRevision) || st.AuthRevision != f.authRevision || st.PendingAuthRevision != 0 {
 		t.Fatalf("auth revision %d / %d", f.authRevision, st.AuthRevision)
 	}
 	if st.Incarnation == before.Incarnation || st.Incarnation != f.incarnation || st.NextIncarnation != "" {

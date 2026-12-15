@@ -1,0 +1,841 @@
+{
+ "cases": [
+  {
+   "description": "every Feeds column: full metadata with funding (an entry without content and one without an address), credentials, a refresh error, keep updated off and the queue action; a podcast without metadata, policy or refresh status (the export time as its last refresh attempt); archived with an Atom type, empty funding and an unknown last attempt; a preview (not subscribed) with a listened episode; a podcast whose metadata has no title; creation ranks in another order than the IDs",
+   "expected": {
+    "android_db": {
+     "file_name": "NotTennaPodBackup-2026-11-28.db",
+     "ids": {
+      "feeds": {
+       "p1:182c210e2c7c602b82fd50fa468570791c40201821bdf125fc71f55e1f7f5835": 2,
+       "p1:4fdee8f40f47beebcacb358fb240058597d774f2b6a35046da8fff58d98d952f": 1,
+       "p1:620d46db9dee9e2f6748395da53ccfc819a207c40831540fa41eb858a4444b0d": 5,
+       "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4": 3,
+       "p1:7495d667465228e61714b727a52c965e45e1acaba13e1ec01be03c534d1cc793": 4
+      },
+      "items": {
+       "e1:956b8d1bddcf44e8c8affac4b215b36bcbc31e7a0604c0ce7a63d54dca4beec1": 1
+      }
+     },
+     "roles": [
+      {
+       "id": 1,
+       "role": "episode"
+      }
+     ],
+     "tables": {
+      "DownloadLog": [],
+      "Favorites": [],
+      "FeedItems": [
+       {
+        "auto_download": 1,
+        "description": null,
+        "feed": 4,
+        "has_simple_chapters": 0,
+        "id": 1,
+        "image_url": null,
+        "item_identifier": "pv-1",
+        "link": null,
+        "media": null,
+        "payment_link": null,
+        "podcastindex_chapter_url": null,
+        "podcastindex_transcript_type": null,
+        "podcastindex_transcript_url": null,
+        "pubDate": 1790856000000,
+        "read": 1,
+        "social_interact_url": null,
+        "title": "Previewed"
+       }
+      ],
+      "FeedMedia": [
+       {
+        "download_url": "https://cdn.example.invalid/pv-1.mp3",
+        "downloaded": 0,
+        "duration": 1800000,
+        "feeditem": 1,
+        "file_url": null,
+        "filesize": 1000,
+        "has_embedded_picture": 0,
+        "id": 1,
+        "last_played_time": 1793620800000,
+        "mime_type": "audio/mpeg",
+        "playback_completion_date": 1793620800000,
+        "played_duration": 900000,
+        "position": 0
+       }
+      ],
+      "Feeds": [
+       {
+        "author": null,
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": null,
+        "download_url": "https://feeds.example.invalid/bare.xml",
+        "downloaded": 1795897800000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 1,
+        "image_url": null,
+        "include_filter": "",
+        "is_paged": 0,
+        "keep_updated": 1,
+        "language": null,
+        "last_update": null,
+        "last_update_failed": 0,
+        "link": null,
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 0,
+        "next_page_link": null,
+        "password": null,
+        "payment_link": null,
+        "sort_order": null,
+        "state": 0,
+        "tags": "#root",
+        "title": null,
+        "type": null,
+        "username": null
+       },
+       {
+        "author": null,
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": null,
+        "download_url": "https://feeds.example.invalid/archived.xml",
+        "downloaded": 1795897800000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 2,
+        "image_url": null,
+        "include_filter": "",
+        "is_paged": 0,
+        "keep_updated": 1,
+        "language": null,
+        "last_update": null,
+        "last_update_failed": 0,
+        "link": null,
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 2,
+        "next_page_link": null,
+        "password": null,
+        "payment_link": null,
+        "sort_order": null,
+        "state": 2,
+        "tags": "#root",
+        "title": "Archived Show",
+        "type": "atom",
+        "username": null
+       },
+       {
+        "author": "Example Author",
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": "<p>Show notes</p>",
+        "download_url": "https://feeds.example.invalid/full.xml",
+        "downloaded": 1795845600000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 3,
+        "image_url": "https://example.invalid/full.jpg",
+        "include_filter": "",
+        "is_paged": 1,
+        "keep_updated": 0,
+        "language": "en-GB",
+        "last_update": null,
+        "last_update_failed": 1,
+        "link": "https://example.invalid/full",
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 3,
+        "next_page_link": "https://feeds.example.invalid/full.xml?page=2",
+        "password": "pässwörd 🔑",
+        "payment_link": "https://pay.example.invalid/a\u001fSupport us\u001ehttps://pay.example.invalid/b\u001fnull\u001enull\u001fNo address",
+        "sort_order": null,
+        "state": 0,
+        "tags": "#root",
+        "title": "Full Show",
+        "type": "rss",
+        "username": "listener"
+       },
+       {
+        "author": null,
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": null,
+        "download_url": "https://feeds.example.invalid/preview.xml",
+        "downloaded": 1795780800000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 4,
+        "image_url": null,
+        "include_filter": "",
+        "is_paged": 0,
+        "keep_updated": 1,
+        "language": null,
+        "last_update": null,
+        "last_update_failed": 0,
+        "link": "https://example.invalid/preview",
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 1,
+        "next_page_link": null,
+        "password": null,
+        "payment_link": null,
+        "sort_order": null,
+        "state": 1,
+        "tags": "#root",
+        "title": "Preview Show",
+        "type": null,
+        "username": null
+       },
+       {
+        "author": null,
+        "auto_delete_action": 0,
+        "auto_download": 1,
+        "custom_title": null,
+        "description": null,
+        "download_url": "https://feeds.example.invalid/global.xml",
+        "downloaded": 1795897800000,
+        "episode_notification": 0,
+        "exclude_filter": "",
+        "feed_identifier": null,
+        "feed_playback_speed": -1,
+        "feed_skip_ending": 0,
+        "feed_skip_intro": 0,
+        "feed_skip_silence": 1,
+        "feed_volume_adaption": 0,
+        "file_url": null,
+        "hide": "",
+        "id": 5,
+        "image_url": null,
+        "include_filter": "",
+        "is_paged": 0,
+        "keep_updated": 1,
+        "language": null,
+        "last_update": null,
+        "last_update_failed": 0,
+        "link": null,
+        "minimal_duration_filter": -1,
+        "new_episodes_action": 0,
+        "next_page_link": null,
+        "password": null,
+        "payment_link": null,
+        "sort_order": null,
+        "state": 0,
+        "tags": "#root",
+        "title": null,
+        "type": null,
+        "username": null
+       }
+      ],
+      "Queue": [],
+      "SimpleChapters": [],
+      "android_metadata": [
+       {
+        "locale": "en_US"
+       }
+      ],
+      "ntp_export": [
+       {
+        "download_url": null,
+        "duration": null,
+        "e0": null,
+        "enclosure_url": null,
+        "episode": null,
+        "feed": null,
+        "feed_url": null,
+        "filesize": null,
+        "guid": null,
+        "id": 0,
+        "k": null,
+        "measured_duration": null,
+        "media": null,
+        "media_duration": null,
+        "media_id": null,
+        "mime_type": null,
+        "never_dated": null,
+        "pub_date": null,
+        "publication_time": null,
+        "role": "format",
+        "title": null,
+        "v": null,
+        "version": 1
+       },
+       {
+        "download_url": "https://cdn.example.invalid/pv-1.mp3",
+        "duration": 1800000,
+        "e0": 0,
+        "enclosure_url": "https://cdn.example.invalid/pv-1.mp3",
+        "episode": null,
+        "feed": 4,
+        "feed_url": "https://feeds.example.invalid/preview.xml",
+        "filesize": 1000,
+        "guid": "pv-1",
+        "id": 1,
+        "k": "rss-guid",
+        "measured_duration": null,
+        "media": 1,
+        "media_duration": 1800000,
+        "media_id": 1,
+        "mime_type": "audio/mpeg",
+        "never_dated": 0,
+        "pub_date": 1790856000000,
+        "publication_time": null,
+        "role": "episode",
+        "title": null,
+        "v": "pv-1",
+        "version": null
+       }
+      ]
+     },
+     "user_version": 3110000
+    },
+    "opml": {
+     "document": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<opml version=\"2.0\">\n  <head>\n    <title>NotTennaPod Subscriptions</title>\n    <dateCreated>28 Nov 26 21:30:00 +0100</dateCreated>\n  </head>\n  <body>\n    <outline text=\"https://feeds.example.invalid/bare.xml\" title=\"https://feeds.example.invalid/bare.xml\" xmlUrl=\"https://feeds.example.invalid/bare.xml\" />\n    <outline text=\"https://feeds.example.invalid/global.xml\" title=\"https://feeds.example.invalid/global.xml\" xmlUrl=\"https://feeds.example.invalid/global.xml\" />\n    <outline text=\"Full Show\" title=\"Full Show\" type=\"rss\" xmlUrl=\"https://feeds.example.invalid/full.xml\" htmlUrl=\"https://example.invalid/full\" />\n  </body>\n</opml>",
+     "file_name": "nottennapod-feeds-2026-11-28.opml"
+    }
+   },
+   "format": "nottennapod-export-android-v1",
+   "input": {
+    "catalog": [
+     {
+      "episode_id": "e1:956b8d1bddcf44e8c8affac4b215b36bcbc31e7a0604c0ce7a63d54dca4beec1",
+      "pub_date": 1790856000000,
+      "rowid": 1
+     }
+    ],
+    "export_time": 1795897800000,
+    "podcast_ranks": {
+     "p1:182c210e2c7c602b82fd50fa468570791c40201821bdf125fc71f55e1f7f5835": 2097152,
+     "p1:4fdee8f40f47beebcacb358fb240058597d774f2b6a35046da8fff58d98d952f": 1048576,
+     "p1:620d46db9dee9e2f6748395da53ccfc819a207c40831540fa41eb858a4444b0d": 5242880,
+     "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4": 3145728,
+     "p1:7495d667465228e61714b727a52c965e45e1acaba13e1ec01be03c534d1cc793": 4194304
+    },
+    "records": [
+     {
+      "entity": "episode",
+      "field_group": "history",
+      "id": "e1:956b8d1bddcf44e8c8affac4b215b36bcbc31e7a0604c0ce7a63d54dca4beec1",
+      "value": {
+       "generation_id": "g1:b70d22c1d0643ef121e07e6238f76608b92e09d4c55a79339a41516a0ce32e09",
+       "time": 1793620800000
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "identity",
+      "id": "e1:956b8d1bddcf44e8c8affac4b215b36bcbc31e7a0604c0ce7a63d54dca4beec1",
+      "value": {
+       "occurrence": {
+        "enclosure_url": "https://cdn.example.invalid/pv-1.mp3",
+        "guid": "pv-1",
+        "k": "rss-guid",
+        "v": "pv-1"
+       },
+       "podcast_id": "p1:7495d667465228e61714b727a52c965e45e1acaba13e1ec01be03c534d1cc793"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "last_played",
+      "id": "e1:956b8d1bddcf44e8c8affac4b215b36bcbc31e7a0604c0ce7a63d54dca4beec1",
+      "value": {
+       "generation_id": "g1:b70d22c1d0643ef121e07e6238f76608b92e09d4c55a79339a41516a0ce32e09",
+       "time": 1793620800000
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "metadata",
+      "id": "e1:956b8d1bddcf44e8c8affac4b215b36bcbc31e7a0604c0ce7a63d54dca4beec1",
+      "value": {
+       "chapter_url": null,
+       "chapters": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "image_url": null,
+       "link": null,
+       "media": {
+        "duration": 1800000,
+        "mime_type": "audio/mpeg",
+        "size": "1000",
+        "url": "https://cdn.example.invalid/pv-1.mp3"
+       },
+       "payment_link": null,
+       "pub_date": 1790856000000,
+       "revision": "00000000-0000-4000-8000-000000001f40",
+       "social_interact_url": null,
+       "title": "Previewed",
+       "transcript_type": null,
+       "transcript_url": null
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "play_state",
+      "id": "e1:956b8d1bddcf44e8c8affac4b215b36bcbc31e7a0604c0ce7a63d54dca4beec1",
+      "value": {
+       "generation_id": "g1:b70d22c1d0643ef121e07e6238f76608b92e09d4c55a79339a41516a0ce32e09",
+       "play_state": "played"
+      }
+     },
+     {
+      "entity": "episode",
+      "field_group": "played_time",
+      "id": "e1:956b8d1bddcf44e8c8affac4b215b36bcbc31e7a0604c0ce7a63d54dca4beec1",
+      "value": {
+       "generation_id": "g1:b70d22c1d0643ef121e07e6238f76608b92e09d4c55a79339a41516a0ce32e09",
+       "played_ms": 900000
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:182c210e2c7c602b82fd50fa468570791c40201821bdf125fc71f55e1f7f5835",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/archived.xml",
+         "url": "https://feeds.example.invalid/archived.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/archived.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:182c210e2c7c602b82fd50fa468570791c40201821bdf125fc71f55e1f7f5835",
+      "value": {
+       "author": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "funding": [],
+       "image_url": null,
+       "language": null,
+       "link": null,
+       "next_page_url": null,
+       "paged": false,
+       "revision": "00000000-0000-4000-8000-000000002335",
+       "title": "Archived Show",
+       "type": "atom"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "policy",
+      "id": "p1:182c210e2c7c602b82fd50fa468570791c40201821bdf125fc71f55e1f7f5835",
+      "value": {
+       "keep_updated": true,
+       "new_episodes_action": "nothing"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "refresh_status",
+      "id": "p1:182c210e2c7c602b82fd50fa468570791c40201821bdf125fc71f55e1f7f5835",
+      "value": {
+       "error": null,
+       "last_attempt": null,
+       "last_success": null,
+       "next_attempt": null
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:182c210e2c7c602b82fd50fa468570791c40201821bdf125fc71f55e1f7f5835",
+      "value": {
+       "generation_id": "g1:dee71cd1b41e83d3e9c33212d8a8b35eec3e93f3008c84e766305fa80109f519",
+       "state": "archived"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:4fdee8f40f47beebcacb358fb240058597d774f2b6a35046da8fff58d98d952f",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/bare.xml",
+         "url": "https://feeds.example.invalid/bare.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/bare.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:4fdee8f40f47beebcacb358fb240058597d774f2b6a35046da8fff58d98d952f",
+      "value": {
+       "generation_id": "g1:7613f0e202d37bb16647c0b14984749f762128b823182793ecab90471143dc57",
+       "state": "subscribed"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:620d46db9dee9e2f6748395da53ccfc819a207c40831540fa41eb858a4444b0d",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/global.xml",
+         "url": "https://feeds.example.invalid/global.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/global.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:620d46db9dee9e2f6748395da53ccfc819a207c40831540fa41eb858a4444b0d",
+      "value": {
+       "author": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "funding": [],
+       "image_url": null,
+       "language": null,
+       "link": null,
+       "next_page_url": null,
+       "paged": false,
+       "revision": "00000000-0000-4000-8000-000000002328",
+       "title": null,
+       "type": null
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "policy",
+      "id": "p1:620d46db9dee9e2f6748395da53ccfc819a207c40831540fa41eb858a4444b0d",
+      "value": {
+       "keep_updated": true,
+       "new_episodes_action": "global"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:620d46db9dee9e2f6748395da53ccfc819a207c40831540fa41eb858a4444b0d",
+      "value": {
+       "generation_id": "g1:ee9fd954c51ed5327d6b0e2c9024d4161261bf89c3e986ea95ca467f01e62515",
+       "state": "subscribed"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "credentials",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "secret_id": "00000000-0000-4000-8000-00000000012d"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/full.xml",
+         "url": "https://feeds.example.invalid/full.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/full.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "author": "Example Author",
+       "description": "<p>Show notes</p>",
+       "fetch_time": 1793534400000,
+       "funding": [
+        {
+         "content": "Support us",
+         "url": "https://pay.example.invalid/a"
+        },
+        {
+         "content": null,
+         "url": "https://pay.example.invalid/b"
+        },
+        {
+         "content": "No address",
+         "url": null
+        }
+       ],
+       "image_url": "https://example.invalid/full.jpg",
+       "language": "en-GB",
+       "link": "https://example.invalid/full",
+       "next_page_url": "https://feeds.example.invalid/full.xml?page=2",
+       "paged": true,
+       "revision": "00000000-0000-4000-8000-000000002331",
+       "title": "Full Show",
+       "type": "rss"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "policy",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "keep_updated": false,
+       "new_episodes_action": "queue"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "refresh_status",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "error": {
+        "code": 404,
+        "detail": "Not Found",
+        "label": "http_error"
+       },
+       "last_attempt": 1795845600000,
+       "last_success": 1795176000000,
+       "next_attempt": 1795849200000
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "state": "subscribed"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:7495d667465228e61714b727a52c965e45e1acaba13e1ec01be03c534d1cc793",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://feeds.example.invalid/preview.xml",
+         "url": "https://feeds.example.invalid/preview.xml"
+        }
+       ],
+       "refresh_url": "https://feeds.example.invalid/preview.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:7495d667465228e61714b727a52c965e45e1acaba13e1ec01be03c534d1cc793",
+      "value": {
+       "author": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "funding": [],
+       "image_url": null,
+       "language": null,
+       "link": "https://example.invalid/preview",
+       "next_page_url": null,
+       "paged": false,
+       "revision": "00000000-0000-4000-8000-000000002334",
+       "title": "Preview Show",
+       "type": null
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "policy",
+      "id": "p1:7495d667465228e61714b727a52c965e45e1acaba13e1ec01be03c534d1cc793",
+      "value": {
+       "keep_updated": true,
+       "new_episodes_action": "inbox"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "refresh_status",
+      "id": "p1:7495d667465228e61714b727a52c965e45e1acaba13e1ec01be03c534d1cc793",
+      "value": {
+       "error": null,
+       "last_attempt": 1795780800000,
+       "last_success": 1795780800000,
+       "next_attempt": null
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:7495d667465228e61714b727a52c965e45e1acaba13e1ec01be03c534d1cc793",
+      "value": {
+       "generation_id": "g1:b70d22c1d0643ef121e07e6238f76608b92e09d4c55a79339a41516a0ce32e09",
+       "state": "not_subscribed"
+      }
+     }
+    ],
+    "secrets": {
+     "00000000-0000-4000-8000-00000000012d": {
+      "password": "pässwörd 🔑",
+      "username": "listener"
+     }
+    },
+    "utc_offset_minutes": 60
+   },
+   "name": "podcast-columns"
+  },
+  {
+   "description": "a credentials record whose secret does not open: the database export fails (credentials_unavailable), the OPML export does not",
+   "expected": {
+    "android_db": {
+     "error": "credentials_unavailable"
+    },
+    "opml": {
+     "document": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<opml version=\"2.0\">\n  <head>\n    <title>NotTennaPod Subscriptions</title>\n    <dateCreated>28 Nov 26 20:30:00 +0000</dateCreated>\n  </head>\n  <body>\n    <outline text=\"Open Show\" title=\"Open Show\" type=\"rss\" xmlUrl=\"https://open.example.invalid/feed.xml\" />\n    <outline text=\"Private Show\" title=\"Private Show\" type=\"rss\" xmlUrl=\"https://private.example.invalid/feed.xml\" />\n  </body>\n</opml>",
+     "file_name": "nottennapod-feeds-2026-11-28.opml"
+    }
+   },
+   "format": "nottennapod-export-android-v1",
+   "input": {
+    "catalog": [],
+    "export_time": 1795897800000,
+    "podcast_ranks": {
+     "p1:4fdee8f40f47beebcacb358fb240058597d774f2b6a35046da8fff58d98d952f": 2097152,
+     "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4": 1048576
+    },
+    "records": [
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:4fdee8f40f47beebcacb358fb240058597d774f2b6a35046da8fff58d98d952f",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://open.example.invalid/feed.xml",
+         "url": "https://open.example.invalid/feed.xml"
+        }
+       ],
+       "refresh_url": "https://open.example.invalid/feed.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:4fdee8f40f47beebcacb358fb240058597d774f2b6a35046da8fff58d98d952f",
+      "value": {
+       "author": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "funding": [],
+       "image_url": null,
+       "language": null,
+       "link": null,
+       "next_page_url": null,
+       "paged": false,
+       "revision": "00000000-0000-4000-8000-000000002331",
+       "title": "Open Show",
+       "type": "rss"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:4fdee8f40f47beebcacb358fb240058597d774f2b6a35046da8fff58d98d952f",
+      "value": {
+       "generation_id": "g1:7613f0e202d37bb16647c0b14984749f762128b823182793ecab90471143dc57",
+       "state": "subscribed"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "credentials",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "secret_id": "00000000-0000-4000-8000-00000000012d"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "identity",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "aliases": [
+        {
+         "normalized": "https://private.example.invalid/feed.xml",
+         "url": "https://private.example.invalid/feed.xml"
+        }
+       ],
+       "refresh_url": "https://private.example.invalid/feed.xml"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "metadata",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "author": null,
+       "description": null,
+       "fetch_time": 1793534400000,
+       "funding": [],
+       "image_url": null,
+       "language": null,
+       "link": null,
+       "next_page_url": null,
+       "paged": false,
+       "revision": "00000000-0000-4000-8000-000000002334",
+       "title": "Private Show",
+       "type": "rss"
+      }
+     },
+     {
+      "entity": "podcast",
+      "field_group": "subscription",
+      "id": "p1:737b926d6f488535a307b257d489ae61bf614933819df9a255cce4f5fd8a38b4",
+      "value": {
+       "generation_id": "g1:83928eef28d6dc4013e5b7835a5034b8ab9fe1280b0081952d1583c8ab16f55b",
+       "state": "subscribed"
+      }
+     }
+    ],
+    "secrets": {},
+    "utc_offset_minutes": 0
+   },
+   "name": "credentials-unavailable"
+  }
+ ],
+ "suite": "export_android"
+}

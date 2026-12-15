@@ -212,7 +212,8 @@ func TestBearerRequestsNeedNoOrigin(t *testing.T) {
 	e.do(http.MethodPut, "/v1/installations/self", map[string]any{"name": "Phone"}, bearer(tok)).must(http.StatusOK)
 	e.revoke(bearer(tok), other).must(http.StatusOK)
 	e.addSecret("alice-password-2")
-	e.do(http.MethodPost, "/v1/account/password", map[string]any{"current": "alice-password-1", "new": "alice-password-2"}, bearer(tok)).must(http.StatusOK)
+	tok = e.do(http.MethodPost, "/v1/account/password", map[string]any{"current": "alice-password-1", "new": "alice-password-2"}, bearer(tok)).
+		must(http.StatusOK).str("token")
 	next := e.successor(bearer(tok), newID(), nonce).must(http.StatusOK).str("token")
 	e.do(http.MethodPost, "/v1/auth/device/sign-out", nil, bearer(next)).must(http.StatusOK)
 	e.list(bearer(next)).expect(http.StatusUnauthorized, "unauthorized")

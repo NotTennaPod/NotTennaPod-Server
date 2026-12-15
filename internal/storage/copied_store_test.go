@@ -9,8 +9,7 @@ import (
 )
 
 // A closed empty store's database and receipt keys copied to a new directory
-// start as a restored database (the test helper viewstest.NewDataDir relies
-// on it): the database says it had restore metadata, so the store moves the
+// start as a restored database: the database says it had restore metadata, so the store moves the
 // copy to a new timeline once, and the copy's next start is a plain restart.
 // With its metadata copied too, the copy holds every head the metadata
 // recorded, so it is the same database in another file: not a restore.

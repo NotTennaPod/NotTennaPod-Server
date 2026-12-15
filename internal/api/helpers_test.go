@@ -90,15 +90,17 @@ type env struct {
 
 	mu      sync.Mutex
 	secrets []string
+	// rebound is the browser's cookie jar after a registration: the bound
+	// session its answer set for the unbound one it cleared (PROTOCOL
+	// §17.15). Requests that present the unbound session present the bound
+	// one instead, as a browser's next request does; asSent() turns it off.
+	rebound map[string]string
 }
 
 func withHasher(h *auth.Hasher) func(*Config) { return func(c *Config) { c.Hasher = h } }
 func withPublicURL(u string) func(*Config)    { return func(c *Config) { c.PublicURL = u } }
 
 // newEnv opens a data directory holding an empty store with a setup code.
-// The store is a migrated copy (viewstest.NewDataDir) and starts as a
-// restored empty database; no API obligation depends on that, and the tests
-// of the first start use newFreshEnv.
 func newEnv(t *testing.T, opts ...func(*Config)) *env {
 	t.Helper()
 	return newEnvIn(t, viewstest.NewDataDir(t), opts...)
@@ -253,9 +255,78 @@ func (e *env) do(method, path string, body any, opts ...opt) *response {
 	for _, o := range opts {
 		o(req)
 	}
+	presented := e.jar(req)
 	rec := httptest.NewRecorder()
 	e.srv.ServeHTTP(rec, req)
-	return e.check(method+" "+path, rec.Result())
+	res := rec.Result()
+	if method == http.MethodPost && (path == "/v1/installations" || path == "/v1/account/password" ||
+		(strings.HasPrefix(path, "/v1/admin/accounts/") && strings.HasSuffix(path, "/password"))) {
+		e.rebind(presented, res.Cookies())
+	}
+	return e.check(method+" "+path, res)
+}
+
+// asSent sends the request's cookies as they are, past the env's jar.
+func asSent() opt { return func(r *http.Request) { r.Header.Set("X-Test-As-Sent", "1") } }
+
+// jar puts the bound session in place of each unbound one a registration
+// replaced, and returns the session values presented.
+func (e *env) jar(req *http.Request) []string {
+	if req.Header.Get("X-Test-As-Sent") != "" {
+		req.Header.Del("X-Test-As-Sent")
+		return nil
+	}
+	cookies := req.Cookies()
+	var presented []string
+	changed := false
+	e.mu.Lock()
+	for _, c := range cookies {
+		if !isSessionCookie(c.Name) {
+			continue
+		}
+		for next, ok := e.rebound[c.Value]; ok; next, ok = e.rebound[c.Value] {
+			c.Value, c.Name, changed = next, sessionCookieName(auth.HashCredential(next)), true
+		}
+		presented = append(presented, c.Value)
+	}
+	e.mu.Unlock()
+	if changed {
+		req.Header.Del("Cookie")
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+	}
+	return presented
+}
+
+// rebind records the bound session a registration's answer set in place of
+// a presented one it cleared.
+func (e *env) rebind(presented []string, set []*http.Cookie) {
+	var bound string
+	cleared := map[string]bool{}
+	for _, c := range set {
+		if !isSessionCookie(c.Name) {
+			continue
+		}
+		if c.MaxAge < 0 {
+			cleared[c.Name] = true
+		} else if c.Value != "" {
+			bound = c.Value
+		}
+	}
+	if bound == "" {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, p := range presented {
+		if cleared[sessionCookieName(auth.HashCredential(p))] || cleared[legacySessionCookie] {
+			if e.rebound == nil {
+				e.rebound = map[string]string{}
+			}
+			e.rebound[p] = bound
+		}
+	}
 }
 
 // netDo sends a request over a real connection to a test server.
@@ -353,7 +424,8 @@ func (e *env) checkError(r *response) {
 		e.t.Errorf("%s: error body %q lacks error and message", r.what, r.raw)
 	}
 	for k := range r.body {
-		if k != "error" && k != "message" && k != "retry_after" {
+		if k != "error" && k != "message" && k != "retry_after" && (k != "export" || code != "export_busy") &&
+			(k != "library" || code != "lineage_unknown") && (k != "derivation" || code != "server_busy") {
 			e.t.Errorf("%s: error body has unexpected field %q", r.what, k)
 		}
 	}

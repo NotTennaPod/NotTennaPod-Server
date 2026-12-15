@@ -231,6 +231,7 @@ func (m *mediaEnv) raw(method, path string, opts ...opt) *httptest.ResponseRecor
 	for _, o := range opts {
 		o(req)
 	}
+	m.jar(req)
 	rec := httptest.NewRecorder()
 	m.srv.ServeHTTP(rec, req)
 	return rec

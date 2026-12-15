@@ -18,14 +18,13 @@ import (
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/storage"
 )
 
-// A recovery after a restore derives the account from the restored state
-// (PROTOCOL §6.11, storage/rewind.go): the state it reaches is the one the
-// whole archive's replay gives.
+// A recovery after a restore (PROTOCOL §6.11): the state it reaches is the
+// one the whole archive's replay gives, however the devices' uploads
+// arrive.
 
 // fullDerivationAgrees checks, on a copy of the database, that deriving the
 // account from its whole archive changes nothing: the state the recovery
-// reached from the restored state is the full replay's (the rebuild
-// invariant, without closing the live account's window).
+// reached is the full replay's (the rebuild invariant, on a copy).
 func (e *env) fullDerivationAgrees(t *testing.T, when string) {
 	t.Helper()
 	ctx := context.Background()
@@ -42,16 +41,16 @@ func (e *env) fullDerivationAgrees(t *testing.T, when string) {
 	}
 }
 
-func derivations(t *testing.T) (all, rewound int64) {
+func derivations(t *testing.T) int64 {
 	t.Helper()
 	return protocol.RecoveryDerivations()
 }
 
-// rewoundScenario is a library, a backup, a day of three devices' use the
+// restoreScenario is a library, a backup, a day of three devices' use the
 // backup lacks (listening, favorites, played states, the queue and a new
 // subscription), and the restore; then a fourth device, signed in after it,
 // changes some of the same episodes before anything is recovered.
-type rewoundScenario struct {
+type restoreScenario struct {
 	*queueEnv
 	a, b, c, w *device
 	lost       []replicaCommit
@@ -59,11 +58,11 @@ type rewoundScenario struct {
 	want       map[string]string
 }
 
-func newRewoundScenario(t *testing.T) *rewoundScenario {
+func newRestoreScenario(t *testing.T) *restoreScenario {
 	t.Helper()
 	q := newQueueEnv(t, "one", "two", "three", "four")
 	q.replayCheck = false // a recovery rewrites the queue's replay state; the env's end check compares it
-	s := &rewoundScenario{queueEnv: q, a: q.device("A"), b: q.device("B"), c: q.device("C")}
+	s := &restoreScenario{queueEnv: q, a: q.device("A"), b: q.device("B"), c: q.device("C")}
 	ref := func(title string) map[string]any { return q.refs[title] }
 	q.pushOK(t, s.a, q.lfact(s.a, "favorite.set", ref("one"), map[string]any{"on": true}), "applied")
 	q.pushOK(t, s.a, q.add(t, s.a, atEnd(), "", "one", "two"), "applied")
@@ -109,10 +108,9 @@ func newRewoundScenario(t *testing.T) *rewoundScenario {
 // A registration recovered without its resolution and without the end
 // steps (a direct caller's request) is in the archive of a second backup;
 // after that backup's restore, a request's end steps resolve it
-// provisionally. The registration sorts before the restored state's base,
-// which a derivation from the base does not replay: the account is derived
-// from its whole archive, and gets the registration's podcast.
-func TestRecoveryResolvingARegistrationBeforeTheRestoredStateUsesTheArchive(t *testing.T) {
+// provisionally, and the account gets the registration's podcast as the
+// whole archive's replay does.
+func TestRecoveryResolvesARegistrationAfterASecondRestore(t *testing.T) {
 	ctx := context.Background()
 	q := newQueueEnv(t, "one")
 	q.replayCheck = false
@@ -142,10 +140,10 @@ func TestRecoveryResolvingARegistrationBeforeTheRestoredStateUsesTheArchive(t *t
 
 // Three devices recover one after another, and a device re-sends; after each
 // upload the state is the full replay's, and each upload derived the account
-// from the restored state.
-func TestRecoveryDerivesFromTheRestoredState(t *testing.T) {
-	s := newRewoundScenario(t)
-	all0, rewound0 := derivations(t)
+// once.
+func TestRecoveryUploadsOneAfterAnother(t *testing.T) {
+	s := newRestoreScenario(t)
+	all0 := derivations(t)
 	rb, _ := s.startRecovery(t, s.b, nil)
 	if st := statuses(rb.upload(t, entries(s.bHolds))); st["joined"] == 0 {
 		t.Fatalf("B's upload: %v", st)
@@ -168,9 +166,8 @@ func TestRecoveryDerivesFromTheRestoredState(t *testing.T) {
 	if s.headSeq(t) != head {
 		t.Fatalf("a repeated upload appended a commit")
 	}
-	all, rewound := derivations(t)
-	if all-all0 != 3 || rewound-rewound0 != 3 {
-		t.Fatalf("%d derivations, %d of them from the restored state; want 3 and 3", all-all0, rewound-rewound0)
+	if all := derivations(t); all-all0 != 3 {
+		t.Fatalf("%d derivations; want 3", all-all0)
 	}
 	// The recovered day is all there, with what W did after the restore.
 	rec := s.records()
@@ -182,40 +179,12 @@ func TestRecoveryDerivesFromTheRestoredState(t *testing.T) {
 			t.Errorf("%s = %q", k, rec[k])
 		}
 	}
-	// The window closes with a full rebuild (the end-of-test invariant's).
-}
-
-// Once a write has rewritten the account in bulk, or the server restarted
-// after the account was written since the restore, a recovery derives the
-// account from its whole archive again, and reaches the same state.
-func TestRecoveryWithoutTheRestoredStateUsesTheArchive(t *testing.T) {
-	for _, how := range []string{"restart", "rebuild"} {
-		t.Run(how, func(t *testing.T) {
-			s := newRewoundScenario(t)
-			switch how {
-			case "restart":
-				s.restart(t)
-			case "rebuild":
-				if _, err := s.svc.Rebuild(context.Background(), s.account); err != nil {
-					t.Fatal(err)
-				}
-			}
-			all0, rewound0 := derivations(t)
-			rc, _ := s.startRecovery(t, s.c, nil)
-			if st := statuses(rc.upload(t, own(s.lost, s.c))); st["joined"] != 3 || len(st) != 1 {
-				t.Fatalf("C's upload: %v", st)
-			}
-			if all, rewound := derivations(t); all-all0 != 1 || rewound != rewound0 {
-				t.Fatalf("%d derivations, %d from the restored state; want 1 and 0", all-all0, rewound-rewound0)
-			}
-		})
-	}
 }
 
 // An upload of an entry the restored archive orders after something it
 // already holds (from an older timeline than the restored one's last
-// commit) is derived from the whole archive.
-func TestRecoveryBeforeTheRestoredHeadUsesTheArchive(t *testing.T) {
+// commit) is joined, and the account derived once.
+func TestRecoveryOfAnEarlierTimelinesChange(t *testing.T) {
 	l := newListenEnv(t)
 	a := l.device("A")
 	backup := l.backup(t)
@@ -233,13 +202,13 @@ func TestRecoveryBeforeTheRestoredHeadUsesTheArchive(t *testing.T) {
 	second := l.backup(t)
 	l.restore(t, second)
 	a3 := l.successor(t, a)
-	all0, rewound0 := derivations(t)
+	all0 := derivations(t)
 	r, _ := l.startRecovery(t, a3, nil)
 	if st := statuses(r.upload(t, entries(lost))); st["joined"] == 0 {
 		t.Fatalf("the upload: %v", st)
 	}
-	if all, rewound := derivations(t); all-all0 != 1 || rewound != rewound0 {
-		t.Fatalf("%d derivations, %d from the restored state; want 1 and 0", all-all0, rewound-rewound0)
+	if all := derivations(t); all-all0 != 1 {
+		t.Fatalf("%d derivations; want 1", all-all0)
 	}
 	if got := l.records()["episode/"+l.ep+"/favorite"]; got == "" {
 		t.Fatalf("the recovered favorite is missing")
@@ -248,16 +217,14 @@ func TestRecoveryBeforeTheRestoredHeadUsesTheArchive(t *testing.T) {
 
 // Devices recovering together cost one derivation more than one device, not
 // one each (PROTOCOL §6.11): three devices' uploads within a minute, while
-// the first is being derived (held inside its publishing transaction, with
-// the account's rebuild claim and the writer), are joined in at most two
-// derivations, each device answered with its own results, and the state is
-// the full replay's.
+// the first's derivation is under way (held as its attempt starts, the batch
+// it joins taken), are joined in at most two derivations, each device
+// answered with its own results, and the state is the full replay's.
 func TestRecoveryOfDevicesTogetherSharesADerivation(t *testing.T) {
 	for _, staged := range []bool{false, true} {
-		t.Run(map[bool]string{false: "from the restored state", true: "staged from the archive"}[staged], func(t *testing.T) {
-			s := newRewoundScenario(t)
+		t.Run(map[bool]string{false: "in place", true: "staged"}[staged], func(t *testing.T) {
+			s := newRestoreScenario(t)
 			if staged {
-				s.restart(t) // no window: the archive is derived, staged
 				s.svc.StagingThreshold = 1
 			}
 			ctx := context.Background()
@@ -265,7 +232,7 @@ func TestRecoveryOfDevicesTogetherSharesADerivation(t *testing.T) {
 			var once, let sync.Once
 			release := func() { let.Do(func() { close(hold) }) }
 			s.svc.SetRecoveryJobHooksForTest(func(point string) error {
-				if point == "publish" {
+				if point == "attempt" {
 					once.Do(func() {
 						entered <- struct{}{}
 						<-hold
@@ -291,11 +258,10 @@ func TestRecoveryOfDevicesTogetherSharesADerivation(t *testing.T) {
 				{s.c, own(s.lost, s.c), map[string]int{"joined": 3}},
 				{s.a, entries(s.lost), nil},
 			}
-			all0, _ := derivations(t)
+			all0 := derivations(t)
 			results := make([]*protocol.RecoveryUploadResponse, len(ups))
 			errs := make([]error, len(ups))
-			// Each device opens its recovery first (an opening is busy while
-			// a derivation holds the account).
+			// Each device opens its recovery first.
 			submit := make([]func(), len(ups))
 			for i, u := range ups {
 				submit[i] = s.submitter(t, u.d, byte(10+i), u.list, &results[i], &errs[i])
@@ -308,7 +274,7 @@ func TestRecoveryOfDevicesTogetherSharesADerivation(t *testing.T) {
 					submit[i]()
 				}()
 				if i == 0 {
-					<-entered // the first derivation holds the account and the writer
+					<-entered // the first derivation is under way
 				} else {
 					// Queued for the next derivation, in arrival order.
 					waitFor(t, func() bool { return s.svc.RecoveryJobsQueuedForTest(s.account) == i })
@@ -325,7 +291,7 @@ func TestRecoveryOfDevicesTogetherSharesADerivation(t *testing.T) {
 					t.Fatalf("upload %d: %v", i, st)
 				}
 			}
-			if all, _ := derivations(t); all-all0 > 2 {
+			if all := derivations(t); all-all0 > 2 {
 				t.Fatalf("%d derivations for three devices; want at most two", all-all0)
 			}
 			if n := s.jobRows(t); n != 0 {
@@ -338,10 +304,10 @@ func TestRecoveryOfDevicesTogetherSharesADerivation(t *testing.T) {
 
 // Devices reconnecting right after a restore send their uploads within a
 // moment of each other: the first is still being evaluated at once
-// (recoveryUploadCheap), holding the account's rebuild claim, when the others
-// arrive. None is answered server_busy: each waits for the account's next
-// derivation, which joins every one that has arrived, and the state it
-// reaches is the full replay's.
+// (recoveryUploadCheap) when the others arrive. None is answered
+// server_busy: each waits for the account's next derivation, which starts
+// once the evaluations in flight have ended and joins every one that has
+// arrived, and the state it reaches is the full replay's.
 func TestRecoveryUploadsArrivingTogetherShareADerivation(t *testing.T) {
 	type upload struct {
 		d   *device
@@ -350,32 +316,30 @@ func TestRecoveryUploadsArrivingTogetherShareADerivation(t *testing.T) {
 	cases := []struct {
 		name   string
 		staged bool
-		ups    func(s *rewoundScenario) []upload
+		ups    func(s *restoreScenario) []upload
 		most   int64
 	}{
-		{"two uploads", false, func(s *rewoundScenario) []upload { return []upload{{s.a, "A"}, {s.c, "C"}} }, 1},
-		{"three finals", false, func(s *rewoundScenario) []upload { return []upload{{s.a, "A"}, {s.b, "B"}, {s.c, "C"}} }, 2},
-		{"three finals, staged from the archive", true, func(s *rewoundScenario) []upload {
+		{"two uploads", false, func(s *restoreScenario) []upload { return []upload{{s.a, "A"}, {s.c, "C"}} }, 1},
+		{"three finals", false, func(s *restoreScenario) []upload { return []upload{{s.a, "A"}, {s.b, "B"}, {s.c, "C"}} }, 2},
+		{"three finals, staged", true, func(s *restoreScenario) []upload {
 			return []upload{{s.a, "A"}, {s.b, "B"}, {s.c, "C"}}
 		}, 2},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			s := newRewoundScenario(t)
+			s := newRestoreScenario(t)
 			if tc.staged {
-				s.restart(t) // no window: the archive is derived, staged
 				s.svc.StagingThreshold = 1
 			}
 			ctx := context.Background()
 			hold, entered := make(chan struct{}), make(chan struct{})
-			var once, let sync.Once
+			var first atomic.Bool
+			var let sync.Once
 			release := func() { let.Do(func() { close(hold) }) }
 			s.svc.SetRecoveryJobHooksForTest(func(point string) error {
-				if point == "cheap" {
-					once.Do(func() {
-						close(entered) // the first upload's evaluation holds the rebuild claim
-						<-hold
-					})
+				if point == "cheap" && first.CompareAndSwap(false, true) {
+					close(entered) // the first upload's evaluation, held; the others' go on
+					<-hold
 				}
 				return nil
 			}, 5*time.Minute, time.Millisecond)
@@ -395,7 +359,7 @@ func TestRecoveryUploadsArrivingTogetherShareADerivation(t *testing.T) {
 				want[i] = len(list)
 				submit[i] = s.submitter(t, u.d, byte(40+i), list, &results[i], &errs[i])
 			}
-			all0, _ := derivations(t)
+			all0 := derivations(t)
 			var wg sync.WaitGroup
 			answered := make([]chan struct{}, len(ups))
 			for i := range ups {
@@ -429,7 +393,7 @@ func TestRecoveryUploadsArrivingTogetherShareADerivation(t *testing.T) {
 					t.Fatalf("upload %d (%s): %v; want %d joined", i, ups[i].who, st, want[i])
 				}
 			}
-			all, _ := derivations(t)
+			all := derivations(t)
 			t.Logf("%d derivations for %d uploads", all-all0, len(ups))
 			if all-all0 > tc.most {
 				t.Fatalf("%d derivations for %d uploads arriving together; want at most %d", all-all0, len(ups), tc.most)
@@ -442,12 +406,121 @@ func TestRecoveryUploadsArrivingTogetherShareADerivation(t *testing.T) {
 	}
 }
 
+// An upload that joins nothing and one that joins are evaluated at once
+// together, and the first is answered while the second is still evaluated.
+// The account's jobs stay one entry: the second's job gets the account's one
+// runner, and a third device's upload meanwhile waits for that runner's next
+// derivation, never answered server_busy and never served by a second
+// runner.
+func TestUploadAnsweredWhileAnotherIsEvaluatedKeepsOneRunner(t *testing.T) {
+	s := newRestoreScenario(t)
+	ctx := context.Background()
+	first, second, held := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	gate := func() (chan struct{}, func()) {
+		c, once := make(chan struct{}), &sync.Once{}
+		open := func() { once.Do(func() { close(c) }) }
+		t.Cleanup(open)
+		return c, open
+	}
+	letFirst, openFirst := gate()
+	letSecond, openSecond := gate()
+	letRunner, openRunner := gate()
+	var cheap, attempts atomic.Int32
+	s.svc.SetRecoveryJobHooksForTest(func(point string) error {
+		switch {
+		case point == "cheap":
+			switch cheap.Add(1) {
+			case 1:
+				close(first)
+				<-letFirst
+			case 2:
+				close(second)
+				<-letSecond
+			}
+		case point == "attempt" && attempts.Add(1) == 1:
+			close(held) // the account's runner, before its first derivation
+			<-letRunner
+		}
+		return nil
+	}, 5*time.Minute, time.Millisecond)
+	stop, err := s.svc.StartRecoveryJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	defer func() { openFirst(); openSecond(); openRunner() }() // before stop: the held work ends
+	part := frameEntry(t, own(s.lost, s.a)[0], 64)[0]
+	bList, cList := own(s.lost, s.b), own(s.lost, s.c)
+	results := make([]*protocol.RecoveryUploadResponse, 3)
+	errs := make([]error, 3)
+	submit := []func(){
+		s.submitter(t, s.a, 60, []protocol.RecoveryEntry{part}, &results[0], &errs[0]),
+		s.submitter(t, s.b, 61, bList, &results[1], &errs[1]),
+		s.submitter(t, s.c, 62, cList, &results[2], &errs[2]),
+	}
+	done := make([]chan struct{}, 3)
+	for i := range done {
+		done[i] = make(chan struct{})
+	}
+	run := func(i int) {
+		go func() {
+			defer close(done[i])
+			submit[i]()
+		}()
+	}
+	run(0)
+	<-first
+	run(1)
+	<-second
+	openFirst() // A's part is answered while B's upload is still evaluated
+	<-done[0]
+	if errs[0] != nil || statuses(results[0])["part_stored"] != 1 {
+		t.Fatalf("A's part: %v %v", statuses(results[0]), errs[0])
+	}
+	openSecond() // B's upload joins: its job gets the runner
+	<-held
+	select {
+	case <-s.svc.RecoveryJobDoneForTest(s.account):
+		t.Fatal("the account's jobs were forgotten while its runner serves B's job")
+	default:
+	}
+	run(2)
+	waitFor(t, func() bool {
+		select {
+		case <-done[2]:
+			return true
+		default:
+		}
+		return s.svc.RecoveryJobsQueuedForTest(s.account) == 1 || attempts.Load() > 1
+	})
+	select {
+	case <-done[2]:
+		t.Fatalf("C's upload answered while the runner held B's job: %v %v", statuses(results[2]), errs[2])
+	default:
+	}
+	if n := attempts.Load(); n != 1 {
+		t.Fatalf("%d derivation attempts while the account's runner was held; want its one runner", n)
+	}
+	openRunner()
+	<-done[1]
+	<-done[2]
+	for i, want := range map[int]int{1: len(bList), 2: len(cList)} {
+		if errs[i] != nil || statuses(results[i])["joined"] != want {
+			t.Fatalf("upload %d: %v %v; want %d joined", i, statuses(results[i]), errs[i], want)
+		}
+	}
+	if n := s.jobRows(t); n != 0 {
+		t.Fatalf("%d job rows left", n)
+	}
+	s.fullDerivationAgrees(t, "after the uploads")
+}
+
 // The server stops while one upload's job is about to run and another's row
 // is about to be written: the account's runner ends first, the row's write
 // after it. Each request is answered (server_busy), each job ends once, and
 // the next start resumes what was stored to its end.
 func TestRecoveryUploadsStopWithTheServer(t *testing.T) {
-	s := newRewoundScenario(t)
+	s := newRestoreScenario(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	attempt, letAttempt := make(chan struct{}), make(chan struct{})
@@ -532,7 +605,7 @@ func TestRecoveryUploadsStopWithTheServer(t *testing.T) {
 
 // submitter opens d's recovery and gives it a credential of its own, and
 // returns a function submitting its upload of list as a recovery job.
-func (s *rewoundScenario) submitter(t *testing.T, d *device, n byte, list []protocol.RecoveryEntry, resp **protocol.RecoveryUploadResponse,
+func (s *restoreScenario) submitter(t *testing.T, d *device, n byte, list []protocol.RecoveryEntry, resp **protocol.RecoveryUploadResponse,
 	err *error) func() {
 	t.Helper()
 	ctx := context.Background()
@@ -595,7 +668,7 @@ func waitFor(t *testing.T, cond func() bool) {
 // phone, which lost its receipt, pushes its subscription again: a
 // provisional receipt that creates the same podcast. Last, C recovers its
 // change, which sorts after the second backup's base.
-func joinedAnywayScenario(t *testing.T, settled bool) (e *env, all, rewound int64) {
+func joinedAnywayScenario(t *testing.T, settled bool) (e *env, all int64) {
 	t.Helper()
 	e = newEnv(t)
 	a, b, c := e.device("A"), e.device("B"), e.device("C")
@@ -640,7 +713,7 @@ func joinedAnywayScenario(t *testing.T, settled bool) (e *env, all, rewound int6
 			t.Fatalf("B's push again: %+v", again)
 		}
 	}
-	all, rewound = derivations(t)
+	all = derivations(t)
 	rc, _ := e.startRecovery(t, c, nil)
 	if st := statuses(rc.upload(t, own(lost, c))); st["joined"] != 1 || len(st) != 1 {
 		t.Fatalf("C's upload: %v", st)
@@ -649,30 +722,27 @@ func joinedAnywayScenario(t *testing.T, settled bool) (e *env, all, rewound int6
 	if got := e.records()["podcast/"+p+"/subscription"]; got == "" {
 		t.Fatalf("the podcast's subscription is missing")
 	}
-	all2, rewound2 := derivations(t)
-	return e, all2 - all, rewound2 - rewound
+	return e, derivations(t) - all
 }
 
 // A backup taken while a recovery has joined a registration whose podcast
 // the archive does not create yet is not the replay of its archive up to its
 // last entry: the full replay holds that registration back until the
-// podcast exists. After its restore, when the podcast's creation arrives
-// after the restored state (a provisional receipt), the account is derived
-// from its whole archive, and the registration takes effect.
-func TestRecoveryAfterARestoreOfAnUnsettledBackupUsesTheArchive(t *testing.T) {
-	_, all, rewound := joinedAnywayScenario(t, false)
-	if all != 1 || rewound != 0 {
-		t.Fatalf("%d derivations, %d from the restored state; want 1 and 0", all, rewound)
+// podcast exists. After its restore, when the podcast's creation arrives (a
+// provisional receipt), the registration takes effect, as in the whole
+// archive's replay, in one derivation.
+func TestRecoveryAfterARestoreOfAnUnsettledBackup(t *testing.T) {
+	if _, all := joinedAnywayScenario(t, false); all != 1 {
+		t.Fatalf("%d derivations; want 1", all)
 	}
 }
 
 // A backup taken once the registration took effect (and the recoveries
 // finished) is the replay of its archive: after its restore, a recovery is
-// derived from the restored state.
-func TestRecoveryAfterARestoreOfASettledBackupUsesTheRestoredState(t *testing.T) {
-	_, all, rewound := joinedAnywayScenario(t, true)
-	if all != 1 || rewound != 1 {
-		t.Fatalf("%d derivations, %d from the restored state; want 1 and 1", all, rewound)
+// one derivation that reaches the whole archive's replay.
+func TestRecoveryAfterARestoreOfASettledBackup(t *testing.T) {
+	if _, all := joinedAnywayScenario(t, true); all != 1 {
+		t.Fatalf("%d derivations; want 1", all)
 	}
 }
 
@@ -747,6 +817,55 @@ func TestRecoveryAcrossTwoRestoresIsTheFullReplay(t *testing.T) {
 					upload(names[i], "after the second restore")
 				}
 			}
+		})
+	}
+}
+
+// An account not yet compacted keeps its whole history, so a recovery
+// refuses nothing before its replay base's F (PROTOCOL §17.1, §17.13): a
+// lost entry that sorts before F is joined, by protocol 1 and by protocol
+// 2, and the account reaches its whole archive's replay (the derivation
+// starts before the entry, not from the base).
+func TestUncompactedAccountJoinsBeforeItsBase(t *testing.T) {
+	for _, version := range []int{protocol.Version1, protocol.Version2} {
+		t.Run(fmt.Sprint("protocol ", version), func(t *testing.T) {
+			ctx := context.Background()
+			l := newListenEnv(t)
+			a, b := l.device("A"), l.device("B")
+			two, three := l.episodeRef(l.p, l.g, "two"), l.episodeRef(l.p, l.g, "three")
+			l.pushOK(t, a, l.lfact(a, "favorite.set", l.ref, map[string]any{"on": true}), "applied")
+			backup := l.backup(t)
+			atBackup := l.headSeq(t)
+			l.clock += minute
+			mark := l.lfact(a, "episode.mark_played", two, map[string]any{"reset_position": true})
+			l.pushOK(t, a, mark, "applied")
+			lost := l.logCommits(t, atBackup)
+			l.restore(t, backup)
+			b2 := l.successor(t, b)
+			l.clock += minute
+			l.pushOK(t, b2, l.lfact(b2, "favorite.set", three, map[string]any{"on": true}), "applied")
+			// The base at the head: the lost timeline's entry sorts before F.
+			l.endRecovery(t)
+			l.advanceBase(t, l.headRevision())
+			a2 := l.successor(t, a)
+			r, _ := l.startRecovery(t, a2, nil)
+			var resp *protocol.RecoveryUploadResponse
+			if version == protocol.Version1 {
+				resp = r.upload(t, own(lost, a))
+			} else {
+				resp = r.uploadV2(t, own(lost, a), true)
+			}
+			if st := statuses(resp); st["joined"] == 0 || len(st) != 1 {
+				t.Fatalf("the lost entry before F on an account not compacted: %v %+v", st, resp.Results)
+			}
+			waitFor(t, func() bool {
+				pending, err := l.svc.DerivationPending(ctx, l.account)
+				return err == nil && !pending
+			})
+			if !archived(t, l.env, mark["op_id"].(string)) {
+				t.Fatal("the joined entry is not archived")
+			}
+			l.fullDerivationAgrees(t, "after a join before F")
 		})
 	}
 }

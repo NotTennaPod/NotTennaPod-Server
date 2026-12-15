@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -33,7 +35,8 @@ import (
 
 const (
 	stagedName       = databaseName + ".restoring"
-	stagedSourceName = stagedName + ".src" // the backup's bytes, copied for staging
+	stagedSourceName = stagedName + ".src"   // the backup's bytes, copied for staging
+	stagedBasesName  = stagedName + ".bases" // the backup's replay bases, staged
 	preRestorePrefix = databaseName + ".pre-restore-"
 	// restoreTempPrefix names the temporaries of a restore's verification.
 	restoreTempPrefix = ".nottennapod-restore-"
@@ -54,7 +57,7 @@ var ErrRestoreInProgress = errors.New("storage: another restore is finishing")
 // RestoreOptions are the restore command's inputs.
 type RestoreOptions struct {
 	DataDir    string
-	Backup     string // the backup file
+	Backup     string // the backup folder, or a single-file backup from before protocol 2
 	Bundle     []byte // the key bundle file's contents
 	Passphrase []byte
 	Out        io.Writer // receives the report before the restore record is cleared; may be nil
@@ -66,6 +69,7 @@ type RestoreReport struct {
 	Backup     string `json:"backup"`
 	Epoch      int64  `json:"epoch"`
 	PreRestore string `json:"pre_restore,omitempty"` // file name the old database is kept as
+	BasesAside string `json:"bases_aside,omitempty"` // folder the replaced replay bases are kept in
 	// LoginsFrom says where logins came from and, for "backup", why.
 	LoginsFrom       string   `json:"logins_from"`
 	Restored         []string `json:"restored"`
@@ -87,6 +91,9 @@ func (r *RestoreReport) String() string {
 	fmt.Fprintf(&b, "Every account is now at epoch %d.\n", r.Epoch)
 	if r.PreRestore != "" {
 		fmt.Fprintf(&b, "The previous database is kept as %s (it is never deleted automatically).\n", r.PreRestore)
+	}
+	if r.BasesAside != "" {
+		fmt.Fprintf(&b, "The previous replay bases are kept in %s (never deleted automatically).\n", r.BasesAside)
 	}
 	list := func(title string, names []string) {
 		if len(names) > 0 {
@@ -201,6 +208,11 @@ func restore(ctx context.Context, cfg config, opts RestoreOptions) (*RestoreRepo
 		}
 	}
 	bundle, serverID, digest := v.bundle, v.serverID, v.digest
+	// What the backup does not bring back is said before anything runs
+	// (PROTOCOL §17.15, "Import evidence and the anchor").
+	if v.imports.warning != "" && opts.Out != nil {
+		fmt.Fprint(opts.Out, v.imports.warning)
+	}
 	if h := cfg.hooks.restoreFault; h != nil {
 		if err := h("verified"); err != nil {
 			return nil, err
@@ -232,7 +244,10 @@ func restore(ctx context.Context, cfg config, opts RestoreOptions) (*RestoreRepo
 	if err := m.update("restore-"+stepStage, func(st *restoreState) {
 		st.KeysExportedAt = max(st.KeysExportedAt, exported)
 		st.Restore = &restoreProgress{Step: stepStage, Backup: backup, BackupSHA256: digest, StartedAt: now.UnixMilli(), Incarnation: contract.NewUUID(),
-			PreRestore: pre, NewMetadata: st.ServerID == ""}
+			PreRestore: pre, NewMetadata: st.ServerID == "", UndoReplace: v.imports.undo}
+		if v.manifest != nil {
+			st.Restore.Folder, st.Restore.Libraries = true, v.manifest.Libraries
+		}
 		if st.ServerID == "" {
 			st.ServerID = serverID
 		}
@@ -246,33 +261,36 @@ func restore(ctx context.Context, cfg config, opts RestoreOptions) (*RestoreRepo
 type verifiedBackup struct {
 	bundle   keys.Bundle
 	serverID string
-	digest   string       // the verified bytes' SHA-256
-	identity fileIdentity // the verified file
+	digest   string       // the verified bytes' SHA-256 (a folder's: its main file's)
+	identity fileIdentity // the verified file (a folder's main file)
+	manifest *Manifest    // a folder's verified manifest
+	imports  importsNote  // the live database's imports the backup lacks
 }
 
 // verifyBackup verifies the backup and the bundle (verify) and binds the
 // restore to the file and the bytes it verified: the staged copy is checked
 // against both.
 func (r *restorer) verifyBackup(backup string, opts RestoreOptions) (*verifiedBackup, error) {
-	id, err := identityOf(backup)
+	file := BackupMainFile(backup)
+	id, err := identityOf(file)
 	if err != nil {
 		return nil, fmt.Errorf("%w: cannot read the backup %s: %v", ErrRestoreRefused, backup, err)
 	}
-	digest, err := fileDigest(backup)
+	digest, err := fileDigest(file)
 	if err != nil {
 		return nil, fmt.Errorf("%w: cannot read the backup %s: %v", ErrRestoreRefused, backup, err)
 	}
-	bundle, serverID, err := r.verify(backup, opts, digest)
+	bundle, serverID, m, note, err := r.verify(backup, opts, digest)
 	if err != nil {
 		return nil, err
 	}
-	if after, err := fileDigest(backup); err != nil || after != digest {
+	if after, err := fileDigest(file); err != nil || after != digest {
 		return nil, fmt.Errorf("%w: the backup changed while it was being verified", ErrRestoreRefused)
 	}
-	if after, err := identityOf(backup); err != nil || after != id {
+	if after, err := identityOf(file); err != nil || after != id {
 		return nil, fmt.Errorf("%w: the backup was replaced while it was being verified", ErrRestoreRefused)
 	}
-	return &verifiedBackup{bundle: bundle, serverID: serverID, digest: digest, identity: id}, nil
+	return &verifiedBackup{bundle: bundle, serverID: serverID, digest: digest, identity: id, manifest: m, imports: note}, nil
 }
 
 // prestage copies the backup to the staged source from the file that was
@@ -284,7 +302,7 @@ func (r *restorer) prestage(backup string, v *verifiedBackup) (err error) {
 	if err := removeStagedCopy(r.dir); err != nil {
 		return err
 	}
-	in, err := os.Open(backup)
+	in, err := os.Open(BackupMainFile(backup))
 	if err != nil {
 		return fmt.Errorf("%w: cannot read the backup %s: %v", ErrRestoreRefused, backup, err)
 	}
@@ -348,7 +366,7 @@ func (r *restorer) copySource(in *os.File) (string, error) {
 }
 
 // removeStagedCopy removes the staged file, anything SQLite left beside it,
-// and the staged source.
+// the staged source and the staged bases.
 func removeStagedCopy(dir string) error {
 	staged := filepath.Join(dir, stagedName)
 	for _, sfx := range []string{"", "-wal", "-shm", "-journal", ".src"} {
@@ -356,7 +374,7 @@ func removeStagedCopy(dir string) error {
 			return err
 		}
 	}
-	return nil
+	return os.RemoveAll(filepath.Join(dir, stagedBasesName))
 }
 
 // newFolder is what a restore into a new data directory makes before
@@ -516,12 +534,14 @@ func (r *restorer) run() error {
 			live := inspectLive(r.ctx, r.path(databaseName))
 			// PROTOCOL §11.4: E is above the high-water mark and every epoch of
 			// the backup and the live database, and is persisted before any
-			// database write; the auth revision rises above every value known.
+			// database write. The credentials' rule, auth revision and floor
+			// (PROTOCOL §17.15) are fixed here too.
 			epoch := max(st.EpochHighWater, staged.maxEpoch, live.facts.maxEpoch) + 1
-			rev := max(staged.authRevision, live.facts.authRevision, st.AuthRevision, st.PendingAuthRevision) + 1
+			plan := r.planCredentials(st, p, staged, live)
 			if err := r.m.update("restore-"+stepTransition, func(st *restoreState) {
 				st.EpochHighWater = max(st.EpochHighWater, epoch)
-				st.Restore.Step, st.Restore.Epoch, st.Restore.AuthRevision = stepTransition, epoch, rev
+				st.Restore.Step, st.Restore.Epoch, st.Restore.AuthRevision = stepTransition, epoch, plan.revision
+				st.Restore.Credentials, st.Restore.Floor = plan.mode.String(), plan.floor
 			}); err != nil {
 				return err
 			}
@@ -546,6 +566,14 @@ func (r *restorer) run() error {
 			if err := r.swap(p); err != nil {
 				return err
 			}
+			// The restore checkpoint: the restored main file as the transition
+			// left it, with the manifest's heads (PROTOCOL §17.15).
+			if err := keepRestoreCheckpoint(r.dir, r.path(databaseName), p.Epoch, checkpointLibraries(p.Libraries), r.cfg.syncDir); err != nil {
+				return err
+			}
+			if err := r.fault("checkpoint-kept"); err != nil {
+				return err
+			}
 			id, err := identityOf(r.path(databaseName))
 			if err != nil {
 				return err
@@ -559,7 +587,7 @@ func (r *restorer) run() error {
 				st.Incarnation, st.NextIncarnation, st.DBFile, st.Heads = p.Incarnation, "", &id, heads
 				var entries []authEntry
 				if p.Report == nil || !p.Report.SignInsKept {
-					entries = []authEntry{{All: true}}
+					entries = []authEntry{{All: true, Cause: "restore"}}
 				}
 				addToJournal(st, p.AuthRevision, entries)
 				st.EpochHighWater = max(st.EpochHighWater, p.Epoch)
@@ -585,11 +613,15 @@ func (r *restorer) run() error {
 // returns the bundle and the backup's server ID. digest is the backup's
 // SHA-256, taken before. A compressed backup is checked in two temporaries in
 // the data folder (a copy of it, then its database), which it removes.
-func (r *restorer) verify(backup string, opts RestoreOptions, digest string) (_ keys.Bundle, _ string, err error) {
-	refuse := func(format string, args ...any) (keys.Bundle, string, error) {
-		return keys.Bundle{}, "", fmt.Errorf("%w: "+format, append([]any{ErrRestoreRefused}, args...)...)
+func (r *restorer) verify(backup string, opts RestoreOptions, digest string) (_ keys.Bundle, _ string, _ *Manifest, _ importsNote, err error) {
+	refuse := func(format string, args ...any) (keys.Bundle, string, *Manifest, importsNote, error) {
+		return keys.Bundle{}, "", nil, importsNote{}, fmt.Errorf("%w: "+format, append([]any{ErrRestoreRefused}, args...)...)
 	}
 	ctx := r.ctx
+	folder := IsBackupFolder(backup)
+	if folder {
+		backup = BackupMainFile(backup)
+	}
 	if fi, err := os.Stat(backup); err != nil || !fi.Mode().IsRegular() {
 		return refuse("cannot read the backup %s: %v", backup, err)
 	}
@@ -674,7 +706,7 @@ func (r *restorer) verify(backup string, opts RestoreOptions, digest string) (_ 
 		dbPath, done, err = r.verifyCompressed(file, size, v2, keyByID, digest)
 		defer done()
 		if err != nil {
-			return keys.Bundle{}, "", err
+			return keys.Bundle{}, "", nil, importsNote{}, err
 		}
 		dbSize, temps = v2.DatabaseSize, size+v2.DatabaseSize
 	}
@@ -710,7 +742,42 @@ func (r *restorer) verify(backup string, opts RestoreOptions, digest string) (_ 
 	// A database this server would refuse to migrate is refused before
 	// anything is recorded.
 	if err := guardPendingMigrations(ctx, db, embeddedMigrations); err != nil {
-		return keys.Bundle{}, "", fmt.Errorf("%w: %w", ErrRestoreRefused, err)
+		return keys.Bundle{}, "", nil, importsNote{}, fmt.Errorf("%w: %w", ErrRestoreRefused, err)
+	}
+	// A backup folder: its manifest's MAC, its main file's digest, then each
+	// base file, decoded and at its entry's position (PROTOCOL §17.15). A
+	// main file that records bases is only restored with them.
+	var m *Manifest
+	bases := int64(0)
+	if folder {
+		got, err := ReadManifest(filepath.Dir(backup), serverID, keyByID)
+		if err != nil {
+			return refuse("%v", err)
+		}
+		if got.Main.SHA256 != digest {
+			return refuse("the backup's main file is not the one its manifest names")
+		}
+		// Each base is checked through a copy and its decoded database, each
+		// write asking the data folder's space (the check's own temporaries
+		// still there).
+		decoded, err := verifyFolderFiles(ctx, filepath.Dir(backup), r.dir, restoreTempPrefix, got, keyByID, r.spaceGuard, false)
+		if err != nil {
+			if errors.Is(err, ErrNoSpace) {
+				return keys.Bundle{}, "", nil, importsNote{}, fmt.Errorf("%w: %w", ErrRestoreRefused, err)
+			}
+			return refuse("%v", err)
+		}
+		if recorded, err := recordedBases(ctx, db); err != nil {
+			return refuse("cannot read the backup's replay bases: %v", err)
+		} else if len(recorded) != len(got.files())-1 {
+			return refuse("the backup's manifest does not list the replay bases its main file records")
+		}
+		m = &got
+		bases = stagedBasesNeed(got, decoded)
+	} else if recorded, err := recordedBases(ctx, db); err != nil {
+		return refuse("cannot read the backup's replay bases: %v", err)
+	} else if len(recorded) > 0 {
+		return refuse("%s is the main file of a backup folder; restore the folder %s", filepath.Base(backup), filepath.Dir(backup))
 	}
 	// The whole restore must fit (PROTOCOL §11.4), counted from the backup's
 	// own sizes: its copy, its database and what SQLite writes updating it,
@@ -720,10 +787,30 @@ func (r *restorer) verify(backup string, opts RestoreOptions, digest string) (_ 
 	if err != nil {
 		return refuse("cannot read the backup's schema version: %v", err)
 	}
-	if err := r.needFree(restoreNeed(format, size, dbSize, version), temps, "restore this backup"); err != nil {
-		return keys.Bundle{}, "", fmt.Errorf("%w: %w", ErrRestoreRefused, err)
+	// Without clones, the restore checkpoint is a full copy of the database,
+	// and a derivation stages one more (PROTOCOL §17.15).
+	if m != nil && !canClone(r.dir) {
+		bases += 2 * dbSize
 	}
-	return bundle, f.serverID, nil
+	if err := r.needFree(restoreNeed(format, size, dbSize, version)+bases, temps, "restore this backup"); err != nil {
+		return keys.Bundle{}, "", nil, importsNote{}, fmt.Errorf("%w: %w", ErrRestoreRefused, err)
+	}
+	return bundle, f.serverID, m, importsAfter(ctx, db, r.path(databaseName), backup, m), nil
+}
+
+// stagedBasesNeed is what a folder's replay bases add to the data folder
+// while they are staged: every base's decoded database (decoded, its
+// verified size) and the copy of the largest base file, which staging
+// makes of one at a time.
+func stagedBasesNeed(m Manifest, decoded []int64) int64 {
+	var n, largest int64
+	for _, d := range decoded {
+		n += d
+	}
+	for _, f := range m.files()[1:] {
+		largest = max(largest, f.Size)
+	}
+	return n + largest
 }
 
 // restoreNeed is the most a restore of a backup of size bytes (holding a
@@ -852,6 +939,12 @@ func hasTable(ctx context.Context, q rowQuerier, name string) (bool, error) {
 	return n > 0, err
 }
 
+func hasColumn(ctx context.Context, q rowQuerier, table, column string) (bool, error) {
+	var n int
+	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, table, column).Scan(&n)
+	return n > 0, err
+}
+
 func receiptKeyRows(ctx context.Context, q rowQuerier) ([]ReceiptKey, error) {
 	if ok, err := hasTable(ctx, q, "receipt_keys"); err != nil || !ok {
 		return nil, err
@@ -943,7 +1036,9 @@ func verifySealed(ctx context.Context, q rowQuerier, secretsKey []byte) error {
 func verifyMACs(ctx context.Context, q rowQuerier, keyByID map[string][]byte) error {
 	// A receipt authenticates its fact: the fact's content hash must be the
 	// stored one and the signed one, under the same op ID.
-	rows, err := q.QueryContext(ctx, `SELECT account_id, op_id, content_hash, fact, receipt FROM facts`)
+	// A compacted row (PROTOCOL §17.3) has no body to check: its evidence was
+	// checked when it was compacted.
+	rows, err := q.QueryContext(ctx, `SELECT account_id, op_id, content_hash, fact, receipt FROM facts WHERE fact IS NOT NULL`)
 	if err != nil {
 		return err
 	}
@@ -964,8 +1059,8 @@ func verifyMACs(ctx context.Context, q rowQuerier, keyByID map[string][]byte) er
 		return err
 	}
 	for _, t := range []struct{ what, query string }{
-		{"receipt", `SELECT account_id, op_id, receipt FROM facts`},
-		{"decision", `SELECT account_id, decision_id, decision FROM decisions`},
+		{"receipt", `SELECT account_id, op_id, receipt FROM facts WHERE receipt IS NOT NULL`},
+		{"decision", `SELECT account_id, decision_id, decision FROM decisions WHERE decision IS NOT NULL`},
 	} {
 		rows, err := q.QueryContext(ctx, t.query)
 		if err != nil {
@@ -1061,8 +1156,8 @@ func preRestoreName(dir string, t time.Time) (string, error) {
 			name = fmt.Sprintf("%s-%d", base, n)
 		}
 		taken := false
-		for _, sfx := range []string{"", "-wal", "-shm"} {
-			if _, err := os.Lstat(filepath.Join(dir, name+sfx)); err == nil {
+		for _, p := range []string{name, name + "-wal", name + "-shm", basesAsideName(name)} {
+			if _, err := os.Lstat(filepath.Join(dir, p)); err == nil {
 				taken = true
 			} else if !errors.Is(err, os.ErrNotExist) {
 				return "", err
@@ -1097,7 +1192,7 @@ func (r *restorer) stage(p *restoreProgress) (dbFacts, error) {
 			return dbFacts{}, err
 		}
 		removeTemps(r.dir, restoreTempPrefix)
-		in, err := os.Open(p.Backup)
+		in, err := os.Open(BackupMainFile(p.Backup))
 		if err != nil {
 			return dbFacts{}, fmt.Errorf("%w: cannot read the backup %s: %v", ErrRestoreRefused, p.Backup, err)
 		}
@@ -1163,8 +1258,71 @@ func (r *restorer) stage(p *restoreProgress) (dbFacts, error) {
 	if err := r.fault("staged-migrated"); err != nil {
 		return dbFacts{}, err
 	}
+	if err := r.stageBases(p); err != nil {
+		return dbFacts{}, err
+	}
 	r.staged = true
 	return f, nil
+}
+
+// stageBases stages the replay bases the restore installs with the staged
+// database (PROTOCOL §17.15): each base file of the backup folder, checked
+// against its verified manifest entry (size and SHA-256, MAC, position)
+// and decoded into the staged bases folder, bases/'s layout. A backup
+// without bases (one from before protocol 2, or libraries without a base)
+// stages an empty folder: the swap installs it, and every existing base
+// is set aside.
+func (r *restorer) stageBases(p *restoreProgress) error {
+	dir := r.path(stagedBasesName)
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	if err := private.RealDir(dir); err != nil {
+		return err
+	}
+	serverID, ks, _, err := readReceiptKeysFile(r.dir)
+	if err != nil {
+		return err
+	}
+	keyByID := map[string][]byte{}
+	for _, k := range ks {
+		keyByID[k.ID] = k.Secret
+	}
+	for _, l := range p.Libraries {
+		if l.Base == nil {
+			continue
+		}
+		if err := private.RealDir(filepath.Join(dir, l.AccountID)); err != nil {
+			return err
+		}
+		path := filepath.Join(dir, l.AccountID, l.LogID+".db")
+		out, err := private.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return err
+		}
+		_, err = decodeFolderFile(r.ctx, p.Backup, r.dir, restoreTempPrefix, *l.Base, serverID, keyByID, r.spaceGuard, out)
+		if err == nil {
+			err = out.Sync()
+		}
+		if cerr := out.Close(); err == nil {
+			err = cerr
+		}
+		if err == nil {
+			err = checkBaseCopy(r.ctx, path, l)
+		}
+		if errors.Is(err, ErrNoSpace) {
+			return fmt.Errorf("%w: %w", ErrRestoreRefused, err)
+		} else if err != nil {
+			return fmt.Errorf("%w: the replay base %s does not verify: %v", ErrRestoreRefused, l.Base.File, err)
+		}
+		if err := r.cfg.syncDir(filepath.Join(dir, l.AccountID)); err != nil {
+			return err
+		}
+	}
+	if err := r.cfg.syncDir(r.dir); err != nil {
+		return err
+	}
+	return r.fault("staged-bases")
 }
 
 // unpackSource turns the staged source into the staged database: a version 1
@@ -1427,6 +1585,7 @@ type liveDB struct {
 	facts    dbFacts
 	states   map[string]string // account ID → state
 	logins   map[string]liveLogin
+	creds    *liveCredentials // nil when they cannot be read
 }
 
 // inspectLive reads the live (pre-restore) database if it exists and is
@@ -1474,6 +1633,7 @@ func inspectLive(ctx context.Context, path string) liveDB {
 		return liveDB{facts: f}
 	}
 	out.readable = true
+	out.creds = readLiveCredentials(ctx, db)
 	return out
 }
 
@@ -1483,9 +1643,19 @@ func inspectLive(ctx context.Context, path string) liveDB {
 func (r *restorer) transition(p *restoreProgress, serverID string) (*RestoreReport, error) {
 	live := inspectLive(r.ctx, r.path(databaseName))
 	st := r.m.state()
+	if p.Credentials == credDeleteAll.String() {
+		// Before any credential goes: no credential issued before this
+		// restore can verify again (PROTOCOL §17.15).
+		if _, err := writeCredentialKey(r.dir); err != nil {
+			return nil, err
+		}
+	}
 	rep := &RestoreReport{Backup: p.Backup, Epoch: p.Epoch}
 	if _, err := os.Stat(r.path(databaseName)); err == nil {
 		rep.PreRestore = p.PreRestore
+	}
+	if _, err := os.Lstat(r.path(basesDir)); err == nil {
+		rep.BasesAside = basesAsideName(p.PreRestore) // the swap moves them there
 	}
 	if err := r.sqliteWrites(sqliteAllowance(0, false), "update the restored database", func(ctx context.Context) error {
 		s, err := r.openStaged(ctx)
@@ -1493,21 +1663,29 @@ func (r *restorer) transition(p *restoreProgress, serverID string) (*RestoreRepo
 			return err
 		}
 		err = s.Write(ctx, func(w *WriteTx) error {
-			// The backup's credentials stay, except those an access removal
-			// since the backup took away (PROTOCOL §11.3): all of them when
-			// the metadata is new or its journal does not reach back to the
-			// backup.
+			w.fixedNow = p.StartedAt
+			// The recorded credential rule (PROTOCOL §17.15): carried from
+			// the pre-restore database, kept, the journal's later removals
+			// applied, or every one deleted.
 			staged, err := readDBFacts(w.ctx, w.tx)
 			if err != nil {
 				return err
 			}
-			loss := accessLoss{All: true}
-			if !p.NewMetadata {
-				loss = lostAccess(st, staged.authRevision)
-			}
-			rep.SignInsKept = !loss.All
-			if _, err := w.applyTransition(p.Epoch, p.Incarnation, p.AuthRevision, loss); err != nil {
+			plan, err := recordedPlan(p, st, staged.authRevision)
+			if err != nil {
 				return err
+			}
+			if plan.mode == credCarry && (!live.readable || live.creds == nil) {
+				return fmt.Errorf("%w: the previous database can no longer be read to carry its credentials", ErrRestoreRefused)
+			}
+			rep.SignInsKept = plan.mode != credDeleteAll
+			if _, err := w.applyTransition(p.Epoch, p.Incarnation, plan); err != nil {
+				return err
+			}
+			if plan.mode == credCarry {
+				if err := w.carryCredentials(live, p.UndoReplace, plan.revision); err != nil {
+					return err
+				}
 			}
 			return w.carryLogins(live, serverID, p.StartedAt, rep)
 		})
@@ -1547,9 +1725,10 @@ func selfContained(ctx context.Context, path string) error {
 }
 
 // carryLogins applies PROTOCOL §11.4 to the staged copy: each account's login comes from
-// the live database when it is readable and of this server (credentials
-// version raised by one); accounts deleted after the backup return disabled; a
-// username clash renames the returning account.
+// the live database when it is readable and of this server, with its
+// credentials version as the live database holds it (a transition never
+// changes one, PROTOCOL §17.15); accounts deleted after the backup return
+// disabled; a username clash renames the returning account.
 func (w *WriteTx) carryLogins(live liveDB, serverID string, at int64, rep *RestoreReport) error {
 	ctx, tx := w.ctx, w.tx
 	type account struct {
@@ -1588,12 +1767,11 @@ func (w *WriteTx) carryLogins(live liveDB, serverID string, at int64, rep *Resto
 		rep.LoginsFrom = "kept from the backup (the previous database belongs to another server or cannot be read)"
 	}
 	for _, a := range accounts {
-		a.version++ // every restore raises every credentials version
 		if !carry {
 			continue
 		}
 		if l, ok := live.logins[a.id]; ok && a.hasLogin {
-			a.username, a.hash, a.admin, a.version, a.carried = l.username, l.hash, l.admin, max(l.version, a.version-1)+1, true
+			a.username, a.hash, a.admin, a.version, a.carried = l.username, l.hash, l.admin, l.version, true
 		}
 		if state, ok := live.states[a.id]; ok {
 			a.state = state
@@ -1692,6 +1870,9 @@ func (w *WriteTx) carryLogins(live liveDB, serverID string, at int64, rep *Resto
 // atomic and the order makes every crash point resumable: the old WAL moves
 // before its database, and the staged file, which has no WAL, moves last.
 func (r *restorer) swap(p *restoreProgress) error {
+	if err := r.swapBases(p); err != nil {
+		return err
+	}
 	live, staged, pre := r.path(databaseName), r.path(stagedName), r.path(p.PreRestore)
 	if _, err := os.Stat(staged); errors.Is(err, os.ErrNotExist) {
 		return r.cfg.syncDir(r.dir) // swapped already
@@ -1731,6 +1912,49 @@ func (r *restorer) swap(p *restoreProgress) error {
 	// The old timeline's snapshot views.
 	removeViews(r.dir)
 	return nil
+}
+
+// swapBases installs the staged bases with the restored database, as part
+// of the recorded swap (PROTOCOL §17.15: a start that finds the swap
+// recorded completes the whole set, so the server never runs on a mixed
+// set): the live bases folder, every base the restore replaces, is moved
+// aside into bases.pre-restore-<UTC>, kept beside the previous database,
+// and the staged folder takes its place. Each move is made once: a resumed
+// swap finds it done.
+func (r *restorer) swapBases(p *restoreProgress) error {
+	staged := r.path(stagedBasesName)
+	if _, err := os.Stat(staged); errors.Is(err, os.ErrNotExist) {
+		return nil // installed already
+	} else if err != nil {
+		return err
+	}
+	live := r.path(basesDir)
+	if _, err := os.Lstat(live); err == nil {
+		if err := os.Rename(live, r.path(basesAsideName(p.PreRestore))); err != nil {
+			return err
+		}
+		if err := r.cfg.syncDir(r.dir); err != nil {
+			return err
+		}
+		if err := r.fault("bases-set-aside"); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.Rename(staged, live); err != nil {
+		return err
+	}
+	if err := r.cfg.syncDir(r.dir); err != nil {
+		return err
+	}
+	return r.fault("bases-installed")
+}
+
+// basesAsideName is where a restore keeps the bases it replaced: named as
+// the previous database it keeps (preRestore), bases.pre-restore-<UTC>.
+func basesAsideName(preRestore string) string {
+	return basesDir + ".pre-restore-" + strings.TrimPrefix(preRestore, preRestorePrefix)
 }
 
 // hasSidecars reports SQLite files beside a database (a WAL, its index, a
@@ -1835,4 +2059,119 @@ func InstallKeys(ctx context.Context, dataDir string, bundleData, passphrase []b
 		}
 	}
 	return nil
+}
+
+// importsNote is what a restore finds of the live database's imports that
+// the backup lacks (PROTOCOL §17.15, §17.16): the warning it prints before
+// anything runs, and the Replace libraries it undoes (by account, the
+// replace's import ID).
+type importsNote struct {
+	warning string
+	undo    map[string]string
+}
+
+// importsAfter reads the live database's published imports the backup
+// lacks. A backup of kind pre_replace whose head of an account is the
+// recorded H_pre of the replace that published the account's current
+// library undoes that replace: the restore then puts back what the replace
+// ended (carryCredentials) and says so. Any other import after the backup
+// is warned about: restoring the backup does not bring it back, and
+// listening that depends on it can't be recovered; the warning names the
+// newer backups beside it. Nothing without a readable live database.
+func importsAfter(ctx context.Context, backupDB rowQuerier, live, backup string, m *Manifest) importsNote {
+	var note importsNote
+	if _, err := os.Stat(live); err != nil {
+		return note
+	}
+	// Immutable: verification writes nothing beside the live database (a
+	// stopped server's write-ahead log is folded into it).
+	db, err := sql.Open("sqlite", "file:"+live+"?"+url.Values{"mode": {"ro"}, "immutable": {"1"}, "_pragma": {"trusted_schema(0)"}}.Encode())
+	if err != nil {
+		return note
+	}
+	defer db.Close()
+	note.undo = undoneReplaces(ctx, db, m)
+	rows, err := db.QueryContext(ctx, `SELECT account_id, import_id, updated_at FROM imports WHERE status = 'published' ORDER BY updated_at`)
+	if err != nil {
+		return note
+	}
+	defer rows.Close()
+	var dates, undone []string
+	for rows.Next() {
+		var account, id string
+		var at int64
+		if rows.Scan(&account, &id, &at) != nil {
+			return note
+		}
+		date := time.UnixMilli(at).UTC().Format("2 January 2006")
+		var n int
+		switch {
+		case note.undo[account] == id:
+			undone = append(undone, date)
+		case backupDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM imports WHERE account_id = ? AND import_id = ? AND status = 'published'`, account, id).
+			Scan(&n) == nil && n == 0:
+			dates = append(dates, date)
+		}
+	}
+	var b strings.Builder
+	if len(undone) > 0 {
+		fmt.Fprintf(&b, "This backup was taken before the library was replaced on %s; restoring it undoes that replacement.\n",
+			strings.Join(slices.Compact(undone), ", "))
+	}
+	if len(dates) > 0 {
+		fmt.Fprintf(&b, "This backup is older than the import of %s; restoring it does not bring that import back, and listening that depends on it can't be recovered.",
+			strings.Join(slices.Compact(dates), ", "))
+		if newer := newerBackups(backup); len(newer) > 0 {
+			fmt.Fprintf(&b, " Newer backups: %s.", strings.Join(newer, ", "))
+		}
+		b.WriteString("\n")
+	}
+	note.warning = b.String()
+	return note
+}
+
+// undoneReplaces lists, by account, the replace a pre-replace backup undoes:
+// the replace that published the account's current library, whose recorded
+// H_pre is the backup's head of the account (PROTOCOL §17.15, "Undoing
+// Replace library").
+func undoneReplaces(ctx context.Context, live *sql.DB, m *Manifest) map[string]string {
+	if m == nil || m.Kind != BackupPreReplace {
+		return nil
+	}
+	out := map[string]string{}
+	for _, l := range m.Libraries {
+		var id, pre string
+		err := live.QueryRowContext(ctx, `SELECT i.import_id, i.pre_head FROM imports i JOIN account_logs a ON a.account_id = i.account_id AND a.log_id = i.log_id
+			WHERE i.account_id = ? AND i.replaces = 1 AND i.status = 'published' AND i.pre_head IS NOT NULL`, l.AccountID).Scan(&id, &pre)
+		if err != nil {
+			continue
+		}
+		var h logHead
+		if json.Unmarshal([]byte(pre), &h) == nil && h == (logHead{LogID: l.LogID, Epoch: l.Epoch, Seq: l.HeadSeq, Digest: l.HeadDigest}) {
+			out[l.AccountID] = id
+		}
+	}
+	return out
+}
+
+// newerBackups names the backups beside backup (in its folder) taken after
+// it, by their names' times.
+func newerBackups(backup string) []string {
+	folder := backup
+	if !IsBackupFolder(folder) {
+		folder = filepath.Dir(backup) // a folder's main file
+		if !IsBackupFolder(folder) {
+			folder = backup
+		}
+	}
+	stamp := regexp.MustCompile(`\d{8}-\d{6}`)
+	mine := stamp.FindString(filepath.Base(folder))
+	entries, _ := os.ReadDir(filepath.Dir(folder))
+	var out []string
+	for _, e := range entries {
+		if t := stamp.FindString(e.Name()); t != "" && mine != "" && t > mine {
+			out = append(out, e.Name())
+		}
+	}
+	return out
 }

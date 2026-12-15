@@ -324,6 +324,7 @@ func TestEventStreamWritesAreBounded(t *testing.T) {
 	w := &blockedStream{h: http.Header{}, entered: make(chan struct{}, 1), expired: make(chan struct{})}
 	r := httptest.NewRequest(http.MethodGet, testOrigin+"/v1/events", nil)
 	e.web(r)
+	e.jar(r)
 	done := make(chan struct{})
 	go func() { e.srv.ServeHTTP(w, r); close(done) }()
 	select {
@@ -403,6 +404,7 @@ func TestPreviewsAreBounded(t *testing.T) {
 		r.RemoteAddr = loopbackPeer
 		r.Header.Set("Content-Type", "application/json")
 		browser(session)(r)
+		e.jar(r)
 		w := httptest.NewRecorder()
 		e.srv.ServeHTTP(w, r)
 		return w

@@ -54,15 +54,6 @@ func (a *AccountTx) StartRecoveryJobAttempt(recoveryID, requestKey string, attem
 	return n == 1, err
 }
 
-// SetRecoveryJobFence records, in the transaction of the job's own
-// lost-timeline transition, that it ran, the credentials version right after
-// it and the epoch it moved the account to.
-func (a *AccountTx) SetRecoveryJobFence(recoveryID, requestKey string, fence, epoch int64) error {
-	_, err := a.w.tx.ExecContext(a.w.ctx, `UPDATE recovery_jobs SET transitioned = 1, fence = ?, fence_epoch = ? WHERE account_id = ?
-		AND recovery_id = ? AND request_key = ?`, fence, epoch, a.id, recoveryID, requestKey)
-	return err
-}
-
 // DeleteRecoveryJob removes a job: at its publication, in the commit's
 // transaction, or when it ends without one.
 func (a *AccountTx) DeleteRecoveryJob(recoveryID, requestKey string) error {

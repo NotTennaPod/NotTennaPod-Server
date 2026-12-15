@@ -8,6 +8,7 @@ import (
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/storage"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -166,7 +167,9 @@ func TestFramedEvidence(t *testing.T) {
 			tokens := r.e.count("SELECT count(*) FROM auth_tokens")
 			after := r.e.count("SELECT COALESCE((SELECT CAST(value AS INTEGER) FROM server_meta WHERE key='auth_revision'),0)")
 			t.Logf("epoch=%d tokens=%d authrevision %d->%d archived=%d", ep, tokens, before, after, r.e.count("SELECT count(*) FROM facts WHERE account_id=?", r.account))
-			if ep <= 1 || after <= before {
+			// A transition that removes no access leaves the auth revision
+			// (PROTOCOL §17.15).
+			if ep <= 1 || after != before {
 				t.Error("lost-timeline entry joined without full transition")
 			}
 			// The running server lost no access removal: every device stays
@@ -283,6 +286,10 @@ func TestCrossKindConflictNonMutating(t *testing.T) {
 	}
 }
 
+// A revocation while an upload's staged derivation runs: the upload's joins
+// committed, authorized, before it (PROTOCOL §17.14: joined at once, derived
+// after), so its answer stands, as a push committed before a revocation
+// does; the revoked installation's next upload is refused.
 func TestStagedUploadRevocationRace(t *testing.T) {
 	r := newRecoveryEnv(t)
 	f := r.p.noteFact("baseline")
@@ -291,7 +298,11 @@ func TestStagedUploadRevocationRace(t *testing.T) {
 	other := r.e.phoneOf("alice", "alice-password-1")
 	r.e.srv.cfg.Protocol.StagingThreshold = 1
 	entered, release := make(chan struct{}), make(chan struct{})
-	r.e.srv.cfg.Protocol.Registry.RegisterAdmit("test.decision", func(*protocol.ApplyContext, map[string]any) error { close(entered); <-release; return nil })
+	var once sync.Once
+	r.e.srv.cfg.Protocol.Registry.RegisterAdmit("test.decision", func(*protocol.ApplyContext, map[string]any) error {
+		once.Do(func() { close(entered); <-release })
+		return nil
+	})
 	d := r.decision(1)
 	done := make(chan *response, 1)
 	go func() { done <- r.upload(map[string]any{"decision": d}) }()
@@ -304,8 +315,11 @@ func TestStagedUploadRevocationRace(t *testing.T) {
 	close(release)
 	res := <-done
 	n := r.e.count("SELECT count(*) FROM decisions WHERE account_id=? AND decision_id=?", r.account, d["decision_id"])
-	if res.status != 401 || n != 0 {
-		t.Errorf("staged upload committed after revocation: status=%d decision rows=%d response=%s", res.status, n, res.raw)
+	if res.status != 200 || n != 1 {
+		t.Errorf("the upload joined before the revocation: status=%d decision rows=%d response=%s", res.status, n, res.raw)
+	}
+	if got := r.upload(map[string]any{"decision": r.decision(2)}); got.status != 401 {
+		t.Errorf("the revoked installation's next upload: status %d: %s", got.status, got.raw)
 	}
 }
 

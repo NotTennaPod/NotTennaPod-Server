@@ -39,10 +39,13 @@ import (
 // only when the view is still live after it was encoded. Registration is
 // fenced: a view made under an older incarnation, or of an identity older
 // than the newest the registry has seen, or of a version no longer retained,
-// // is refused (ErrRetired) and the request starts again. Identities are
-// ordered within a log (epoch, then generation, both of which never go back); an account's log never changes
-// while the server runs, so an identity of another log than the newest is
-// never taken for a newer one. An identical first request (same account,
+// is refused (ErrRetired) and the request starts again. An account's
+// identities are ordered by epoch, then generation, neither of which goes
+// back while the server runs: a restore transition raises the epoch, and
+// every bulk rewrite raises the generation, among them Replace library's
+// publication, the one transition that gives the account another log. Two
+// identities at the same (epoch, generation) of different logs are not
+// ordered. An identical first request (same account,
 // incarnation, head, view key and parameters) reuses its view. Views do not
 // survive a restart.
 //
@@ -112,12 +115,9 @@ func (l *Library) Identity() Identity {
 	return Identity{l.Head.LogID, l.Head.Epoch, l.V.Clock.Generation}
 }
 
-// after reports whether i is newer than o: the same log at a later (epoch,
-// generation). Identities of different logs are not ordered.
+// after reports whether i is newer than o: a later (epoch, generation),
+// whatever its log (the account's identities are ordered so, see Spool).
 func (i Identity) after(o Identity) bool {
-	if i.LogID != o.LogID {
-		return false
-	}
 	if i.Epoch != o.Epoch {
 		return i.Epoch > o.Epoch
 	}
@@ -354,7 +354,7 @@ func (s *Spool) observe(account string, id Identity) bool {
 	case a.seen && id == a.newest:
 		return true
 	case a.seen && !id.after(a.newest):
-		return false // older, or of another log
+		return false // older, or another log at the same (epoch, generation)
 	}
 	a.newest, a.seen = id, true
 	for vid, v := range s.views {

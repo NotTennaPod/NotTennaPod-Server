@@ -31,8 +31,8 @@ func TestInfoReportsSetupState(t *testing.T) {
 	if len(serverID) != 36 {
 		t.Errorf("server_id %q is not a UUID", serverID)
 	}
-	if p := r.obj("protocol"); p["min"] != float64(1) || p["max"] != float64(1) {
-		t.Errorf("protocol %v, want {min: 1, max: 1}", p)
+	if p := r.obj("protocol"); p["min"] != float64(1) || p["max"] != float64(2) {
+		t.Errorf("protocol %v, want {min: 1, max: 2} (PROTOCOL §17.1)", p)
 	}
 	if r.body["setup_required"] != true {
 		t.Errorf("setup_required %v before setup, want true", r.body["setup_required"])
@@ -190,8 +190,11 @@ func TestSecretsAreNeverStored(t *testing.T) {
 	tokA2 := e.token("alice", "alice-Secret-Pw-1", newID(), nonce)
 	e.successor(bearer(tokA2), newID(), nonce).must(http.StatusOK)
 	e.addSecret("bob-Secret-Pw-2")
-	e.do(http.MethodPost, "/v1/account/password", map[string]any{"current": "bob-Secret-Pw-1", "new": "bob-Secret-Pw-2"},
-		bearer(tokB)).must(http.StatusOK)
+	// The caller's token is replaced by one carrying the new credentials
+	// version (PROTOCOL §17.15).
+	tokB = e.do(http.MethodPost, "/v1/account/password", map[string]any{"current": "bob-Secret-Pw-1", "new": "bob-Secret-Pw-2"},
+		bearer(tokB)).must(http.StatusOK).str("token")
+	e.addSecret(tokB)
 	e.resetPassword(admin, aliceID, "alice-Secret-Pw-2").must(http.StatusOK)
 	e.token("alice", "alice-Secret-Pw-2", newID(), newID())
 	e.session("bob", "bob-Secret-Pw-2")
@@ -668,8 +671,12 @@ func TestOwnPasswordChangeKeepsOnlyTheCaller(t *testing.T) {
 	e.list(bearer(tok2)).must(http.StatusOK)
 	e.list(browser(s)).must(http.StatusOK)
 
-	change(bearer(tok1), "alice-password-1", "alice-password-2").must(http.StatusOK)
+	// The caller stays signed in with the credential the change gives it,
+	// whose claims carry the new credentials version (PROTOCOL §17.15).
+	old := tok1
+	tok1 = change(bearer(tok1), "alice-password-1", "alice-password-2").must(http.StatusOK).str("token")
 	e.list(bearer(tok1)).must(http.StatusOK)
+	e.list(bearer(old)).expect(http.StatusUnauthorized, "unauthorized")
 	e.list(bearer(tok2)).expect(http.StatusUnauthorized, "unauthorized")
 	e.list(browser(s)).expect(http.StatusUnauthorized, "unauthorized")
 	e.signIn("alice", "alice-password-1", newID(), newID()).expect(http.StatusUnauthorized, "unauthorized")
@@ -1026,7 +1033,7 @@ func TestInstallationListAndSelfUpdate(t *testing.T) {
 	x := newID()
 	r := e.signInAs("alice", "alice-password-1", x, newID(), device("Kitchen iPhone", "queue", "inbox")).must(http.StatusOK)
 	tok := r.str("token")
-	if !strings.HasPrefix(tok, auth.TokenPrefix) || !auth.WellFormed(tok) || r.str("install_id") != x {
+	if !strings.HasPrefix(tok, auth.ClaimsPrefix) || !auth.WellFormed(tok) || r.str("install_id") != x {
 		t.Errorf("sign-in response %s", r.raw)
 	}
 	if a := r.obj("account"); len(fmt.Sprint(a["account_id"])) != 36 || len(fmt.Sprint(a["namespace"])) != 36 || a["username"] != "alice" {

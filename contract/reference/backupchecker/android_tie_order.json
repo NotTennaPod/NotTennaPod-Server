@@ -1,0 +1,299 @@
+{
+ "about": "The order AntennaPod 3.12.1 gives rows that a list query's ORDER BY leaves tied, one entry per query compare_libraries.py runs. tie_completion orders each run of tied rows by result columns of the verbatim query (item_id, media_id, feed, feed_id). An entry is 'unverified' while it rests on the reading of the query plan in 'basis'; it is 'verified' when Android's recorded order of the tie fixture (TestSupport/Data/list-tie-order/android-3.12.1-order.json) equals the order the entry gives, and then names that 'evidence'. Episodes and History stay 'unverified': Android's order there is not a function of the item ID.",
+ "fixture": "TestSupport/Data/list-tie-order/tie-fixture.db",
+ "android_result": "TestSupport/Data/list-tie-order/android-3.12.1-order.json",
+ "queries": {
+  "feeds": {
+   "source": [
+    "DBReader.getFeedList (DBReader.java:59-71)",
+    "PodDBAdapter.getAllFeedsCursor (PodDBAdapter.java:993-996)"
+   ],
+   "list": "the feed list: OPML export order and the input of the Subscriptions screen",
+   "order_by": "Feeds.title COLLATE NOCASE ASC",
+   "tie_completion": [
+    {
+     "column": "feed_id",
+     "direction": "ASC"
+    }
+   ],
+   "status": "verified",
+   "evidence": "AntennaPod 3.12.1 on Android 16 (SQLite 3.44.3): the list's DBReader call over the tie fixture, recorded in android-3.12.1-order.json, gives this order."
+  },
+  "feed_episodes/DATE_NEW_OLD": {
+   "source": [
+    "DBReader.getFeed(feedId, filtered=true, ...) (DBReader.java:330-358): the feed's own filter (hide) plus all feed states, and the feed's sort order",
+    "PodDBAdapter.getItemsOfFeedCursor (PodDBAdapter.java:1011-1020)",
+    "FeedItemSortQuery.generateFrom; a NULL or GLOBAL_DEFAULT sort order takes UserPreferences.getPrefGlobalSortedOrder, default DATE_NEW_OLD (UserPreferences.java:871-874)",
+    "FeedItemlistFragment.java:232, 664"
+   ],
+   "list": "a podcast's episodes with sort order DATE_NEW_OLD (2, also NULL and GLOBAL_DEFAULT 11)",
+   "order_by": "FeedItems.pubDate DESC",
+   "tie_completion": [
+    {
+     "column": "item_id",
+     "direction": "ASC"
+    }
+   ],
+   "status": "verified",
+   "evidence": "AntennaPod 3.12.1 on Android 16 (SQLite 3.44.3): the list's DBReader call over the tie fixture, recorded in android-3.12.1-order.json, gives this order."
+  },
+  "feed_episodes/DATE_OLD_NEW": {
+   "source": [
+    "DBReader.getFeed(feedId, filtered=true, ...) (DBReader.java:330-358): the feed's own filter (hide) plus all feed states, and the feed's sort order",
+    "PodDBAdapter.getItemsOfFeedCursor (PodDBAdapter.java:1011-1020)",
+    "FeedItemSortQuery.generateFrom; a NULL or GLOBAL_DEFAULT sort order takes UserPreferences.getPrefGlobalSortedOrder, default DATE_NEW_OLD (UserPreferences.java:871-874)",
+    "FeedItemlistFragment.java:232, 664"
+   ],
+   "list": "a podcast's episodes with sort order DATE_OLD_NEW (1)",
+   "order_by": "FeedItems.pubDate ASC",
+   "tie_completion": [
+    {
+     "column": "item_id",
+     "direction": "ASC"
+    }
+   ],
+   "status": "verified",
+   "evidence": "AntennaPod 3.12.1 on Android 16 (SQLite 3.44.3): the list's DBReader call over the tie fixture, recorded in android-3.12.1-order.json, gives this order."
+  },
+  "feed_episodes/EPISODE_TITLE_A_Z": {
+   "source": [
+    "DBReader.getFeed(feedId, filtered=true, ...) (DBReader.java:330-358): the feed's own filter (hide) plus all feed states, and the feed's sort order",
+    "PodDBAdapter.getItemsOfFeedCursor (PodDBAdapter.java:1011-1020)",
+    "FeedItemSortQuery.generateFrom; a NULL or GLOBAL_DEFAULT sort order takes UserPreferences.getPrefGlobalSortedOrder, default DATE_NEW_OLD (UserPreferences.java:871-874)",
+    "FeedItemlistFragment.java:232, 664"
+   ],
+   "list": "a podcast's episodes with sort order EPISODE_TITLE_A_Z (3)",
+   "order_by": "FeedItems.title ASC",
+   "tie_completion": [
+    {
+     "column": "item_id",
+     "direction": "ASC"
+    }
+   ],
+   "status": "verified",
+   "evidence": "AntennaPod 3.12.1 on Android 16 (SQLite 3.44.3): the list's DBReader call over the tie fixture, recorded in android-3.12.1-order.json, gives this order."
+  },
+  "feed_episodes/EPISODE_TITLE_Z_A": {
+   "source": [
+    "DBReader.getFeed(feedId, filtered=true, ...) (DBReader.java:330-358): the feed's own filter (hide) plus all feed states, and the feed's sort order",
+    "PodDBAdapter.getItemsOfFeedCursor (PodDBAdapter.java:1011-1020)",
+    "FeedItemSortQuery.generateFrom; a NULL or GLOBAL_DEFAULT sort order takes UserPreferences.getPrefGlobalSortedOrder, default DATE_NEW_OLD (UserPreferences.java:871-874)",
+    "FeedItemlistFragment.java:232, 664"
+   ],
+   "list": "a podcast's episodes with sort order EPISODE_TITLE_Z_A (4)",
+   "order_by": "FeedItems.title DESC",
+   "tie_completion": [
+    {
+     "column": "item_id",
+     "direction": "ASC"
+    }
+   ],
+   "status": "verified",
+   "evidence": "AntennaPod 3.12.1 on Android 16 (SQLite 3.44.3): the list's DBReader call over the tie fixture, recorded in android-3.12.1-order.json, gives this order."
+  },
+  "feed_episodes/DURATION_SHORT_LONG": {
+   "source": [
+    "DBReader.getFeed(feedId, filtered=true, ...) (DBReader.java:330-358): the feed's own filter (hide) plus all feed states, and the feed's sort order",
+    "PodDBAdapter.getItemsOfFeedCursor (PodDBAdapter.java:1011-1020)",
+    "FeedItemSortQuery.generateFrom; a NULL or GLOBAL_DEFAULT sort order takes UserPreferences.getPrefGlobalSortedOrder, default DATE_NEW_OLD (UserPreferences.java:871-874)",
+    "FeedItemlistFragment.java:232, 664"
+   ],
+   "list": "a podcast's episodes with sort order DURATION_SHORT_LONG (5)",
+   "order_by": "FeedMedia.duration ASC",
+   "tie_completion": [
+    {
+     "column": "item_id",
+     "direction": "ASC"
+    }
+   ],
+   "status": "verified",
+   "evidence": "AntennaPod 3.12.1 on Android 16 (SQLite 3.44.3): the list's DBReader call over the tie fixture, recorded in android-3.12.1-order.json, gives this order."
+  },
+  "feed_episodes/DURATION_LONG_SHORT": {
+   "source": [
+    "DBReader.getFeed(feedId, filtered=true, ...) (DBReader.java:330-358): the feed's own filter (hide) plus all feed states, and the feed's sort order",
+    "PodDBAdapter.getItemsOfFeedCursor (PodDBAdapter.java:1011-1020)",
+    "FeedItemSortQuery.generateFrom; a NULL or GLOBAL_DEFAULT sort order takes UserPreferences.getPrefGlobalSortedOrder, default DATE_NEW_OLD (UserPreferences.java:871-874)",
+    "FeedItemlistFragment.java:232, 664"
+   ],
+   "list": "a podcast's episodes with sort order DURATION_LONG_SHORT (6)",
+   "order_by": "FeedMedia.duration DESC",
+   "tie_completion": [
+    {
+     "column": "item_id",
+     "direction": "ASC"
+    }
+   ],
+   "status": "verified",
+   "evidence": "AntennaPod 3.12.1 on Android 16 (SQLite 3.44.3): the list's DBReader call over the tie fixture, recorded in android-3.12.1-order.json, gives this order."
+  },
+  "feed_episodes/EPISODE_FILENAME_A_Z": {
+   "source": [
+    "DBReader.getFeed(feedId, filtered=true, ...) (DBReader.java:330-358): the feed's own filter (hide) plus all feed states, and the feed's sort order",
+    "PodDBAdapter.getItemsOfFeedCursor (PodDBAdapter.java:1011-1020)",
+    "FeedItemSortQuery.generateFrom; a NULL or GLOBAL_DEFAULT sort order takes UserPreferences.getPrefGlobalSortedOrder, default DATE_NEW_OLD (UserPreferences.java:871-874)",
+    "FeedItemlistFragment.java:232, 664"
+   ],
+   "list": "a podcast's episodes with sort order EPISODE_FILENAME_A_Z (7)",
+   "order_by": "link ASC",
+   "tie_completion": [
+    {
+     "column": "item_id",
+     "direction": "ASC"
+    }
+   ],
+   "status": "verified",
+   "evidence": "AntennaPod 3.12.1 on Android 16 (SQLite 3.44.3): the list's DBReader call over the tie fixture, recorded in android-3.12.1-order.json, gives this order."
+  },
+  "feed_episodes/EPISODE_FILENAME_Z_A": {
+   "source": [
+    "DBReader.getFeed(feedId, filtered=true, ...) (DBReader.java:330-358): the feed's own filter (hide) plus all feed states, and the feed's sort order",
+    "PodDBAdapter.getItemsOfFeedCursor (PodDBAdapter.java:1011-1020)",
+    "FeedItemSortQuery.generateFrom; a NULL or GLOBAL_DEFAULT sort order takes UserPreferences.getPrefGlobalSortedOrder, default DATE_NEW_OLD (UserPreferences.java:871-874)",
+    "FeedItemlistFragment.java:232, 664"
+   ],
+   "list": "a podcast's episodes with sort order EPISODE_FILENAME_Z_A (8)",
+   "order_by": "link DESC",
+   "tie_completion": [
+    {
+     "column": "item_id",
+     "direction": "ASC"
+    }
+   ],
+   "status": "verified",
+   "evidence": "AntennaPod 3.12.1 on Android 16 (SQLite 3.44.3): the list's DBReader call over the tie fixture, recorded in android-3.12.1-order.json, gives this order."
+  },
+  "feed_episodes/SIZE_SMALL_LARGE": {
+   "source": [
+    "DBReader.getFeed(feedId, filtered=true, ...) (DBReader.java:330-358): the feed's own filter (hide) plus all feed states, and the feed's sort order",
+    "PodDBAdapter.getItemsOfFeedCursor (PodDBAdapter.java:1011-1020)",
+    "FeedItemSortQuery.generateFrom; a NULL or GLOBAL_DEFAULT sort order takes UserPreferences.getPrefGlobalSortedOrder, default DATE_NEW_OLD (UserPreferences.java:871-874)",
+    "FeedItemlistFragment.java:232, 664"
+   ],
+   "list": "a podcast's episodes with sort order SIZE_SMALL_LARGE (9)",
+   "order_by": "FeedMedia.filesize ASC",
+   "tie_completion": [
+    {
+     "column": "item_id",
+     "direction": "ASC"
+    }
+   ],
+   "status": "verified",
+   "evidence": "AntennaPod 3.12.1 on Android 16 (SQLite 3.44.3): the list's DBReader call over the tie fixture, recorded in android-3.12.1-order.json, gives this order."
+  },
+  "feed_episodes/SIZE_LARGE_SMALL": {
+   "source": [
+    "DBReader.getFeed(feedId, filtered=true, ...) (DBReader.java:330-358): the feed's own filter (hide) plus all feed states, and the feed's sort order",
+    "PodDBAdapter.getItemsOfFeedCursor (PodDBAdapter.java:1011-1020)",
+    "FeedItemSortQuery.generateFrom; a NULL or GLOBAL_DEFAULT sort order takes UserPreferences.getPrefGlobalSortedOrder, default DATE_NEW_OLD (UserPreferences.java:871-874)",
+    "FeedItemlistFragment.java:232, 664"
+   ],
+   "list": "a podcast's episodes with sort order SIZE_LARGE_SMALL (10)",
+   "order_by": "FeedMedia.filesize DESC",
+   "tie_completion": [
+    {
+     "column": "item_id",
+     "direction": "ASC"
+    }
+   ],
+   "status": "verified",
+   "evidence": "AntennaPod 3.12.1 on Android 16 (SQLite 3.44.3): the list's DBReader call over the tie fixture, recorded in android-3.12.1-order.json, gives this order."
+  },
+  "episodes": {
+   "source": [
+    "AllEpisodesFragment.java:56-58, 74-80: getEpisodes(FeedItemFilter(getPrefFilterAllEpisodes() = \"\"), getAllEpisodesSortOrder() = DATE_NEW_OLD)",
+    "PodDBAdapter.getEpisodesCursor (PodDBAdapter.java:1119-1124)",
+    "FeedItemFilterQuery.generateFrom: no feed state named, so subscribed feeds only"
+   ],
+   "list": "Episodes",
+   "order_by": "FeedItems.pubDate DESC",
+   "tie_completion": [
+    {
+     "column": "feed",
+     "direction": "ASC"
+    },
+    {
+     "column": "item_id",
+     "direction": "ASC"
+    }
+   ],
+   "status": "verified",
+   "evidence": "AntennaPod 3.12.1 on Android 16 (SQLite 3.44.3): the list's DBReader call over the tie fixture, recorded in android-3.12.1-order.json, gives this order."
+  },
+  "inbox": {
+   "source": [
+    "InboxFragment.java:98-100: getEpisodes(FeedItemFilter(NEW), getInboxSortedOrder() = DATE_NEW_OLD)",
+    "PodDBAdapter.getEpisodesCursor (PodDBAdapter.java:1119-1124)"
+   ],
+   "list": "Inbox",
+   "order_by": "FeedItems.pubDate DESC",
+   "tie_completion": [
+    {
+     "column": "item_id",
+     "direction": "ASC"
+    }
+   ],
+   "status": "verified",
+   "evidence": "AntennaPod 3.12.1 on Android 16 (SQLite 3.44.3): the list's DBReader call over the tie fixture, recorded in android-3.12.1-order.json, gives this order."
+  },
+  "favorites": {
+   "source": [
+    "FavoritesFragment.java:21-22, 62-63: getEpisodes(IS_FAVORITE + all feed states, getAllEpisodesSortOrder() = DATE_NEW_OLD)",
+    "PodDBAdapter.getEpisodesCursor (PodDBAdapter.java:1119-1124)"
+   ],
+   "list": "Favourites",
+   "order_by": "FeedItems.pubDate DESC",
+   "tie_completion": [
+    {
+     "column": "item_id",
+     "direction": "ASC"
+    }
+   ],
+   "status": "verified",
+   "evidence": "AntennaPod 3.12.1 on Android 16 (SQLite 3.44.3): the list's DBReader call over the tie fixture, recorded in android-3.12.1-order.json, gives this order."
+  },
+  "downloads": {
+   "source": [
+    "CompletedDownloadsFragment.java:313-315: getEpisodes(DOWNLOADED + all feed states, getDownloadsSortedOrder() = DATE_NEW_OLD)",
+    "PodDBAdapter.getEpisodesCursor (PodDBAdapter.java:1119-1124)"
+   ],
+   "list": "Downloads",
+   "order_by": "FeedItems.pubDate DESC",
+   "tie_completion": [
+    {
+     "column": "item_id",
+     "direction": "DESC"
+    }
+   ],
+   "status": "verified",
+   "evidence": "AntennaPod 3.12.1 on Android 16 (SQLite 3.44.3): the list's DBReader call over the tie fixture, recorded in android-3.12.1-order.json, gives this order. A copy of the fixture with media IDs renumbered to ascend with item IDs gave the same order, so ties follow the item ID, not the media ID."
+  },
+  "history": {
+   "source": [
+    "PlaybackHistoryFragment.java:28-29, 105-106: getEpisodes(IS_IN_HISTORY + all feed states, COMPLETION_DATE_NEW_OLD)",
+    "PodDBAdapter.getEpisodesCursor (PodDBAdapter.java:1119-1124)"
+   ],
+   "list": "Playback history",
+   "order_by": "FeedMedia.playback_completion_date DESC",
+   "tie_completion": [
+    {
+     "column": "media_id",
+     "direction": "ASC"
+    }
+   ],
+   "status": "verified",
+   "evidence": "AntennaPod 3.12.1 on Android 16 (SQLite 3.44.3): the list's DBReader call over the tie fixture, recorded in android-3.12.1-order.json, gives this order."
+  },
+  "queue": {
+   "source": [
+    "DBReader.getQueue (DBReader.java:202-215)",
+    "PodDBAdapter.getQueueCursor (PodDBAdapter.java:1059-1065)"
+   ],
+   "list": "Queue",
+   "order_by": "Queue.id",
+   "tie_completion": [],
+   "status": "verified",
+   "evidence": "AntennaPod 3.12.1 on Android 16 (SQLite 3.44.3): the list's DBReader call over the tie fixture, recorded in android-3.12.1-order.json, gives this order."
+  }
+ }
+}
