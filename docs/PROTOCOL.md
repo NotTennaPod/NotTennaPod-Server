@@ -1320,7 +1320,7 @@ Operating instructions are in `docs/OPERATIONS.md`.
 - Derive episode IDs with `identity_rules`; keep distinct observed occurrences of a reused GUID locally; never merge or split identities.
 - Parse with the reference release's rules and pass the shared feed vectors; send observations and proposals as §9.4–§9.5; file locally at once and converge on the admission; run auto-download and notifications from the ledger (§9.9).
 - Remote unsubscriptions delete the podcast's episode state and downloaded files after the current playback of that podcast ends; nothing else is deleted because of received records.
-- Pause sync quietly on every error class of §10.3, with a status in Synchronization settings; no dialogs or nags during normal use. Keep a bounded, shareable local sync log without passwords or tokens.
+- Show the last full synchronization in Synchronization settings. A full exchange reached and applied the head with nothing unsent. Allow 15 minutes for changes in flight. A stop requiring action is shown and announced at once. After an actual failure or wait, warn once when both a day has passed since the last full synchronization and 15 minutes have passed since that first failure. Without a full sync, count a day from the first failure. Sleep alone is no failure. Keep a bounded, shareable local sync log without passwords or tokens.
 - Sync work runs in bounded chunks at low priority and never starves audio or the interface.
 
 ### 15.6 Web client
@@ -1559,6 +1559,8 @@ A compacted contribution decodes to the identical effect (§7.1 holds unchanged)
 - A stamp whose MAC fails, or that names another account or log, counts as absent.
 
 **Last synchronized.** The server stores the latest stamp it issued to each installation, `(head, time)`. When that installation (or its same-nonce successor) next presents a cursor at or after that head, on the same `log_id` and epoch, it sets `installations.last_synced_at` to the stamp's time. Pushes, pulls and capability snapshots name their cursor; the web's pushes and `GET /v1/read/frontier` name their view's cursor. A response that was lost therefore never counts. A phone commits a snapshot's activation before it presents that snapshot's cursor. `last_seen_at` stays "any credential use" (§5.3).
+
+**Device status.** In `GET /v1/installations` and the installations of `GET /v1/read/summary`, a live installation optionally carries `sync_status`. It is absent for devices that have used only protocol 1, where the client shows only the last contact time. For protocol 2 it is null before the first issued stamp. Otherwise `sent_at` is that latest stamp's time in milliseconds and `at_head` says whether its log, epoch and sequence match the account head in this read. The caller's own status also includes the current `head: {log_id, epoch, seq}` for comparison with its applied cursor. This describes what the server sent, even on a last pull before sleep. It proves neither receipt nor the absence of unsent changes. Only `last_synced_at` records acknowledgement. Older servers omit the field.
 
 **The server's running record.**
 - At start and every 5 minutes, the server extends the current interval of `server_alive(start, end)` to now; when now − end is more than 15 minutes it starts a new interval instead, so a suspended VM or host counts as down.

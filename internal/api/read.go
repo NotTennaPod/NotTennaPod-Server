@@ -469,10 +469,7 @@ func (req *request) summary(lib *views.Library, insts []storage.Installation, im
 	if err != nil {
 		return 0, nil, err
 	}
-	devices := []any{}
-	for _, i := range insts {
-		devices = append(devices, installationJSON(i, req.principal.cred.InstallID))
-	}
+	devices := installationsJSON(insts, req.principal.cred.InstallID, lib.Head)
 	var importStatus any
 	if imp != nil {
 		importStatus = map[string]any{"import_id": imp.ImportID, "status": imp.Status, "kind": imp.Kind}

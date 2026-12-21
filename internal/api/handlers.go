@@ -452,21 +452,46 @@ func installationJSON(i storage.Installation, current string) map[string]any {
 	return out
 }
 
+// The last response sent at a head need not have been acknowledged yet.
+// Read both sides of the comparison from the same snapshot.
+func installationsJSON(list []storage.Installation, current string, head storage.Head) []any {
+	out := make([]any, 0, len(list))
+	for _, i := range list {
+		row := installationJSON(i, current)
+		if i.Protocol >= 2 && i.RevokedAt == nil && i.SupersededBy == "" {
+			row["sync_status"] = nil
+			if i.StampTime > 0 {
+				status := map[string]any{"sent_at": i.StampTime,
+					"at_head": i.StampLog == head.LogID && i.StampEpoch == head.Epoch && i.StampSeq == head.Seq}
+				// The caller can compare its own applied cursor even if it lost that response.
+				if i.InstallID == current {
+					status["head"] = map[string]any{"log_id": head.LogID, "epoch": head.Epoch, "seq": head.Seq}
+				}
+				row["sync_status"] = status
+			}
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
 func (req *request) listInstallations() (int, any, error) {
 	var list []storage.Installation
+	var head storage.Head
 	// The caller is checked again in the read that serves the list.
 	err := req.read(func(r *storage.ReadTx) error {
 		var err error
-		list, err = r.Account(req.principal.accountID()).Installations()
+		acct := r.Account(req.principal.accountID())
+		if head, err = acct.Head(); err != nil {
+			return err
+		}
+		list, err = acct.Installations()
 		return err
 	})
 	if err != nil {
 		return 0, nil, err
 	}
-	out := []any{}
-	for _, i := range list {
-		out = append(out, installationJSON(i, req.principal.cred.InstallID))
-	}
+	out := installationsJSON(list, req.principal.cred.InstallID, head)
 	return http.StatusOK, map[string]any{"installations": out}, nil
 }
 

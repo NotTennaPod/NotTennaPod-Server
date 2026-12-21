@@ -329,3 +329,51 @@ func TestReadResponsesCarryTheStampAtTheHead(t *testing.T) {
 		t.Errorf("the installations list says last synchronized %v after the acknowledgement", synced())
 	}
 }
+
+// A final pull can be the last thing a device does before going to sleep.
+func TestInstallationSyncStatus(t *testing.T) {
+	e := newEnv(t, withSync(t))
+	e.setupAdmin("owner", "correct horse battery")
+	reader := e.phoneOf("owner", "correct horse battery")
+	p := e.phoneOf("owner", "correct horse battery")
+	device := func() map[string]any {
+		t.Helper()
+		for _, row := range e.do(http.MethodGet, "/v1/installations", nil, reader.cred).must(200).body["installations"].([]any) {
+			d := row.(map[string]any)
+			if d["install_id"] == p.install {
+				return d
+			}
+		}
+		t.Fatal("missing phone")
+		return nil
+	}
+	if _, ok := device()["sync_status"]; ok {
+		t.Error("protocol 1 supplied no stamp, show only last seen")
+	}
+	e.do(http.MethodGet, "/v1/installations", nil, p.cred, v2()).must(200)
+	if v, ok := device()["sync_status"]; !ok || v != nil {
+		t.Fatalf("expected explicit null before the first sync, got %v", device())
+	}
+	pull := func() any {
+		return e.do(http.MethodPost, "/v1/pull", p.pullBody(), p.cred, v2()).must(200).obj("sync_stamp")["time"]
+	}
+	check := func(atHead bool, sent any) {
+		t.Helper()
+		s, ok := device()["sync_status"].(map[string]any)
+		if !ok || s["at_head"] != atHead || s["sent_at"] != sent {
+			t.Fatalf("got %v, want at_head=%v sent_at=%v", s, atHead, sent)
+		}
+	}
+	first := pull()
+	check(true, first)
+	if device()["last_synced_at"] != nil {
+		t.Fatal("an idle phone did not confirm receipt")
+	}
+	pushed(t, reader.push(op{seq: 1, fact: reader.noteFact("new")}))
+	check(false, first)
+	check(true, pull())
+	e.revoke(reader.cred, p.install).must(200)
+	if _, ok := device()["sync_status"]; ok {
+		t.Fatal("removed device still has a status")
+	}
+}
