@@ -278,8 +278,7 @@ func TestAssets(t *testing.T) {
 
 // A copy of unknown length completing while requests wait for its length wakes
 // every one of them: none waits on a wake channel the completion already
-// replaced. The race detector's scheduling makes the lost wake show reliably
-// (make check runs it so).
+// replaced. The race detector's scheduling makes the lost wake show reliably.
 func TestWaitTotalSeesCompletion(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

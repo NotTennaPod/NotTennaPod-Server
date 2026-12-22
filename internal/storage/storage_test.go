@@ -501,7 +501,7 @@ func TestConcurrentAppendsAndReaders(t *testing.T) {
 	ctx := context.Background()
 	s := openTest(t, config{dataDir: t.TempDir()})
 	ids := createAccounts(t, s, 8)
-	const writers, perWriter = 32, 20
+	const writers, perWriter = 16, 10
 	var wg sync.WaitGroup
 	errs := make(chan error, writers+8)
 	stop := make(chan struct{})

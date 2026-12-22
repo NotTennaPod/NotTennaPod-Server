@@ -1,148 +1,70 @@
 # Testing
 
-Run each check once when it is needed. [AGENTS](../AGENTS.md) describes what a test should check.
+Two commands, and nothing larger. Each has a hard limit, measured from start to end, builds included ([AGENTS](../AGENTS.md)):
 
-| When | Command | Coverage |
-| --- | --- | --- |
-| While editing | `make change` | Build, format, vet, touched packages at change sizes, their concurrent tests under race, core and short sequences where applicable |
-| Including committed changes | `make change SINCE=<base>` | Same selection from that commit through the current working tree |
-| Data safety alone | `make core` | Independent Python reference and [fixed checks](#core) |
-| Release | `make release SINCE=<last-shipped-ref>` | Build, format, vet and the affected [release groups](#release-and-extended-checks) |
-| After a failure | `make rerun RUN=<run-directory> TEST=<package>:<test>` | The failed test or subtest with its original seed, size and race settings |
-| On request only | `make medium`, `make full`, `make long` | All packages at change sizes, a broad release run or extended histories, respectively |
-
-On a shared machine set `NTP_RUNNER=/path/to/run.py` on `make change` and `make release` (also `full` and `check`). Each group asks for its own processor slots. Start these commands directly so the recovery and export clocks can each acquire the machine alone. Without a runner use an idle machine. `GOMAXPROCS` controls the local worker limit.
-
-[scripts/test-tmp.sh](../scripts/test-tmp.sh) uses a shared 16 GiB RAM volume for temporary stores on macOS, falling back to the normal temporary folder. Each command holds a shared lock while using the volume. The last user across the server, iOS and web checks ejects it. The disk budgets, loads and both timing checks stay on the drive. Running-server fixtures can start from the schema migrated once per process. The server creates its own identity and keys on each copy. Setup, migration, identity and restore checks use fresh stores.
-
-The Makefile clears inherited `GOFLAGS` and `NTP_*` size, seed and selection settings. `NTP_REQUIRE_FFMPEG` only turns a missing tool into a failure. Use `GO=/path/to/go` to select a toolchain. Go test selections use `-count=1`, JSON receipts and explicit timeouts. Empty package patterns, unmatched selectors, all-skipped selections and missing named tests fail. Packages without test files are recorded separately.
-
-## What a change runs
-
-The path map in [scripts/check_ops.py](../scripts/check_ops.py) serves both change and release. It combines the rows for changes across areas. The comparison includes staged, unstaged and non-ignored untracked files, and both paths of a rename. Without `SINCE`, change compares against HEAD. Release requires a base. An unknown path selects every applicable group. Documentation alone, including the protocol and contract documents, needs only build, format and vet. The Dockerfile, Docker ignore file, Compose file and `docker/` run [`make docker`](../README.md#development) with the usual web source or build secret.
-
-Change runs the touched Go packages and their [concurrent tests](#race-coverage), including a nested package’s owning area. Storage, ops, protocol, importer, export, contract and shared rules add the core. A core test already in a selected package runs once. Changes to replay bases, compaction and migrations run all five base plans. Ops splits its compiled inventory across five processes and checks every receipt. Media requires ffmpeg and ffprobe. Runner changes run the runner tests.
-
-For sync, writers and the read model, seed 1 runs 68 API steps and 100 views steps. The API imports 128 podcasts with three copies of each feed’s items. It forces all 38 kinds of change, then checks restore, recovery and both rebuilds. Release uses 13 copies in the normal histories and 108 at scale. The views sequence retains its mandatory prefix and every kind. The builders, frozen query oracle, observer, work budgets and Android interchange tests stay in their packages.
-
-Run this check on the proposed merge. Repeat affected areas after a conflict or overlapping edits. Check the relevant clients when an API, contract, vector or pin changes. There is no separate merge suite.
-
-### Areas and their consumers
-
-For a change, test the packages touched in the first column. Combine rows for changes spanning several areas. The web and iOS columns identify consumers to check against the merged server. Use `NTP_SERVER` in the web checkout and `NTP_SERVER_BINARY` for the iOS host suites. The hub uses the pinned server and web after a pin update.
-
-Web suites are named by Playwright config (`journeys`, `player`, `layout`, `acceptance`: `npm run <config>`) or by spec (`e2e/<name>.spec.ts`, run in its config: `npx playwright test -c playwright.<config>.config.ts e2e/<name>.spec.ts`), in Chromium on a change and also Firefox and WebKit for an affected release (the actor's `acceptance` stays in Chromium). Two web selections recur:
-
-- **the read set:** `journeys`, `layout`, `player` and `acceptance`. Every list, screen, episode and queue the browser shows, the player's positions read back after a reload or a departure (`e2e/player-close.spec.ts`, `e2e/player-races.spec.ts`), and the actor's journeys come from the read API;
-- **the sync set:** `journeys`, `player` and `acceptance`, and `npm run check` (`test/contract.test.ts`). Every action, the player's sessions and the queue's commands are pushed through it.
-
-iOS suites: "server-backed" are the host suites that take `NTP_SERVER_BINARY` (the exchange suites on `ServerExchangeHarness`, `ServerAccountsTests`, `ServerAgreementTests`, `ServerStartOverTests`); "hub suites" (`HubProxySmokeTests`, the hub's own tests, the hub journeys) run the pinned server and web, so they see a change only after a pin update, and where the map is unsure whether they observe an area they are selected for it.
-
-| Change in | Sequences | Web, against this checkout | iOS |
+| When | Command | Runs | Limit |
 | --- | --- | --- | --- |
-| `internal/storage` (any file), `internal/storage/migrations/` | yes | every config; a migration also starts every suite on an upgraded data directory | every server-backed suite and the hub suites; a migration or restore change: `ServerRecovery*Tests`, `ServerStartOverTests` |
-| `internal/contract`, `internal/contract/vectorgen`, `cmd/contract-vectors` | yes | every config; `npm run check` | every server-backed suite and the hub suites; the vector suites as in the next row |
-| [Contract vectors, reference and model](#vector-and-contract-changes) | — | `npm run check` with `NTP_SERVER` at this checkout, after re-copying `queue_*.json` | the iOS vector suites of [vector changes](#vector-and-contract-changes), after pinning and re-copying |
-| `internal/views` model, apply and build (`model.go`, `apply.go`, `build.go`, `equal.go`, `library.go`) | yes | the read set | none observed; the hub journeys (through the actor) |
-| `internal/views` cache, spool, registry and query (`cache.go`, `spool.go`, `query.go`) | yes | the read set | none observed; the hub journeys |
-| `internal/views` screens, Home, filters and encoding (`screens.go`, `home.go`, `filter.go`, `encode.go`) | yes | the read set | none observed; the hub journeys |
-| `internal/views/reference`, `internal/views/viewstest` | yes | none (test code) | none |
-| `internal/views/ptree` | yes | the read set | `ServerQueueReplayAgreementTests`; the hub journeys |
-| `internal/projection` | yes | the sync set | every server-backed suite and the hub suites; `ServerRuleVectorProjectionTests` if `rules_episode_leave.json` changes |
-| `internal/stats` | yes | the read set | none observed; the hub journeys |
-| `internal/api` read endpoints (`read.go`, `preview.go`) | yes | the read set | none observed; the hub journeys |
-| `internal/api/media.go` | — | `player` | `HubProxySmokeTests` and the hub journeys (they relay through it) |
-| `internal/protocol` | yes | the sync set | every server-backed suite and the hub suites |
-| `internal/ops` | yes | the sync set | every server-backed suite and the hub suites; `ServerRuleVectorProjectionTests` for `episode.leave` |
-| `internal/queue` | yes | the sync set (`test/queue.test.ts` in `npm run check`) | every server-backed suite and the hub suites; `ContractVectorTests` (`queue_sort`), `ServerQueueReplayAgreementTests` |
-| `internal/api` sync endpoints (`sync.go`, `recovery.go`, `events.go`, `import.go`, `refresh.go`) | yes | the sync set | every server-backed suite and the hub suites |
-| `internal/feed` | — | `e2e/refresh.spec.ts`, `e2e/journeys.spec.ts`, `e2e/feed.spec.ts`, `layout` | `ServerDiscoveryScenarioTests`, `ServerFirstRefreshDiagnosisTests`; the hub journeys that refresh; `ParityDateGoldenTests` if `dates_golden.json` changes; `ParityDecodeTests`, `FeedParserParityTests`, `ParityFeedVectorTests` if the iOS parity tables are regenerated (`Tools/parity-tables.sh`) |
-| `internal/refresh` | — | `e2e/refresh.spec.ts`, `e2e/journeys.spec.ts`, `e2e/feed.spec.ts`, `layout` | `ServerFirstRefreshDiagnosisTests` and the exchange suites that refresh; the hub journeys that refresh |
-| `internal/media` | — | `player` (all six specs) | none on the phone (it plays publishers' media directly); `HubProxySmokeTests` and the hub journeys |
-| `internal/importer`, `internal/importer/androiddb` | yes (the API sequence imports a backup through it) | `e2e/import.spec.ts`, `e2e/journeys.spec.ts`, `layout`, `acceptance` | none observed; the hub suites that import |
-| `internal/export` | — | `e2e/export.spec.ts` | the phone's export suites (`ServerExportVectorTests`, `ServerExportAgreementTests`), after pinning |
-| `internal/api/export.go` | — | `e2e/export.spec.ts` | none |
-| `internal/api` integration and security (`api.go`, `authn.go`, `handlers.go`, `session.go`, `keys.go`, `backup.go`, `diagnostics.go`, `service.go`, the shared test helpers), `internal/auth` | — | every config | `ServerAccountsTests`, `ServerAgreementTests`, every server-backed suite and the hub suites |
-| `internal/sealed`, `internal/keys` | — | `e2e/recovery-key.spec.ts`, `e2e/journeys.spec.ts` | `ServerRecovery*Tests` |
-| `internal/private` | — | none | none |
-| `internal/backupsched` | — | `e2e/recovery.spec.ts`, `e2e/recovery-key.spec.ts`, `e2e/journeys.spec.ts`, `layout` | `ServerRecovery*Tests`, `ServerStartOverTests`; acceptance A's witness row |
-| `cmd/nottennapod-server`, `internal/httpserver`, `internal/listen`, `internal/httpgzip`, `internal/webui`, `internal/clock`, `internal/version` | — | every config (they start and serve the server; a flag change breaks `e2e/support/server.ts`) | every server-backed suite and the hub suites (their harnesses pass flags) |
-| `internal/acceptancecheck`, `internal/rebuildtest` | — | none | acceptance A's witness row |
-| `go.mod`, `go.sum`, `Makefile`, `scripts/check_ops.py` | — | — | the iOS parity tables' header records `golang.org/x/text`'s version |
-| Docker build files (run `make docker`) | — | the pinned `WEB_COMMIT` | — |
-| Documentation only | — | — | — |
+| A change | `make change`, or `make change SINCE=<base>` to include commits | Build, format and vet; every test of every package that can see the change | 5 minutes |
+| A release | `make release` | Everything | 12 minutes with `JOBS=4` |
+
+[scripts/check.py](../scripts/check.py) holds the limits and runs both. A run past its limit is stopped and fails. Every run names its ten slowest tests: when one grows, make it faster, merge it or delete it.
+
+After a failure the command to repeat just that test is printed (`go test -run … ./internal/…`). Fix the cause and run the change check. Passing alone does not explain a failure beside other work.
+
+## How a run works
+
+- **What a change reaches.** Go's own import graph, test binaries included, gives the packages that can see a changed file; a test file reaches its own package only. A file outside Go's packages (a vector, the reference, a script, `go.mod`) reaches everything. Documentation reaches nothing. Files of the image (`Dockerfile`, `docker/`, the Compose file) are not built by these checks: the run says so, and [`make docker`](../README.md#development) builds and checks the image.
+- **Side by side.** Each package's test binary is built once, and its tests run in batches of about six seconds, the longest first by the last run's times (`.work/check/seconds.json`), `JOBS` processes at a time (half the machine's cores by default). Every process has one processor, because more only spin beside the others. Each test asked for must report, or the run fails.
+- **One size.** A test has one size and one seed. There is no `-short`, no larger setting and no environment variable that changes a test; the run clears inherited `NTP_*` variables and `GOFLAGS`. ffmpeg and ffprobe are required.
+- **The race detector** costs about fifteen times as much, so it runs only the tests [scripts/race-tests.txt](../scripts/race-tests.txt) lists: the ones in which the server's goroutines hand shared memory to each other. A change races those of the packages it touches, a release all of them. Add a test there when it is the only one with its hand-over.
+- **Temporary stores** go on a shared 16 GiB RAM volume on macOS ([scripts/test-tmp.sh](../scripts/test-tmp.sh)), or the usual temporary folder. The last user across the server, iOS and web checks ejects it.
+- On a shared machine give the run its slots, for example `JOBS=4`. No test here needs a quiet machine.
+
+## What earns a test its place
+
+A test stays only while all four hold:
+
+1. It guards something a person would notice, or their data.
+2. Nothing else catches the same break.
+3. It is at the fastest level that can catch it.
+4. It is worth its seconds.
+
+Work is bounded by counting it or by comparing a small library with one a few times its size, not by building a power user's library. A crash at every step is one library crashed and resumed again and again, not a library a step.
+
+## What proves the data is safe
+
+| Rule | Tests |
+| --- | --- |
+| A crash loses no acknowledged commit and leaves no part of an unacknowledged one | `TestCrashSafety`, `TestCrashDuringPushAppliesEveryOperationExactlyOnce` (SIGKILL at random moments and inside the transaction) |
+| Every rule of the protocol gives the vectors' result; a rebuild, a replay base and a staged derivation give the same state | `TestRuleVectors*` (every rule vector, each ending with the rebuild invariant and one of the five replay-base plans), `internal/ops/replay_base_test.go`, `derivation_test.go` |
+| Compaction changes nothing a person or a returning phone sees, also when stopped anywhere | `TestCompactionEquivalenceRandom`, `TestCompactionRuleVectorsEquivalent`, `TestCompactionRunCrashEveryTransaction`, `TestExtractionCrashResume`, `TestFirstCompactionStepsResumable`, `TestCompactionOverMonthsOfUse` |
+| A backup restores whole, with a crash at any step, and phones bring back what it lacked | `TestRestoreBothFilesAtomic`, `TestRestoreResumesAfterACrashAtEveryPoint`, `TestBackupCrashAtEveryPoint`, `TestAcceptance*`, `TestRecoveryDrill`, `TestProtocol2RecoveryOverHTTP` |
+| An upgrade from the releases people run keeps everything, and going back works as documented | `TestUpgradeFromTheReleasesPeopleRun`, `TestRollbackToPreviousReleaseRealBinary`, `TestMigration*`, `TestHistoricalMigrationBytes` |
+| Imports and exports are Android's, and survive a crash | `TestImportVectors`, `TestExportVectors`, `TestAndroidFixturesRoundTrip`, `TestPowerUserLibraryRoundTrip`, `TestImportResumesAfterACrash`, `TestReplacePublicationAtomicEachPhase` |
+| Accounts are isolated; a revoked credential stays revoked | `TestAccountIsolation`, `TestSyncIsolationBetweenAccounts`, `TestRevokedAfterBackupStaysRevokedOnEveryRestorePath` |
+| What the browser reads is the library | `TestReadModelRandomCommits` and `TestIncrementalEqualsFullBuild` (every kind of change, each step compared with the independent oracle), and the observer that checks every commit of every suite against a full build |
+
+`TestReadModelRandomCommits` and `TestIncrementalEqualsFullBuild` go through every kind of change once, then a few dozen random ones. The independent Python reference (`contract/reference/`) and the model (`spec/conformance/`) run with the contract packages and at a release: they check the vectors, themselves, and 10,000 random encodings the server makes.
+
+The upgrade and rollback tests build older servers from this repository's history, and skip a release the history lacks. When a new release is deployed, name it in `cmd/nottennapod-server/rollback_test.go`.
+
+The stopped-server witness (`make acceptance-witness DATA=<dir>`) is a tool for the integration acceptance, not a check of a change.
+
+## Clients of a change
+
+When something a client uses changes (the protocol, a route, a vector, an export, what the browser reads), check that client against the changed server. Both choose their own tests:
+
+- **The web:** `NTP_SERVER=<this checkout> NTP_SERVER_SINCE=<base> npm run changed`.
+- **iOS:** commit here, name that commit in iOS's `TestSupport/Server/server-version.txt`, and run its change check (`Tools/test-host.sh --changed`): the phone's exchange, account, recovery and export suites run against the pinned server. When `internal/feed` or `golang.org/x/text` changed, regenerate its parity tables first (`Tools/parity-tables.sh`).
 
 ### Vector and contract changes
 
 A change to the contract vectors, the Python reference or the conformance model, here or in a copy, runs every vector suite on all three sides against the changed combination:
 
-1. **Here:** `make change` includes the core (the Python reference against `contract/vectors`, `TestVectorsUpToDate`, the rule, import and export vectors, the feed corpus and queue vectors) and `./internal/ops ./internal/queue ./internal/feed ./internal/importer ./internal/export` in the same selection. Regenerated vectors are written with `go run ./cmd/contract-vectors` and committed with the code.
-2. **The web:** copy the changed `contract/vectors/queue_*.json` into NotTennaPod-Web's `test/vectors/`, check the copies there (its README's vector row: every file compared, any difference ends the command) and run `NTP_SERVER=<this checkout> npm run check`, whose `test/contract.test.ts` reads this checkout's vectors and fails rather than skips when `NTP_SERVER` is set.
-3. **iOS:** commit the candidate here first and set iOS `TestSupport/Server/server-version.txt` to that commit, because the copy takes the `rules/` vector from the pinned commit and records it; then copy from this checkout with `Tools/sync-contract-vectors.sh <this checkout>`, run `Tools/sync-contract-vectors.sh --check <this checkout>`, and run the suites of the iOS docs' contracts-and-vectors rule (iOS `docs/TESTING.md`, "Widening rules", "Contracts and vectors") with the feed parity suites added, which read the copied feed corpus: `Tools/test-host.sh --filter '\.(ContractVector|ContractVectorScript|ContractProperty|ServerRuleVectorProjection|CanonicalBytes|CanonicalBytesMutation|ServerQueuePlace|ServerQueueReplayAgreement|FetchEpisodeIdentity|FeedParserParity|ParityFeedVector)Tests/'`. If the iOS rule's list changes, this filter follows it.
+1. **Here:** `make change` runs everything: a vector reaches every package and the Python reference. Regenerated vectors are written with `go run ./cmd/contract-vectors` and committed with the code.
+2. **The web:** copy the changed `queue_*.json` and `absence.json` into NotTennaPod-Web's `test/vectors/` and run `NTP_SERVER=<this checkout> npm run check`, which compares the copies byte for byte and reads this checkout's other vectors.
+3. **iOS:** commit here first and name that commit in iOS's `TestSupport/Server/server-version.txt`, because the copy takes the rule vectors from the pinned commit and records it. Then copy with `Tools/sync-contract-vectors.sh <this checkout>` and run the change check.
 
-## Core
+**Protocol 2's other vectors.** `python3 contract/reference/gen_protocol2_vectors.py contract/vectors` writes the primitive suites (`sync_stamp`, `seal`, `receipt_hash`, `backup_manifest`, `credential`), `absence.json`, `state_snapshot.json` and `recovery_fork.json` from `contract/reference/protocol2.py`, the reference's statement of those rules, and `gen_cut_coverage.py` writes `cut_coverage.json` (a pruning phone against the rule reference's fold); `check_vectors.py` checks them, and `selftest_protocol2.py` checks that the files are what the generator writes and that each fails under every wrong version of a rule it lists. A change to one of those rules changes `protocol2.py` and the generator, and adds the wrong version it guards against to the self-test. The server runs the files it computes: `TestSyncStampVectors`, `TestAbsenceVectors` and `TestStateSnapshotVectors` (`internal/protocol`, the state snapshot over an account seeded row by row as each case describes it), `TestCredentialVectors` (`internal/auth`), `TestReceiptHashVectors`, `TestRunningRecordVectors` (the running-record cases, written by the server's own writer), `TestSealVectors` and `TestBackupManifestVectors` (`internal/storage`, against the seals and manifests the server writes and verifies), `TestRecoveryForkVectors` (`internal/protocol`: each chain answered by the recovery snapshot's own first answer, then caught up by the state snapshot it names) and `TestCutCoverageVectors` (`internal/ops`: the arrivals replayed, and after each phone event's arrival its pull or snapshot served with its floor and `pruned_through`).
 
-`make contract` checks the independent Python reference, contract vectors and model. The eight independent scripts run in parallel.
-
-- **The core** (`make core`), the keep list's data-safety and fixed-rule rows: `./internal/contract/...`, `./internal/queue`, `./internal/feed` and `./internal/backupsched` in full; and the tests the `Makefile`'s `CORE_TESTS` names, by test file (every test the file declares, so a test added to it joins the core), by name or by prefix: the fixed rule vectors, the readiness rule's vectors, the replay base's floor guard, crash boundary, freeze, re-check and inputs tests (`internal/ops/replay_base_test.go`, `internal/protocol/base_test.go`), the staged derivation's (`internal/ops/derivation_test.go`: pushes during it, moved heads, the dirty end pass against refolding every scope, the publication's rows, the restore checkpoint, an unblocking push, evidence after F), the ops recovery (with two accounts' isolation) and staged-rebuild tests, the import vectors and the import crash and resume tests, Replace library's fence, pre-replace backup, publication at every crash point and undo (`replace_test.go` in storage, the importer and the API), the push crash test, storage's migration, crash, backup, restore, start-up, integrity, keys, credential and account-isolation tests, and the API's backup, restore, credential, recovery-job restart and crash and account-deletion tests over HTTP. It fails when a file or test it names no longer exists, or when any named test does not report, and refuses go test flags among its packages and tests, so it runs whole tests. It runs `internal/queue`, `internal/ops` and `internal/importer` with `-short` ([sizes](#sizes)); none of the importer's core tests changes with it. These are where data is lost or the rules go wrong if anything does: a crash at every write point, every migration on a populated database, a backup under writes and a restore resumed at every point, every rule vector and recovery seed with the rebuild invariant after each.
-
-`make medium` checks formatting and runs `go vet ./...`, all packages with the short sizes below, then seed 1 of the API and views sequences at 68 and 100 steps respectively. The release runs the larger sizes directly.
-
-## Release and extended checks
-
-Release adds the transitive importers of changed Go packages to both `packages` and `race`. One `go list -test` supplies the dependencies of each package and its tests. For example, keys reach storage and its restore tests, auth reaches API sign-in, and compact encoding reaches the random vector generator. The affected packages also select the checks they own, including ops loads and the read-model budgets and scale checks.
-
-The driver starts independent groups together as their slots become available. A failure leaves the other groups running. It never repeats a group. The groups are selected from the same path map as the change check.
-
-- `packages` runs the affected non-ops packages at their default sizes plus one printed seed. `race` runs the listed concurrent tests in the affected packages.
-- `contract`, `random-contract` (10,000 generated examples) and `queue-replay` check the reference, serialization and replay properties when their inputs change.
-- `ops-default` adds 40 generated random and 40 recovery cases. Of 18 disk checks, `loads` runs 17 in two processes. `recovery-timing` runs `TestRecoveryHoldsTheWriterWithinItsBudget` alone so competing disk workloads do not distort the recovery time. The replay-base equivalence check uses two advances. Changes to replay bases, compaction and migrations take all five plans.
-- `budgets` checks full read-model work budgets. `scale-disk` measures cache election, broad changes with held state, latest listening and recovery jobs on disk. `scale-ram` runs the large views and API sequences side by side on temporary stores, seed 11 for 60 and 68 steps respectively.
-- `export-timing` runs last and alone, under race on disk, for export, push or storage scheduling changes. `TestExportBuildsDoNotSlowPushes` measures saves while two export snapshots are held.
-- The stopped-server witness stays in integration acceptance (`make acceptance-witness DATA=<dir>`).
-
-`make full` requests all these groups with every package and every base plan. `make other-race` and `make ops-race` request the wider detector sweeps. None of these checks runs on a schedule.
-
-`make long` runs the two 300-step API seeds under the race detector, then the API, views, change capture and tree sequences at ten times their steps and queue admission at 12 seeds of 1,500 steps. Use it for investigations that need accumulated history. `TestQueueReplayMeasure` remains an opt-in measurement with `NTP_QUEUE_MEASURE`.
-
-## Sizes
-
-The change and medium checks pass `-short` to the `Makefile`'s `SHORT_PACKAGES`, `internal/queue`, `internal/ops` and `internal/importer`, each in an invocation of its own beside the others (`select-short`, `core-packages-short`, `core-tests-short`); the release runs full sizes. `TestRebuildFromBaseEqualsFullRebuild` (every fixed rule vector, each case ending with the replay base's equivalence: bases built at its log's first commit, middle, last but one and head, and one moved forward in two advances, with the archive fenced, continued to the head, equal the full replay) builds under `-short` or an ordinary scoped release only the two-advance base (or, for a log of fewer than three commits, the one at its head). So does `TestRefoldDirtyEqualsRefoldAll` (the dirty end pass against refolding every scope), which under `-short` also leaves out the `rules_recovery_floor_*` files (`TestRuleVectors` derives each of their cases from its replay base) and runs one random restore instead of three; `TestRuleVectors` itself runs 23 of those files' 127 cases under `-short`: each file's first scenario and every guard case, each with its prefix bodies pruned where the file has that twin (`shortFloorCases`), and the release runs them all; `TestDerivationPublishesUnderSteadyPushes` crosses the final attempt's budget with 60 entries over a budget of 50 instead of 2,200 over 2,000. Under `-short` the eighteen ops load tests skip, because their size is what they check (the release runs them at full size without the race detector): `TestQueueEditWorkBudget`, `TestSortedAddWithLongQueueHistory`, `TestRebuildLoad`, `TestConcentratedHistoryIsStaged` (one of the core's staged tests), `TestLongOfflineSessionUpload`, `TestUnsubscribeManyEpisodeScopes`, `TestHistoryClearAndResetLoad`, `TestRotationPerformance`, `TestPushCostFollowsWhatItCarries`, `TestRecoveryHoldsTheWriterWithinItsBudget` (a recovery of the same lost day at 2,000 and 20,000 episodes, with a replay base and without, keeps the writer from other writes within the final attempt's 7.5 s and finishes in bounded time), `TestObservingAMergedAwayPodcastCostsWhatItCarries`, `TestPullCostFollowsWhatItCarries` (a protocol-2 pull of 100 commits with 2,000 and 100,000 facts in the archive), `TestBaseAdvanceCost`, `TestReplaceFence100k` (how long Replace library's fence holds a 26,000-episode account; `NTP_REPLACE_PODS=50` measures 100,000), `TestRestoreDerivationBudget100k` (a staged derivation's budgets; `NTP_DERIVATION_BUDGET_PODS=50` runs it at the budgets' 100,000 episodes), `TestStateSnapshotAtScale` (a state snapshot's job time and bytes, a delta a week behind and a reconnect pull at the head; `NTP_STATE_SCALE_PODS=13` runs the household's 26,000 episodes, `50` the supported 100,000) `TestBackupPairRestore100k` (restoring a backup with its replay base) and `TestRecoveryDrill` (protocol-2 recoveries over the wire after restores of the newest daily, with the household's other phones recovering after it (one that had pulled the lost day, one whose cursor the restored log holds), of the oldest daily at F with 30 days lost, and of a backup taken during an open recovery, each device timed and its bytes counted; `NTP_RECOVERY_DRILL_PODS=13` and `50` likewise). `TestReplayPersistentStateEqualsReference` runs 4,000 nodes per seed instead of 20,000, still comparing the persistent state with its reference after every node and relabelling thousands of times per seed, a check that fails if a seed never relabels. The importer's queue budget (`TestImportQueueAdmissionBudget`) imports 16 podcasts with 100 queued episodes instead of 128 with 5,000, its size under the race detector: its bound, two rows read per queued episode, still fails an admission that reads the frontier built so far (8,000 to 10,000 rows against 200); the release runs it at full size once, in their run of every package.
-
-`internal/protocol` is not short. The push crash test (`TestCrashDuringPushAppliesEveryOperationExactlyOnce`) stays at full size in the core, a deliberate exception: its short form makes 4 random and 2 synchronized kills instead of 18 and 6 and no longer requires a random kill to land with a push in flight, and its full form costs about 5 s. The ordinary storage run and core keep all 200 random kills and 10 kills at each of three transaction boundaries in `TestCrashSafety`. Only the change’s detector pass uses 20 and two respectively. Release races all 230 kills. The ordinary package runs retain the 26,271-episode case of `TestCatalogRevisionsResultsUnchanged` and `TestLoadFiveHundredOperationPushAndFourMiBFactUnderPulls`.
-
-**Protocol 2's acceptance scenarios** (PROTOCOL §17.22, the server's part) are walked end to end on a compacted household in `internal/ops/acceptance_test.go` (P4 with P8's server half, P5, P11) and by `TestAndroidExportEqualityAcrossCompaction` (P1: the Android export file, OPML and the statistics screen against the uncompacted twin); the ordinary pass runs the full household.
-
-**Compaction's sizes.** `internal/ops`'s compaction tests (`compaction*_test.go`) compare a compacted account with its uncompacted twin after every step; under `-short` `TestCompactionEquivalenceRandom` runs 2 seeds instead of 6, `TestCompactionRuleVectorsEquivalent` a quarter of the rule cases (each still in one of its three modes) and `TestHotEpisodeNotWorse` 60 days instead of 365. `TestCompactionDayBudget` and `TestFirstCompactionScale` (the daily job's first compaction of a migrated library, with the witness's two invariants over the whole account, `compact-file` and the next day's job, its times, peak heap, write-ahead log, temporary disk and longest push measured; then later days of use with new episodes and the daily job, 35 by default and a year at the scale sizes, with the growth and a backup's size) run a small library by default; `NTP_COMPACTION_SCALE=26k` (70 podcasts, 26,250 episodes, two years of listening) and `NTP_COMPACTION_SCALE=100k` (100 podcasts, 100,000 episodes, ten years) are the household's and the top end's, run when asked and skipped under `-short` and the race detector; `TestFirstCompactionStepsResumable` stops the first compaction after each of its steps and each transaction of its run. `TestRollbackToPreviousReleaseRealBinary` (`cmd/nottennapod-server`, skipped under `-short`, so included in medium) builds the release before protocol 2 from this repository's history (or runs `NTP_PREVIOUS_SERVER`), and skips where the history lacks it. `NTP_COMPACTION_LARGE` sets the items of `TestLargestSingleBody`'s observation (2,000 by default) and `NTP_COMPACTION_HOT_DAYS` the hot episode's days. The `compaction_rules` vectors (`contract/vectors/rules_compaction_*.json`) are written by `python3 contract/reference/gen_compaction_cases.py contract/vectors` from the shared rule cases and run with every rule vector. The `recovery_rules` vectors (`contract/vectors/rules_recovery_floor_*.json`: the replay base's backups, restores, advances, guards and pruned prefixes, PROTOCOL §17.13) are written by `python3 contract/reference/gen_floor_cases.py contract/vectors`, which checks each case against its twin; `selftest_rules.py` checks the files are what it writes, and `TestRuleVectors` runs them with every rule vector, pruning with the real compaction and comparing each upload entry's answer, the archive and the base.
-
-**Protocol 2's other vectors.** `python3 contract/reference/gen_protocol2_vectors.py contract/vectors` writes the primitive suites (`sync_stamp`, `seal`, `receipt_hash`, `backup_manifest`, `credential`), `absence.json`, `state_snapshot.json` and `recovery_fork.json` from `contract/reference/protocol2.py`, the reference's statement of those rules, and `gen_cut_coverage.py` writes `cut_coverage.json` (a pruning phone against the rule reference's fold); `check_vectors.py` checks them, and `selftest_protocol2.py` (in `make contract`) checks that the files are what the generator writes and that each fails under every wrong version of a rule it lists. A change to one of those rules changes `protocol2.py` and the generator, and adds the wrong version it guards against to the self-test. The server runs the files it computes: `TestSyncStampVectors`, `TestAbsenceVectors` and `TestStateSnapshotVectors` (`internal/protocol`, the state snapshot over an account seeded row by row as each case describes it), `TestCredentialVectors` (`internal/auth`), `TestReceiptHashVectors`, `TestRunningRecordVectors` (the running-record cases, written by the server's own writer), `TestSealVectors` and `TestBackupManifestVectors` (`internal/storage`, against the seals and manifests the server writes and verifies), `TestRecoveryForkVectors` (`internal/protocol`: each chain answered by the recovery snapshot's own first answer, then caught up by the state snapshot it names) and `TestCutCoverageVectors` (`internal/ops`: the arrivals replayed, and after each phone event's arrival its pull or snapshot served with its floor and `pruned_through`).
-
-## The read model's tests
-
-`TestLatestListeningSummary` reads `contract/vectors/latest_listening.json` as successive record changes to two unqueued episodes, checking each summary and a separate account. `TestLatestListeningBudget` measures the first and repeated lookups before and after a checkpoint. With `NTP_READMODEL_SCALE=1`, 100,000 episodes across 100 podcasts took 2,465 tree node visits initially, 2,461 on the new version after a checkpoint and zero on both repeat reads.
-
-At release the API (seeds 1 and 2), views, change capture and tree (1 to 3), and queue admission (0 to 3) also take the printed extra seed, at their default step counts. The separate power-user sequences keep seed 11. To replay the extra history, set `NTP_EXTRA_SEED` on `go test`, for example `NTP_EXTRA_SEED=78193 go test -count=1 -timeout 45m -run '^TestReadModelRandomCommits$/^seed_78193$' ./internal/api`.
-
-The randomized sequences take `NTP_READMODEL_SEED` (one seed instead of the defaults), `NTP_READMODEL_STEPS` (the steps, overriding the race detector's tenth in the views), `NTP_READMODEL_LONG=1` (ten times the steps) and `NTP_READMODEL_REPLAY` (a failed views run's trace in `.work/readmodel-failures/`). The work budgets at scale (`TestApplyBudget`, `TestScreenBudget`, `TestBoundaryChangePagesAndBatches`, `TestTwoTabsAnchoredDeep`, `TestQueueSkipsHiddenPodcasts` and the large part of `TestContinueWitnesses`) run at ordinary sizes, their libraries' large podcasts and the depths and counts in them a tenth (860 and 5,400 stored episodes), and on the power user's libraries (5,000 and 50,400) with `NTP_READMODEL_BUDGETS=full`, which the release sets; each size reaches every case, apart from `TestTwoTabsAnchoredDeep`'s per-page seek budget, which is larger than the whole ordinary list and so is checked at full size only (`TestScreenBudget`'s deep and shallow seeks cover it in a change's run). Under the race detector the views sequences run a tenth of their steps (`internal/views/race_test.go`), and the single-goroutine tests at scale skip (`TestIncrementalEqualsFullBuildAtScale`, `TestApplyBudget`, `TestScreenBudget`, `TestBoundaryChangePagesAndBatches`, `TestQueueSkipsHiddenPodcasts`, and the large part of `TestContinueWitnesses`); the release runs them without it. [ARCHITECTURE](ARCHITECTURE.md) describes what each checks.
-
-The library export's tests take `NTP_EXPORT_SEED` (another randomized power user's library in `TestPowerUserLibraryRoundTrip`, seed 1 by default) and `NTP_EXPORT_SCALE=1` (the supported sizes: `TestExportAtScale` at 100,000 episodes, and the power user's library at about 26,000 episodes in 70 podcasts instead of about 2,400 in 40); no tier sets them.
-
-## Race coverage
-
-[scripts/race-tests.txt](../scripts/race-tests.txt) lists concurrent tests by package. Add a test there when it starts a goroutine, including through a helper, or runs in parallel. `make race` checks the lists under the detector. The API sequence has a separate long race run. The export clock has its own quiet run. The ops loads and the two scale-only tests (`TestCacheElectionAtScale` and `TestRecoveryJobScale`) run on disk without the detector.
-
-The change check runs the long queue history (`TestIncrementalPublicationEqualsFull`) and the rule, rebuild and dirty-refold suites in ordinary ops shards. Their detector runs belong to release `race`. The detector exercises the restore cases in the rule and rebuild suites at the short floor selection. Those are the cases that start the restore watcher. The ordinary run keeps every vector. Under `-short -race` the compaction and restore household keeps its 70-day timeline and two phones with four podcasts and fewer daily plays. The two-tab test exercises its six concurrent readers under the detector at ordinary size. The parallel views histories keep all three seeds and every operation with 12 generated podcasts. The ordinary checks still use the full household and the imported Android library plus 120 podcasts.
-
-Ordinary test binaries use a temporary Go build overlay from [scripts/raceguard](../scripts/raceguard/main.go). It counts launches in the server and its tests, including joined workers, callbacks, cleanup, `WaitGroup.Go` and `t.Parallel`. A test missing from the list fails if it starts concurrent work. The overlay leaves production builds and race builds untouched. Go runtime and dependency workers such as database/sql are outside this count.
-
-## Test results
-
-[scripts/check_ops.py](../scripts/check_ops.py) keeps commands, settings, raw Go JSON, stderr, timings and `coverage.json` under `.work/check-ops/`. The ops inventory checks terminal receipts and classified skips. Rule, rebuild, compaction and dirty-refold cases are split by case index over five processes. Duplicate or missing generated cases, unexpected skips and empty shards fail.
-
-For each failed Go test the runner prints a `make rerun` command. Use it with the saved directory to rerun just the failed leaf. Keep the generated rule files beside the run until it passes. Replay a timing failure alone on the drive. Find the cause even if a failure passes alone. After the fix, run its change check and keep the unrelated passing results.
-
-The runner tests use synthetic Go events and small real Go modules.
-
-```sh
-make runner-tests
-```
+`gen_compaction_cases.py` writes the `rules_compaction_*.json` files from the shared rule cases, and `gen_floor_cases.py` the `rules_recovery_floor_*.json` ones, checking each case against its twin; `selftest_rules.py` checks that the files are what it writes.

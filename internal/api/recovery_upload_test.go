@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"fmt"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/protocol"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/storage"
 	"slices"
@@ -88,42 +87,6 @@ func TestProblemsAfterFinish(t *testing.T) {
 			}
 			if r.finish().body["complete"] != false {
 				t.Fatal("finish overwrote late problem")
-			}
-		})
-	}
-}
-
-func TestFrameRequestsAndDependencies(t *testing.T) {
-	for _, staged := range []bool{false, true} {
-		t.Run(fmt.Sprint(staged), func(t *testing.T) {
-			r := newRecoveryEnv(t)
-			r.raise()
-			if staged {
-				r.e.srv.cfg.Protocol.StagingThreshold = 1
-				seed, rc := r.fact(1)
-				uploadStatus(t, r.upload(map[string]any{"fact": seed, "receipt": rc}))
-			}
-			parent, pr := r.fact(1)
-			child, cr := r.fact(1)
-			child["dependencies"] = []any{parent["op_id"]}
-			cr["content_hash"] = contentHash(t, child)
-			r.sign(cr, r.account)
-			parts := frame(t, child, 80)
-			for i := 0; i < len(parts)-1; i++ {
-				if st := uploadStatus(t, r.upload(map[string]any{"part": parts[i], "receipt": cr})); st != "part_stored" {
-					t.Fatal(st)
-				}
-			}
-			last := map[string]any{"part": parts[len(parts)-1], "receipt": cr}
-			if st := uploadStatus(t, r.upload(last)); st != "dependency_missing" {
-				t.Fatal(st)
-			}
-			uploadStatus(t, r.upload(map[string]any{"fact": parent, "receipt": pr}))
-			if st := uploadStatus(t, r.upload(last)); st != "joined" {
-				t.Fatal(st)
-			}
-			if n := r.e.count("SELECT count(*) FROM push_parts WHERE account_id=? AND install_seq<0", r.account); n != 0 {
-				t.Errorf("%d completed parts left", n)
 			}
 		})
 	}

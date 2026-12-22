@@ -30,18 +30,13 @@ func TestMain(m *testing.M) {
 // The export's budgets (PROTOCOL §11.7), in the worst case for memory: a
 // statistics unit on every episode, large show notes and many chapters, a
 // share of them Unicode-heavy, and one episode larger than the page target.
-// The ordinary run uses 3,000 episodes; NTP_EXPORT_SCALE=1 the supported top
-// end, 100,000. It measures the build's time and file, the heap above the
+// It measures the build's time and file, the heap above the
 // read model's baseline while two builds run at once (asserted against the
 // stated bound), the write-ahead log's growth, and the latency of writes made
 // during the builds.
 func TestExportAtScale(t *testing.T) {
-	t.Setenv("TMPDIR", "") // Measure a real drive even in a run using RAM for other stores.
 	ctx := context.Background()
-	n, podcasts := 3_000, 30
-	if os.Getenv("NTP_EXPORT_SCALE") != "" {
-		n, podcasts = 100_000, 100
-	}
+	const n, podcasts = 2_000, 20
 	const giantBytes = 40 << 20 // above the 16 MiB page target
 	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "data"))
 	if err != nil {

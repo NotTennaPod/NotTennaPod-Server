@@ -59,15 +59,6 @@ var (
 // seed replays exactly.
 const FixedNow = int64(1_781_524_800_000) // 2026-06-15T12:00:00Z
 
-// PauseNextForTesting runs f at the start of the observer's next check of
-// the store's commits, before it reads, while the store's write gate is held
-// (the observer's own tests).
-func PauseNextForTesting(s *storage.Store, f func()) {
-	mu.Lock()
-	defer mu.Unlock()
-	pauses[s] = f
-}
-
 type corruption struct {
 	at cacheKey
 	f  func(base, v *views.Version) *views.Version

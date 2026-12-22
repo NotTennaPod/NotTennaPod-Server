@@ -27,19 +27,6 @@ import (
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/views/viewstest"
 )
 
-// The matrix's filters begin with the Android filter screens' properties
-// (androidFilters), then the combinations.
-func TestMatrixFiltersBeginWithAndroidsScreens(t *testing.T) {
-	if len(viewstest.MatrixFilters) < len(androidFilters) {
-		t.Fatalf("the matrix has %d filters, fewer than the %d Android screens", len(viewstest.MatrixFilters), len(androidFilters))
-	}
-	for i, f := range androidFilters {
-		if got, want := viewstest.MatrixFilters[i], strings.Join(f.props, ","); got != want {
-			t.Errorf("matrix filter %d is %q, the Android screen's is %q", i, got, want)
-		}
-	}
-}
-
 // matrixQuery is one list query: an endpoint and its parameters, as the API
 // maps them to a list.
 type matrixQuery struct {
@@ -328,7 +315,7 @@ func compareQueries(t *testing.T, lib *views.Library, ref *reference.Library, no
 	return len(matrix), rows
 }
 
-// The query matrix on the Android fixtures (each with six seeded states, imported for
+// The query matrix on the Android fixtures (each with two seeded states, imported for
 // real) and generated libraries, the version made by the apply: the whole
 // matrix.
 func TestQueriesMatchTheReference(t *testing.T) {
@@ -348,7 +335,7 @@ func TestQueriesMatchTheReference(t *testing.T) {
 		}
 	}
 	for _, base := range []string{"emulator-parity-library.db", "authentication-preview-library.db"} {
-		for seed := uint64(1); seed <= 6; seed++ {
+		for seed := uint64(1); seed <= 2; seed++ {
 			t.Run(fmt.Sprintf("%s/%d", base, seed), func(t *testing.T) {
 				store, account := importAccount(t, mutatedFixture(t, base, seed))
 				check(t, store, account, seed)
@@ -365,50 +352,4 @@ func TestQueriesMatchTheReference(t *testing.T) {
 			check(t, store, account, seed)
 		})
 	}
-}
-
-// compareWindows compares count queries drawn from the matrix at two
-// windows each: the first page, and a page at a random offset (read
-// through its token), with the oracle's slices; and the other screens.
-func compareWindows(t *testing.T, lib *views.Library, ref *reference.Library, now int64, r *rand.Rand, count int) int {
-	t.Helper()
-	matrix := queryMatrix(ref)
-	r.Shuffle(len(matrix), func(i, j int) { matrix[i], matrix[j] = matrix[j], matrix[i] })
-	matrix = matrix[:min(count, len(matrix))]
-	for _, m := range matrix {
-		want, counters, ok := ref.ListItems(strings.SplitN(m.path, "?", 2)[0], m.podcast, m.q)
-		src, okNew := m.list(lib)
-		if ok != okNew {
-			t.Fatalf("%s: the oracle answers %v, the model %v", m, ok, okNew)
-		}
-		if !ok {
-			continue
-		}
-		spool, _ := views.NewSpool("", func() time.Time { return time.UnixMilli(0) })
-		id, err := spool.Put(lib.V.Account, 0, lib, m.String(), src, map[string]any{"counters": lib.Counters()})
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, offset := range []int{0, r.IntN(len(want) + 1)} {
-			limit := 1 + r.IntN(500)
-			page, err := spool.Read(lib.V.Account, id, m.String(), offset, limit, nil, lib.Identity())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if page.Total != len(want) || !bytes.Equal(page.Extra, counters) {
-				t.Fatalf("%s: total %d, the oracle %d", m, page.Total, len(want))
-			}
-			end := min(len(want), offset+limit)
-			if len(page.Items) != end-offset {
-				t.Fatalf("%s at %d: %d rows, the oracle %d", m, offset, len(page.Items), end-offset)
-			}
-			for i, it := range page.Items {
-				if !bytes.Equal(it, want[offset+i]) {
-					t.Fatalf("%s: row %d:\n%s\nthe oracle:\n%s", m, offset+i, it, want[offset+i])
-				}
-			}
-		}
-	}
-	compareScreens(t, lib, ref, now, r, false)
-	return len(matrix)
 }

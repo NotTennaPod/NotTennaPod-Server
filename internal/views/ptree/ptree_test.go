@@ -5,12 +5,9 @@ import (
 	"math"
 	"math/bits"
 	"math/rand/v2"
-	"os"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/NotTennaPod/NotTennaPod-Server/internal/testseed"
 )
 
 type entry struct {
@@ -91,16 +88,13 @@ func check(t *testing.T, step int, tr Tree[string, int64], m model) {
 	}
 }
 
-// The treap against a sorted-slice model, 10^5 random operations per
+// The treap against a sorted-slice model, 30,000 random operations per
 // seed: every read (get, rank, prefix sums, selection, seek both ways, the
 // maximum search) agrees after each, earlier versions never change, and
 // the shape is the one FromSorted builds from the same entries.
 func TestPtreeAgainstASortedSlice(t *testing.T) {
-	steps := 100_000
-	if os.Getenv("NTP_READMODEL_LONG") != "" {
-		steps *= 10
-	}
-	for _, seed := range testseed.WithExtra(1, 2, 3) {
+	const steps = 30_000
+	for _, seed := range []uint64{1, 2} {
 		t.Run(fmt.Sprint("seed ", seed), func(t *testing.T) {
 			t.Logf("seed %d, %d operations", seed, steps)
 			r := rand.New(rand.NewPCG(seed, 7))

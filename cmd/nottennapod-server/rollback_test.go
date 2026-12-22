@@ -1,8 +1,10 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -19,38 +21,122 @@ import (
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/storage"
 )
 
-// previousRelease is the last server release before protocol 2 (PROTOCOL
-// §17.1, "Rollback"): its binary must run a data directory the protocol-2
-// server ran, once it restores the pre-migration backup.
-const previousRelease = "0e4b539"
+// The releases people run: the one deployed before protocol 2, and the first
+// with it. This server starts on their data directories (the upgrade), and
+// the first runs one again after this server did (PROTOCOL §17.1,
+// "Rollback").
+const (
+	beforeProtocol2 = "ece7ede"
+	withProtocol2   = "a814bbc"
+)
 
-// previousBinary is the previous release's server: NTP_PREVIOUS_SERVER, or
-// built from this repository's history (skipped when the history lacks it).
-func previousBinary(t *testing.T) string {
+// releaseBinary is a release's server, built from this repository's history;
+// the test is skipped when the history lacks it.
+func releaseBinary(t *testing.T, release string) string {
 	t.Helper()
-	if bin := os.Getenv("NTP_PREVIOUS_SERVER"); bin != "" {
-		return bin
-	}
 	_, file, _, _ := runtime.Caller(0)
 	root := filepath.Join(filepath.Dir(file), "..", "..")
-	if out, err := exec.Command("git", "-C", root, "rev-parse", "--verify", previousRelease+"^{commit}").CombinedOutput(); err != nil {
-		t.Skipf("the previous release %s is not in this checkout's history: %s", previousRelease, out)
+	if out, err := exec.Command("git", "-C", root, "rev-parse", "--verify", release+"^{commit}").CombinedOutput(); err != nil {
+		t.Skipf("the release %s is not in this checkout's history: %s", release, out)
 	}
 	src := filepath.Join(t.TempDir(), "src")
 	if err := os.MkdirAll(src, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	archive := exec.Command("sh", "-c", fmt.Sprintf("git -C %q archive %s | tar -x -C %q", root, previousRelease, src))
+	archive := exec.Command("sh", "-c", fmt.Sprintf("git -C %q archive %s | tar -x -C %q", root, release, src))
 	if out, err := archive.CombinedOutput(); err != nil {
-		t.Fatalf("extracting %s: %v %s", previousRelease, err, out)
+		t.Fatalf("extracting %s: %v %s", release, err, out)
 	}
-	bin := filepath.Join(t.TempDir(), "previous-server")
-	build := exec.Command("go", "build", "-o", bin, "./cmd/nottennapod-server")
+	bin := filepath.Join(t.TempDir(), "server-"+release)
+	build := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-o", bin, "./cmd/nottennapod-server")
 	build.Dir = src
 	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("building %s: %v %s", previousRelease, err, out)
+		t.Fatalf("building %s: %v %s", release, err, out)
 	}
 	return bin
+}
+
+// An upgrade keeps everything: this server starts on the data directory each
+// release people run left, the records are what that release's were, the
+// phone and the browser stay signed in, and the phone pushes on from where
+// it was (a start taken for a restore would refuse its cursor).
+func TestUpgradeFromTheReleasesPeopleRun(t *testing.T) {
+	for _, release := range []string{beforeProtocol2, withProtocol2} {
+		t.Run(release, func(t *testing.T) {
+			captureLog(t)
+			old := startBinary(t, releaseBinary(t, release), filepath.Join(t.TempDir(), "data"), "--backup-time", "off")
+			p := old.phone(t)
+			var podcasts []string
+			for i := 1; i <= 2; i++ {
+				podcasts = append(podcasts, p.subscribeHeld(t, old, 1, fmt.Sprintf("http://127.0.0.1:9/%d.xml", i), nil).podcast)
+			}
+			old.stop(t)
+			before := podcastRecords(storedRecords(t, old.data), podcasts)
+			if len(before) == 0 {
+				t.Fatal("the release stored no records")
+			}
+
+			srv := startServe(t, old.data, "--backup-time", "off")
+			srv.get(t, "/v1/read/statistics", "", p.session)
+			p.subscribeHeld(t, srv, 1, "http://127.0.0.1:9/3.xml", nil)
+			srv.stop(t)
+			if after := podcastRecords(storedRecords(t, old.data), podcasts); !maps.Equal(before, after) {
+				t.Fatalf("after the upgrade:\nwant %v\ngot  %v", before, after)
+			}
+		})
+	}
+}
+
+// storedRecords reads a stopped server's records from its database file as
+// it is, whichever release wrote it.
+func storedRecords(t *testing.T, data string) map[string]string {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(data, "nottennapod.db")+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.Query(`SELECT entity, entity_id, field_group, value FROM records`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var entity, id, group, value string
+		if err := rows.Scan(&entity, &id, &group, &value); err != nil {
+			t.Fatal(err)
+		}
+		out[entity+"/"+id+"/"+group] = value
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// forgetNewerState removes the fields of restore-state.json the release
+// before protocol 2 does not know, as docs/OPERATIONS.md says to before that
+// release restores or starts.
+func forgetNewerState(t *testing.T, data string) {
+	t.Helper()
+	path := filepath.Join(data, "restore-state.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &state); err != nil {
+		t.Fatal(err)
+	}
+	delete(state, "heads")
+	delete(state, "auth_journal")
+	if raw, err = json.Marshal(state); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // startBinary runs a server binary on data and waits until it answers.
@@ -296,10 +382,7 @@ func serviceAccount(t *testing.T, s *server, session, account string) map[string
 // server then starts again and sets the replay base the previous release
 // left aside.
 func TestRollbackToPreviousReleaseRealBinary(t *testing.T) {
-	if testing.Short() {
-		t.Skip("the real-binary rollback is in the medium tier")
-	}
-	prev := previousBinary(t)
+	prev := releaseBinary(t, beforeProtocol2)
 	for _, c := range []struct {
 		name   string
 		offset string // the protocol-2 server's clock at its daily job
@@ -388,9 +471,10 @@ func TestRollbackToPreviousReleaseRealBinary(t *testing.T) {
 				t.Fatalf("the protocol-2 server left no replay base: %v", err)
 			}
 
-			// Back to the previous release: its own restore of the
-			// pre-migration backup, then it starts on the data directory
+			// Back to the previous release: the fields it does not know
+			// removed, its own restore of the pre-migration backup, then it starts on the data directory
 			// as protocol 2 left it, and the phone recovers by protocol 1.
+			forgetNewerState(t, data)
 			if out, err := exec.Command(prev, "restore", "--data-dir", data, "--from", backup, "--keys", keys, "--passphrase-file", pass).
 				CombinedOutput(); err != nil {
 				t.Fatalf("the previous release's restore: %v %s", err, out)
@@ -430,21 +514,9 @@ func TestRollbackToPreviousReleaseRealBinary(t *testing.T) {
 					}
 				}
 			}
-			if !mapsEqual(want, after) {
+			if !maps.Equal(want, after) {
 				t.Fatalf("after going back and forward:\nwant %v\ngot  %v", want, after)
 			}
 		})
 	}
-}
-
-func mapsEqual(a, b map[string]string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, v := range a {
-		if b[k] != v {
-			return false
-		}
-	}
-	return true
 }

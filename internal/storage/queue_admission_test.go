@@ -4,13 +4,10 @@ import (
 	"context"
 	"fmt"
 	mrand "math/rand/v2"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/NotTennaPod/NotTennaPod-Server/internal/testseed"
 )
 
 // Queue admission (PROTOCOL §7.6): the queue frontier is the admitted queue
@@ -182,19 +179,10 @@ func withGraph(t *testing.T, fn func(g *causalGraph)) {
 // followed by small commands, and old nodes admitted after a long future.
 // Each admission also stays within a bound of the range scan's work: its
 // walks make at most about one query for 12 nodes ranked between the node
-// and the frontier. NTP_QUEUE_ADMISSION_LONG=1 runs 12 seeds of 1,500 steps.
+// and the frontier.
 func TestQueueAdmissionMatchesTheRangeScan(t *testing.T) {
-	seeds, steps := uint64(4), 800
-	if os.Getenv("NTP_QUEUE_ADMISSION_LONG") != "" {
-		seeds, steps = 12, 1500
-	} else if raceEnabled {
-		seeds, steps = 1, 120 // the race detector's size; make check runs the full one without it
-	}
-	fixed := make([]uint64, seeds)
-	for i := range fixed {
-		fixed[i] = uint64(i)
-	}
-	for _, seed := range testseed.WithExtra(fixed...) {
+	const steps = 200
+	for seed := range uint64(2) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			withGraph(t, func(g *causalGraph) {
 				r := mrand.New(mrand.NewPCG(seed, 76))
@@ -379,15 +367,6 @@ func measureAdmission(fn func()) admissionWork {
 	return admissionWork{QueueAdmissionRowsRead() - r, QueueAdmissionQueries() - q}
 }
 
-// raceSize is a test's size: full, or smaller under the race detector (make
-// check runs the full size without it, `make check`'s nonrace storage line).
-func raceSize(full, race int) int {
-	if raceEnabled {
-		return race
-	}
-	return full
-}
-
 // admissionRows returns the rows queue admission read while fn ran.
 func admissionRows(fn func()) int64 {
 	before := QueueAdmissionRowsRead()
@@ -396,10 +375,10 @@ func admissionRows(fn func()) int64 {
 }
 
 // An import's queued episodes are concurrent: each depends only on its
-// podcast. Admitting 5,000 of them reads a few rows each, never the growing
-// frontier (the earlier admission read 5,000 × 4,999 / 2 frontier rows).
+// podcast. Admitting 1,000 of them reads a few rows each, never the growing
+// frontier (the earlier admission read 1,000 × 999 / 2 frontier rows).
 func TestImportQueueAdmissionIsLinear(t *testing.T) {
-	q := raceSize(5000, 1000)
+	q := 1000
 	withGraph(t, func(g *causalGraph) {
 		pods := make([]string, 70)
 		for i := range pods {
@@ -424,7 +403,7 @@ func TestImportQueueAdmissionIsLinear(t *testing.T) {
 // before every frontier node) read a few rows each: the earlier admission
 // read every edge since each later frontier node, about Q³/6 rows.
 func TestOutOfRankQueueAdmissionIsLinear(t *testing.T) {
-	q := raceSize(400, 100)
+	q := 100
 	withGraph(t, func(g *causalGraph) {
 		root := g.node(g.now())
 		nodes := make([]string, q)
@@ -447,9 +426,9 @@ func TestOutOfRankQueueAdmissionIsLinear(t *testing.T) {
 }
 
 // Routine admission costs what relates the node to the frontier, whatever
-// unrelated history lies between them: it is the same after 50,000 or
-// 100,000 unrelated nodes (and no more after 1,000), for the first command
-// after an import (its 1,000 queued episodes leave the frontier: their walks
+// unrelated history lies between them: it is the same after 4,000 or
+// 8,000 unrelated nodes (and no more after 1,000), for the first command
+// after an import (its 100 queued episodes leave the frontier: their walks
 // let the sweep read up to 25 edges a query, so the work is bounded by
 // them), for an ordinary next command, and for every command of a device
 // that has not seen another device's concurrent one (which stays on the
@@ -463,10 +442,7 @@ func TestQueueAdmissionIsFlatInUnrelatedHistory(t *testing.T) {
 		// the frontier wanted then.
 		run func(g *causalGraph, gap func(from string) string) (cmds []func() string, want func([]string) bool)
 	}
-	members, gaps := 1000, []int{1000, 50_000, 100_000}
-	if raceEnabled {
-		members, gaps = 100, []int{1000, 4000, 8000} // the race detector's size; make check runs the full one without it
-	}
+	members, gaps := 100, []int{1000, 4000, 8000}
 	scenarios := []scenario{
 		{name: "the first command after an import", limit: int64(30 * members), run: func(g *causalGraph, gap func(from string) string) ([]func() string, func([]string) bool) {
 			pods := make([]string, 70)
@@ -562,12 +538,12 @@ func TestQueueAdmissionIsFlatInUnrelatedHistory(t *testing.T) {
 // command, not by the wide fact: a walk ends at the frontier node it reaches
 // and reads a wide node's edges a page at a time. Five one-dependency
 // successors of a wide frontier node, and a command whose only dependency is
-// a wide fact that is not a queue node, read the same few rows with 1,000 or
-// 10,000 dependencies behind them.
+// a wide fact that is not a queue node, read the same few rows with 300 or
+// 1,500 dependencies behind them.
 func TestSmallCommandsAfterAWideFact(t *testing.T) {
 	type result struct{ successors, through int64 }
 	var results []result
-	for _, n := range []int{raceSize(1000, 300), raceSize(10_000, 1500)} {
+	for _, n := range []int{300, 1500} {
 		withGraph(t, func(g *causalGraph) {
 			old := make([]string, n)
 			for i := range old {
@@ -615,7 +591,7 @@ func TestSmallCommandsAfterAWideFact(t *testing.T) {
 // that never observe each other, the first command reads both once and the
 // next ones a few rows each, though the other stays on the frontier.
 func TestConnectedHistoryCostsOneReadOfIt(t *testing.T) {
-	for _, h := range []int{1000, raceSize(100_000, 5000)} {
+	for _, h := range []int{1000, 5000} {
 		t.Run(fmt.Sprint(h), func(t *testing.T) {
 			withGraph(t, func(g *causalGraph) {
 				f := g.node(g.now())

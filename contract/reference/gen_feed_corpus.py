@@ -2131,7 +2131,8 @@ def main():
     g.add_argument("--seed", type=int, default=7)
     g.add_argument("--feeds", type=int, default=2000)
     g.add_argument("--android", default="../NotTennaPod-Android")
-    g.add_argument("--ios", default="../NotTennaPod-iOS")
+    g.add_argument("--ios", default="../NotTennaPod-iOS",
+                   help="a NotTennaPod-iOS checkout at ff4d2f57, the last commit with the scenarios and hostile feeds read here")
     g.add_argument("--out", default="contract/vectors/feeds")
     g.add_argument("--values-in", default=".work/feeds7a/values_in.json")
     g.add_argument("--generated-at", help="keep this generation time (YYYY-MM-DDTHH:MM:SSZ) when regenerating")

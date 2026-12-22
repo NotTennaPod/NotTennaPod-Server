@@ -14,10 +14,6 @@ import (
 )
 
 func TestLoadFiveHundredOperationPushAndFourMiBFactUnderPulls(t *testing.T) {
-	t.Setenv("TMPDIR", "") // Measure a real drive even in a run using RAM for other stores.
-	if testing.Short() {
-		t.Skip("load measurement")
-	}
 	h := newHarness(t)
 	in, reader := h.addInstall(), h.addInstall()
 	h.fill(in, 3)
@@ -103,10 +99,7 @@ func TestLoadFiveHundredOperationPushAndFourMiBFactUnderPulls(t *testing.T) {
 		}
 	}
 	commit500 := len(h.commitsOf(h.account)[h.head().Seq-1])
-	bound := 10 * time.Second
-	if raceEnabled {
-		bound = 30 * time.Second // the race detector slows SQLite (pure Go) by about 20×
-	}
+	const bound = 10 * time.Second
 	if push500 > bound {
 		t.Errorf("a 500-operation push took %v", push500)
 	}
@@ -144,11 +137,8 @@ func TestLoadFiveHundredOperationPushAndFourMiBFactUnderPulls(t *testing.T) {
 	t.Logf("4 MiB framed fact (%d bytes, %d parts): all parts %v; completing push %v (transaction body %v); peak heap %.1f MiB",
 		size, len(parts), framedTotal.Round(time.Millisecond), completing.Round(time.Millisecond), completingBody.Round(time.Millisecond),
 		float64(peakBig)/(1<<20))
-	t.Logf("%d pull pages served concurrently (race detector: %v)", pages.Load(), raceEnabled)
+	t.Logf("%d pull pages served concurrently", pages.Load())
 
-	if raceEnabled {
-		return // framing of large commits and items is verified by the view tests
-	}
 	// The 4 MiB commit reaches a puller as frames and verifies; so does the
 	// snapshot item.
 	p, err := h.pullAll(h.account, reader, h.headAt(h.head().Seq-1), 0, 0)

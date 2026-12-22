@@ -82,18 +82,11 @@ func queuedBackup(t *testing.T, feedCopies, itemCopies, queued int) string {
 // An import's queued episodes are concurrent (each depends on its podcast),
 // so the queue frontier holds every one until a later command observes the
 // manifest. Admitting them reads a few rows each, never the frontier built
-// so far: the medium synthetic library (128 podcasts, about 6,000 episodes)
-// with 5,000 of them queued, imported for real. The earlier admission read
-// the whole frontier for each (Q × (Q − 1) / 2 rows) and every edge ranked
-// since its oldest member. Under the race detector, and with -short (a
-// change's run), a smaller library: 16 podcasts, 116 episodes, 100 queued,
-// whose bound still fails that admission. The release runs the full one
-// without the race detector.
+// so far: a library of 16 podcasts and 116 episodes, 100 of them queued,
+// imported for real. An admission that read the whole frontier for each would
+// read about 5,000 rows.
 func TestImportQueueAdmissionBudget(t *testing.T) {
-	feeds, items, queued := 8, 13, 5000
-	if testing.Short() || raceEnabled {
-		feeds, items, queued = 1, 2, 100
-	}
+	const feeds, items, queued = 1, 2, 100
 	ctx := context.Background()
 	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "data"))
 	if err != nil {

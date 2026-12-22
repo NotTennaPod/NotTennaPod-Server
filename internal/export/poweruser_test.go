@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -283,25 +282,11 @@ func compareLibrariesTiesAside(t testing.TB, left, leftRoles, right, rightRoles 
 // expectation of that import (export_android.py --from-android) by the shared
 // checker, but for the order of equal-date episodes; Android's own SQL over each export equals the read model's
 // statistics, periods, months and counters of the account it came from; and
-// the second export is the first. NTP_EXPORT_SEED picks another library;
-// NTP_EXPORT_SCALE=1 a library of the owner's size (70 podcasts, about 26,000
-// episodes).
+// the second export is the first.
 func TestPowerUserLibraryRoundTrip(t *testing.T) {
-	seed := uint64(1)
-	if v := os.Getenv("NTP_EXPORT_SEED"); v != "" {
-		n, err := strconv.ParseUint(v, 10, 64)
-		if err != nil {
-			t.Fatal(err)
-		}
-		seed = n
-	}
-	podcasts, maxEpisodes := 40, 120
-	if os.Getenv("NTP_EXPORT_SCALE") != "" {
-		podcasts, maxEpisodes = 70, 740
-	}
 	dir := t.TempDir()
 	src := filepath.Join(dir, "android.db")
-	powerUserLibrary(t, src, seed, podcasts, maxEpisodes)
+	powerUserLibrary(t, src, 1, 16, 40)
 
 	e := newEnv(t)
 	res := e.importFile(src)

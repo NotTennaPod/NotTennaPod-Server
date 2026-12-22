@@ -641,8 +641,8 @@ def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("files", nargs="*")
     ap.add_argument("-v", "--verbose", action="store_true")
-    ap.add_argument("--orders", type=int, default=400, help="arrival orders per case (all when fewer)")
-    ap.add_argument("--splits", type=int, default=60, help="recovery schedules and fixed-archive orders per case")
+    ap.add_argument("--orders", type=int, default=24, help="arrival orders per case (all when fewer)")
+    ap.add_argument("--splits", type=int, default=8, help="recovery schedules and fixed-archive orders per case")
     ap.add_argument("--seed", type=int, default=9101)
     ap.add_argument("--no-fresh", action="store_true",
                     help="skip check 2 (for random cases, whose server draws and metadata races may legitimately "

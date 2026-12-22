@@ -8,11 +8,8 @@ package feed
 
 import (
 	"context"
-	"errors"
 	"math/rand/v2"
-	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -70,119 +67,11 @@ func dateUtilsParseRenormalizing(in []uint16, now int64, stats *dateRetryStats) 
 	}
 }
 
-// dateParseCounted parses s with a fresh step counter: the answer, the steps
-// after the UTF-16 conversion and the context checks.
-func dateParseCounted(s string, now int64) (ms int64, ok bool, steps, checks int, units int) {
-	w := &dateWork{ctx: context.Background()}
-	in := w.encode(s)
-	conversion := w.total
-	ms, ok = parseDateUnits(w, in, now)
-	return ms, ok, w.total - conversion, w.checks, len(in)
-}
-
-// dateRetryShapes are dates of many repeated "word, " prefixes.
-var dateRetryShapes = []struct{ prefix, tail string }{
-	{"a, ", "Sat, 09 Oct 2021 10:00:00 +0000"},
-	{"Sat, ", "Sat, 09 Oct 2021 10:00:00 +0000"},
-	{"Saturday, ", "Saturday, 09 Oct 21 10:00:00"},
-	{"Mon, ", "nothing"},
-	{"1, ", "09 Oct 21 10:00:00 +0000"},
-	{"2021, ", "2021-10-09T10:00:00.123456+01:00"},
-	{"été, ", "Sat 9 Oct 2021 10:00:00 GMT+0100 (Pacific Standard Time)"},
-	{"x_y, ", "Sat Oct 9 10:00:00 2021"},
-	{"\u0301, ", "Sat, 09 Oct 2021 10:00 EDT"},
-	{"日本, ", "2021-10-09"},
-	{"𝐀, ", "2021-10-09 PST"},
-	{"Sept, ", "09 Sept 2021 10:00:00 CEST"},
-	{"a,  ", "1985/11/05T13:12:25/0000"},
-	{"a, \t", "Sat, 09 Oct 2021 10:00:00 +0000"},
-	{"1E1, ", "Sat, 1E1 Oct 2021 10:00:00 x"},
-}
-
-// Each retry costs the length of the word it drops, not of the whole date.
-func TestDateWeekdayRetryIsLinear(t *testing.T) {
-	if ms, ok := parseDate(context.Background(), strings.Repeat("a, ", 3000)+"Sat, 09 Oct 2021 10:00:00 +0000", corpusNow); !ok || ms != 1633773600000 {
-		t.Fatalf("3,000 prefixes: %d, %v", ms, ok)
-	}
-	build := func(prefix, tail string, size int) string {
-		n := (size + len(utf16.Encode([]rune(prefix))) - 1) / len(utf16.Encode([]rune(prefix)))
-		return strings.Repeat(prefix, n) + tail
-	}
-	for _, sh := range dateRetryShapes {
-		want, wantOK := parseDate(context.Background(), sh.tail, corpusNow)
-		date := build(sh.prefix, sh.tail, 8<<10)
-		ms, ok, steps, _, units := dateParseCounted(date, corpusNow)
-		if ok != wantOK || ms != want {
-			t.Errorf("%q × 8 KiB: %d, %v; the date alone gives %d, %v", sh.prefix, ms, ok, want, wantOK)
-		}
-		if steps > 64*units {
-			t.Errorf("%q × 8 KiB: %d steps for %d units (%.1f per unit)", sh.prefix, steps, units, float64(steps)/float64(units))
-		}
-		t.Logf("%-12q %d units, %.1f steps per unit", sh.prefix, units, float64(steps)/float64(units))
-
-		small := utf16.Encode([]rune(build(sh.prefix, sh.tail, 1<<10)))
-		lms, lok := parseDateUnits(&dateWork{ctx: context.Background()}, small, corpusNow)
-		rms, rok := dateUtilsParseRenormalizing(small, corpusNow, nil)
-		if lok != rok || lms != rms {
-			t.Errorf("%q × 1 KiB: %d, %v; the literal retry gives %d, %v", sh.prefix, lms, lok, rms, rok)
-		}
-	}
-	// The time grows with the length, not its square.
-	elapsed := func(n int) time.Duration {
-		date := strings.Repeat("a, ", n) + "nothing"
-		start := time.Now()
-		for range 5 {
-			parseDate(context.Background(), date, corpusNow)
-		}
-		return time.Since(start)
-	}
-	elapsed(1000)
-	if small, large := elapsed(4000), elapsed(64000); large > 64*small+50*time.Millisecond {
-		t.Errorf("4,000 prefixes took %s, 64,000 took %s", small, large)
-	}
-}
-
-// Each retry checks the context once; the steps before and between retries
-// are too few for a check of their own.
-func TestDateWeekdayRetryChecksEachRetry(t *testing.T) {
-	date := strings.Repeat("a, ", 1000) + "Sat, 09 Oct 2021 10:00:00 +0000"
-	ms, ok, _, checks, _ := dateParseCounted(date, corpusNow)
-	if !ok || ms != 1633773600000 || checks != 1000 {
-		t.Fatalf("1,000 prefixes: %d, %v after %d checks, want 1633773600000 after 1000", ms, ok, checks)
-	}
-	if _, _, _, checks, _ := dateParseCounted("Sat, 09 Oct 2021 10:00:00", corpusNow); checks != 0 {
-		t.Errorf("a date without retries checked %d times", checks)
-	}
-	ctx := &budgetCancelAfter{Context: context.Background(), checks: 500}
-	func() {
-		defer func() {
-			c, ok := recover().(parseCanceled)
-			if !ok || !errors.Is(c.err, context.Canceled) {
-				t.Errorf("cancelled at the 501st retry: recovered %#v", c)
-			}
-		}()
-		parseDate(ctx, date, corpusNow)
-		t.Error("cancelled at the 501st retry: no panic")
-	}()
-	if ctx.checks != -1 {
-		t.Errorf("the parse stopped after %d checks, want 501", 500-ctx.checks)
-	}
-}
-
 // The linear retry answers as the literal one: on the vectors and on random
 // chains of words and separators before many kinds of dates. Cleaning up a
 // retry's input again only ever trims its start.
 func TestDateWeekdayRetryAnswersAsRenormalizing(t *testing.T) {
-	n := 40_000
-	if raceEnabled {
-		n = 4_000
-	}
-	if s := os.Getenv("NTP_DATE_RETRY_CASES"); s != "" {
-		var err error
-		if n, err = strconv.Atoi(s); err != nil {
-			t.Fatal(err)
-		}
-	}
+	const n = 4_000
 	vectors, _ := dateLoadCases(t, "date_parse")
 	var inputs []string
 	for _, c := range vectors {

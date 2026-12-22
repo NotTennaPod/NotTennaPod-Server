@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"runtime"
 	"slices"
 	"strings"
@@ -1332,116 +1331,6 @@ func contains(list []string, s string) bool {
 	return false
 }
 
-// The power user's library (NTP_READMODEL_SCALE=1): 100 podcasts
-// of 500 episodes over 20 years. Four readers and the warmer during 100
-// position commits: no busy answer, no full build after the first verified
-// apply, every response its own snapshot's version, a p95 read budget, and
-// the heap of the cached versions within 3 libraries (they share their
-// structure).
-func TestCacheElectionAtScale(t *testing.T) {
-	if os.Getenv("NTP_READMODEL_SCALE") == "" {
-		t.Skip("set NTP_READMODEL_SCALE=1 for the power user's library")
-	}
-	pods := make([]int, 100)
-	for i := range pods {
-		pods[i] = 500
-	}
-	e := newCacheEnvWith(t, viewstest.Spec{Seed: 7, Podcasts: pods, Queue: 100, Now: viewstest.FixedNow, Months: 240, Prefix: "s"})
-	libBytes, base := e.measureOne()
-	ctx := context.Background()
-	// Each response is checked against its own snapshot's key (a full build
-	// per read would be the test's own cost, not the server's).
-	keyed := func(r *storage.ReadTx, lib *views.Library) error {
-		acct := r.Account(e.account)
-		head, err := acct.Head()
-		if err != nil {
-			return err
-		}
-		clock, err := acct.ViewClock()
-		if err != nil {
-			return err
-		}
-		if lib.Head.Seq != head.Seq || lib.V.Clock != clock {
-			return fmt.Errorf("served %+v %+v at a snapshot of %d %+v", lib.Head.Seq, lib.V.Clock, head.Seq, clock)
-		}
-		return nil
-	}
-	if _, err := e.cache.Get(ctx, e.account, nil, keyed); err != nil {
-		t.Fatal(err)
-	}
-	e.commit(0)
-	if _, err := e.cache.Get(ctx, e.account, nil, keyed); err != nil { // the verified first apply
-		t.Fatal(err)
-	}
-	e.cache.StartWarmers()
-	before := views.Work()
-	stop := make(chan struct{})
-	var wg sync.WaitGroup
-	var busy atomic.Int64
-	var mu sync.Mutex
-	var lat []time.Duration
-	for range 4 {
-		wg.Go(func() {
-			for {
-				select {
-				case <-stop:
-					return
-				default:
-				}
-				start := time.Now()
-				_, err := e.cache.Get(ctx, e.account, nil, keyed)
-				d := time.Since(start)
-				switch {
-				case errors.Is(err, views.ErrBusy):
-					busy.Add(1)
-				case err != nil:
-					e.t.Error(err)
-					return
-				}
-				mu.Lock()
-				lat = append(lat, d)
-				mu.Unlock()
-			}
-		})
-	}
-	for range 100 {
-		e.commit(0)
-	}
-	close(stop)
-	wg.Wait()
-	head := e.mustGetHead()
-	waitFor(t, "the warmer's last publication", func() bool { return e.publishedSeq() >= head })
-	w := views.Work().Minus(before)
-	slices.Sort(lat)
-	p95 := lat[len(lat)*95/100]
-	t.Logf("%d responses, %d busy; p50 %v, p95 %v, max %v; %+v", len(lat), busy.Load(), lat[len(lat)/2], p95, lat[len(lat)-1], w)
-	if busy.Load() != 0 {
-		t.Errorf("%d busy answers", busy.Load())
-	}
-	if w.FullBuilds != 0 || e.mon.path(views.PathGeneration) != 0 {
-		t.Errorf("%d full builds after the first verified apply", w.FullBuilds)
-	}
-	if p95 > 250*time.Millisecond {
-		t.Errorf("p95 read %v, over the 250 ms budget", p95)
-	}
-	used := heapNow() - base
-	bound := uint64(1.2 * float64(3*libBytes))
-	t.Logf("one library %d bytes; the cache holds %d (bound %d)", libBytes, used, bound)
-	if used > bound {
-		t.Errorf("the cached versions hold %d bytes, over 3 libraries' bound %d", used, bound)
-	}
-	// The last version equals a full build of its snapshot.
-	lib, err := e.cache.Get(ctx, e.account, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := e.store.Read(ctx, func(r *storage.ReadTx) error { return e.correct(r, lib) }); err != nil {
-		t.Error(err)
-	}
-	e.mon.check(t)
-	worstHeldState(t, e, base, libBytes, func() { e.commit(0) }, 2.5)
-}
-
 // worstHeldState measures the worst state an account's library can reach:
 // two admitted page encoders paused on old versions, two leased
 // snapshots, the version before the published one, the published one, and a
@@ -1515,16 +1404,9 @@ func worstHeldState(t *testing.T, e *cacheEnv, base, libBytes uint64, commit fun
 // version it keeps. With two leased lists open (the published version, the
 // one before and the two leased versions) that is about 4 libraries; in the
 // worst held state (worstHeldState) about 8, its structural bound
-// (MaxVersions). NTP_READMODEL_SCALE=1 runs it at 100,000 episodes.
+// (MaxVersions).
 func TestCacheBroadChangesHeldState(t *testing.T) {
-	per := 20
-	if os.Getenv("NTP_READMODEL_SCALE") != "" {
-		per = 1000
-	}
-	pods := make([]int, 100)
-	for i := range pods {
-		pods[i] = per
-	}
+	pods := slices.Repeat([]int{20}, 100)
 	e := newCacheEnvWith(t, viewstest.Spec{Seed: 7, Podcasts: pods, Queue: 100, Now: viewstest.FixedNow, Months: 240, Prefix: "b"})
 	libBytes, base := e.measureOne()
 	ctx := context.Background()

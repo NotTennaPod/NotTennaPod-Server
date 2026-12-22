@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"math"
-	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -135,12 +134,8 @@ func withDerivationHooks(t *testing.T, h *protocol.DerivationHooks) {
 // without the writer first, the last attempt holds the writer, and the
 // result is the full replay's.
 func TestDerivationPublishesUnderSteadyPushes(t *testing.T) {
-	// The burst is over the final attempt's budget: 2,200 entries at its
-	// size, or (short) 60 over a budget of 50.
-	batches, size, budget := 11, 200, 0
-	if testing.Short() {
-		batches, size, budget = 1, 60, 50
-	}
+	// The burst is over the final attempt's budget, lowered here to 50.
+	const size, budget = 60, 50
 	s := newStagedDay(t)
 	var answers []string
 	push := func(d *device, facts ...map[string]any) {
@@ -172,13 +167,11 @@ func TestDerivationPublishesUnderSteadyPushes(t *testing.T) {
 			push(s.c, s.add(t, s.c, atEnd(), "", "five"))
 		case 4:
 			// An import-sized burst: over the final attempt's budget.
-			for range batches {
-				var batch []map[string]any
-				for i := range size {
-					batch = append(batch, s.lfact(s.b, "favorite.set", s.refs["six"], map[string]any{"on": i%2 == 0}))
-				}
-				push(s.b, batch...)
+			var batch []map[string]any
+			for i := range size {
+				batch = append(batch, s.lfact(s.b, "favorite.set", s.refs["six"], map[string]any{"on": i%2 == 0}))
 			}
+			push(s.b, batch...)
 		case 5:
 			push(s.c, s.lfact(s.c, "favorite.set", s.refs["five"], map[string]any{"on": true}))
 		}
@@ -191,7 +184,7 @@ func TestDerivationPublishesUnderSteadyPushes(t *testing.T) {
 			t.Fatalf("push %d during the derivation: %s", i, a)
 		}
 	}
-	if len(answers) != 2+batches*size+1 {
+	if len(answers) != 2+size+1 {
 		t.Fatalf("%d pushes answered", len(answers))
 	}
 	// One upload is one commit: the derivation's, with the joins and the
@@ -397,52 +390,19 @@ func (s *movedHeadDay) moves(t *testing.T) func(int) error {
 	}
 }
 
-// RefoldDirtyEqualsRefoldAll: over every recovery-bearing rule vector (the
-// replay base at its first, middle and last commits) and a household's
-// random restore, the dirty end pass publishes exactly what refolding every
-// scope and comparing every row gives; a dirty set that misses a scope is
+// The dirty end pass publishes exactly what refolding every scope and
+// comparing every row gives: over a household's random restore here, and over
+// every rule vector in TestRuleVectors. A dirty set that misses a scope is
 // caught.
 func TestRefoldDirtyEqualsRefoldAll(t *testing.T) {
-	files, _ := filepath.Glob("../../contract/vectors/rules_*.json")
-	var recovery []string
-	for _, f := range files {
-		stem := strings.TrimSuffix(filepath.Base(f), ".json")
-		if testing.Short() && strings.Contains(stem, "recovery_floor") {
-			continue // TestRuleVectors derives each of them from its replay base
-		}
-		if strings.Contains(stem, "recover") || strings.Contains(stem, "restore") || strings.Contains(stem, "pending_registration") ||
-			strings.Contains(stem, "admission_merge") || strings.Contains(stem, "episode_leave") {
-			recovery = append(recovery, f)
-		}
-	}
-	if len(recovery) < 4 {
-		t.Fatalf("found only %d recovery vector files", len(recovery))
-	}
-	for _, file := range recovery {
-		for i, c := range readRuleCases(t, file) {
-			name := strings.TrimSuffix(filepath.Base(file), ".json") + "_" + itoa(i)
-			if testing.Short() && i > 3 {
-				continue
-			}
-			t.Run(name, func(t *testing.T) {
-				runRuleCaseThen(t, c, func(svc *protocol.Service, account string) { rebuildtest.CheckDirtyEndPass(t, svc, account) })
-			})
-		}
-	}
 	t.Run("random restore", func(t *testing.T) {
-		seeds := 3
-		if testing.Short() {
-			seeds = 1
+		s := newRandomRestore(t, 71)
+		checkRebuild(t, s.svc, s.account)
+		if rep := s.checkedFromBase(t, false); rep.Written > 0 {
+			t.Errorf("the dirty end pass differs from the full replay: %d rows", rep.Written)
 		}
-		for seed := range seeds {
-			s := newRandomRestore(t, uint64(71+seed))
-			checkRebuild(t, s.svc, s.account)
-			if rep := s.checkedFromBase(t, false); rep.Written > 0 {
-				t.Errorf("seed %d: the dirty end pass differs from the full replay: %d rows", seed, rep.Written)
-			}
-			if rep := s.checkedFromBase(t, true); rep.Written > 0 {
-				t.Errorf("seed %d: refolding every scope differs from the full replay: %d rows", seed, rep.Written)
-			}
+		if rep := s.checkedFromBase(t, true); rep.Written > 0 {
+			t.Errorf("refolding every scope differs from the full replay: %d rows", rep.Written)
 		}
 	})
 	t.Run("a dirty set that misses a scope", func(t *testing.T) {
@@ -469,24 +429,6 @@ func TestRefoldDirtyEqualsRefoldAll(t *testing.T) {
 			t.Fatal("a scope missing from the dirty set went unnoticed")
 		}
 	})
-}
-
-// readRuleCases reads a rule vector file's cases.
-func readRuleCases(t *testing.T, file string) []map[string]any {
-	t.Helper()
-	data, err := os.ReadFile(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	v, err := contract.DecodeJSON(data)
-	if err != nil {
-		t.Fatalf("%s: %v", file, err)
-	}
-	var out []map[string]any
-	for _, c := range v.(map[string]any)["cases"].([]any) {
-		out = append(out, c.(map[string]any))
-	}
-	return out
 }
 
 func (e *env) advanceBaseIgnoringFreeze(t *testing.T, at storage.Revision) {

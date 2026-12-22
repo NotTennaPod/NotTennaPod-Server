@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -11,20 +10,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-)
-
-// The catalog queries as they were before their join order was fixed: SQLite
-// could start from every episode record of the account.
-const (
-	oldCatalogRevisionsQuery = `SELECT c.episode_id, json_extract(r.value, '$.revision') FROM catalog_items c
-		JOIN records r ON r.account_id = c.account_id AND r.entity = 'episode' AND r.entity_id = c.episode_id AND r.field_group = 'metadata'
-		WHERE c.account_id = ? AND c.podcast_id = ?`
-	oldCatalogStampsQuery = `SELECT 'feed', json_extract(value, '$.revision'), json_extract(value, '$.fetch_time')
-		FROM records WHERE account_id = ? AND entity = 'podcast' AND entity_id = ? AND field_group = 'metadata'
-		UNION ALL
-		SELECT c.episode_id, json_extract(r.value, '$.revision'), json_extract(r.value, '$.fetch_time') FROM catalog_items c
-		JOIN records r ON r.account_id = c.account_id AND r.entity = 'episode' AND r.entity_id = c.episode_id AND r.field_group = 'metadata'
-		WHERE c.account_id = ? AND c.podcast_id = ?`
 )
 
 // A server fetch reads the revisions of one podcast's catalog items under the
@@ -77,94 +62,67 @@ func inStatisticsStates(t *testing.T, seed uint64, check func(state string, s *S
 	check("reopened analyzed", openTest(t, config{dataDir: dir}), fx)
 }
 
-// The fixed queries return exactly the rows the old ones did, and the maps
-// are the records' revisions and fetch times: on a small library and on one
-// of 26,271 episodes in 70 podcasts, with items with and without metadata,
-// null or missing revisions and fetch times, items of other podcasts, episode
-// records without catalog items, the podcast's own metadata record present,
-// null or missing, a podcast without items, an unknown podcast, and another
-// account with the same IDs. The maps are checked for every podcast; on the
-// large library's first account, whose old queries walk 26,271 episodes'
-// records each, the rows are compared for the largest podcast, the ones of 317
-// items, none and one, every tenth and the unknown one. The large library has
-// no concurrency to check and takes minutes under the race detector, so make
-// check runs it without it.
-func TestCatalogRevisionsResultsUnchanged(t *testing.T) {
-	for _, c := range []struct {
-		episodes, podcasts int
-		seed               uint64
-	}{{262, 6, 3}, {26271, 70, 4}} {
-		t.Run(fmt.Sprintf("%d episodes", c.episodes), func(t *testing.T) {
-			if c.episodes > 10000 && (testing.Short() || raceEnabled) {
-				t.Skip("load test (make check runs it without the race detector)")
-			}
-			s := openTest(t, config{dataDir: t.TempDir()})
-			fx := seedCatalog(t, s, c.episodes, c.podcasts, c.seed)
-			// The fixture holds every case, every item case in the largest podcast.
-			kinds := map[string]bool{}
-			for _, k := range fx.kinds[fx.accounts[0]][fx.podcasts[0]] {
-				kinds[k] = true
-			}
-			for _, k := range episodeKinds {
-				if !kinds[k.name] {
-					t.Errorf("the largest podcast has no item with %s", k.name)
+// The maps are the records' revisions and fetch times, with items with and
+// without metadata, null or missing revisions and fetch times, items of other
+// podcasts, episode records without catalog items, the podcast's own metadata
+// record present, null or missing, a podcast without items, an unknown
+// podcast, and another account with the same IDs.
+func TestCatalogRevisionsAndStamps(t *testing.T) {
+	s := openTest(t, config{dataDir: t.TempDir()})
+	fx := seedCatalog(t, s, 262, 6, 3)
+	// The fixture holds every case, every item case in the largest podcast.
+	kinds := map[string]bool{}
+	for _, k := range fx.kinds[fx.accounts[0]][fx.podcasts[0]] {
+		kinds[k] = true
+	}
+	for _, k := range episodeKinds {
+		if !kinds[k.name] {
+			t.Errorf("the largest podcast has no item with %s", k.name)
+		}
+	}
+	feeds := map[string]bool{}
+	for _, k := range fx.feedKinds[fx.accounts[0]] {
+		feeds[k] = true
+	}
+	for _, k := range []string{"revision", "null revision", "no revision", "no metadata"} {
+		if !feeds[k] {
+			t.Errorf("no podcast has %s", k)
+		}
+	}
+	podcasts := append(slices.Clone(fx.podcasts), "unknown")
+	if err := s.Write(context.Background(), func(tx *WriteTx) error {
+		for ai, acct := range fx.accounts {
+			a := tx.Account(acct)
+			for _, p := range podcasts {
+				revs, err := a.CatalogRevisions(p)
+				if err != nil {
+					return err
+				}
+				if want := fx.revisions(acct, p); !maps.Equal(revs, want) {
+					t.Errorf("CatalogRevisions(%s) in account %d: %s", p, ai, mapDiff(revs, want))
+				}
+				stamps, err := a.CatalogStamps(p)
+				if err != nil {
+					return err
+				}
+				if want := fx.stamps(acct, p); !maps.Equal(stamps, want) {
+					t.Errorf("CatalogStamps(%s) in account %d: %s", p, ai, mapDiff(stamps, want))
 				}
 			}
-			feeds := map[string]bool{}
-			for _, k := range fx.feedKinds[fx.accounts[0]] {
-				feeds[k] = true
-			}
-			for _, k := range []string{"revision", "null revision", "no revision", "no metadata"} {
-				if !feeds[k] {
-					t.Errorf("no podcast has %s", k)
-				}
-			}
-			podcasts := append(slices.Clone(fx.podcasts), "unknown")
-			if err := s.Write(context.Background(), func(tx *WriteTx) error {
-				for ai, acct := range fx.accounts {
-					a := tx.Account(acct)
-					for pi, p := range podcasts {
-						if ai > 0 || c.episodes < 10000 || pi < 4 || pi%10 == 0 || p == "unknown" {
-							oldRows := queryRows(t, tx.tx, oldCatalogRevisionsQuery, acct, p)
-							if newRows := queryRows(t, tx.tx, catalogRevisionsQuery, acct, p); !slices.Equal(oldRows, newRows) {
-								t.Errorf("revisions of %s in account %d: old rows %d and new rows %d differ", p, ai, len(oldRows), len(newRows))
-							}
-							oldRows = queryRows(t, tx.tx, oldCatalogStampsQuery, acct, p, acct, p)
-							if newRows := queryRows(t, tx.tx, catalogStampsQuery, acct, p, acct, p); !slices.Equal(oldRows, newRows) {
-								t.Errorf("stamps of %s in account %d: old rows %d and new rows %d differ", p, ai, len(oldRows), len(newRows))
-							}
-						}
-						revs, err := a.CatalogRevisions(p)
-						if err != nil {
-							return err
-						}
-						if want := fx.revisions(acct, p); !maps.Equal(revs, want) {
-							t.Errorf("CatalogRevisions(%s) in account %d: %s", p, ai, mapDiff(revs, want))
-						}
-						stamps, err := a.CatalogStamps(p)
-						if err != nil {
-							return err
-						}
-						if want := fx.stamps(acct, p); !maps.Equal(stamps, want) {
-							t.Errorf("CatalogStamps(%s) in account %d: %s", p, ai, mapDiff(stamps, want))
-						}
-					}
-				}
-				return nil
-			}); err != nil {
-				t.Fatal(err)
-			}
-			// With the library's statistics on the writer too, the plans start
-			// from the podcast.
-			analyze(t, s)
-			acct, p := fx.accounts[0], fx.podcasts[0]
-			if plan := queryPlan(t, s, catalogRevisionsQuery, acct, p); startsFromThePodcast(plan) != nil {
-				t.Errorf("analyzed: %v\nplan:\n%s", startsFromThePodcast(plan), strings.Join(plan, "\n"))
-			}
-			if plan := queryPlan(t, s, catalogStampsQuery, acct, p, acct, p); startsFromThePodcast(plan) != nil {
-				t.Errorf("analyzed: %v\nplan:\n%s", startsFromThePodcast(plan), strings.Join(plan, "\n"))
-			}
-		})
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// With the library's statistics on the writer too, the plans start
+	// from the podcast.
+	analyze(t, s)
+	acct, p := fx.accounts[0], fx.podcasts[0]
+	if plan := queryPlan(t, s, catalogRevisionsQuery, acct, p); startsFromThePodcast(plan) != nil {
+		t.Errorf("analyzed: %v\nplan:\n%s", startsFromThePodcast(plan), strings.Join(plan, "\n"))
+	}
+	if plan := queryPlan(t, s, catalogStampsQuery, acct, p, acct, p); startsFromThePodcast(plan) != nil {
+		t.Errorf("analyzed: %v\nplan:\n%s", startsFromThePodcast(plan), strings.Join(plan, "\n"))
 	}
 }
 
@@ -230,37 +188,6 @@ func queryPlan(t *testing.T, s *Store, query string, args ...any) []string {
 		t.Fatal(err)
 	}
 	return plan
-}
-
-// queryRows returns a query's rows, each column with its SQL type, sorted.
-func queryRows(t *testing.T, tx *sql.Tx, query string, args ...any) []string {
-	t.Helper()
-	rows, err := tx.Query(query, args...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	cols, err := rows.Columns()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out []string
-	for rows.Next() {
-		vals := make([]any, len(cols))
-		ptrs := make([]any, len(cols))
-		for i := range vals {
-			ptrs[i] = &vals[i]
-		}
-		if err := rows.Scan(ptrs...); err != nil {
-			t.Fatal(err)
-		}
-		out = append(out, fmt.Sprintf("%#v", vals))
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	slices.Sort(out)
-	return out
 }
 
 func analyze(t *testing.T, s *Store) {

@@ -28,7 +28,7 @@ type household struct {
 
 func compactedHousehold(t *testing.T) *household {
 	t.Helper()
-	l := buildLibrary(t, smallHousehold())
+	l := buildLibrary(t)
 	var backups atomic.Int64
 	h := &household{library: l, job: dailyJob(t, l.e, &backups)}
 	if rep := h.run(t, nil); rep.Err != nil || !rep.First || !compacted(t, l.e) {
@@ -313,4 +313,11 @@ func TestAcceptanceDataFolderMovedIsNoRestore(t *testing.T) {
 			checkRebuild(t, e.svc, e.account)
 		})
 	}
+}
+
+func fileBytes(path string) int64 {
+	if fi, err := os.Stat(path); err == nil {
+		return fi.Size()
+	}
+	return 0
 }

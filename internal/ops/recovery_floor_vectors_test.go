@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/protocol"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/sealed"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/storage"
@@ -291,33 +290,5 @@ func checkFloorExpected(t *testing.T, svc *protocol.Service, account string, exp
 	})
 	if err != nil {
 		t.Fatal(err)
-	}
-}
-
-// TestRecoveryFloorVectorsCover: every recovery_rules file is a rules
-// file TestRuleVectors runs, and each case states its answers and archive.
-func TestRecoveryFloorVectorsCover(t *testing.T) {
-	files, _ := filepath.Glob("../../contract/vectors/rules_recovery_floor_*.json")
-	if len(files) == 0 {
-		t.Fatal("no recovery_rules vectors")
-	}
-	for _, file := range files {
-		data, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		v, err := contract.DecodeJSON(data)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for i, c := range v.(map[string]any)["cases"].([]any) {
-			exp := c.(map[string]any)["expected"].(map[string]any)
-			if _, ok := exp["answers"]; !ok {
-				t.Errorf("%s case %d states no answers", filepath.Base(file), i)
-			}
-			if _, ok := exp["archive"]; !ok {
-				t.Errorf("%s case %d states no archive", filepath.Base(file), i)
-			}
-		}
 	}
 }

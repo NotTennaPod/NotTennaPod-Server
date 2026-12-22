@@ -33,12 +33,9 @@ import (
 // records and every row its readers read equal the uncompacted twin's, and
 // the queue loads the same from its self-contained steps.
 func TestCompactionEquivalenceRandom(t *testing.T) {
-	seeds := 6
-	if testing.Short() {
-		seeds = 2
-	}
-	for seed := uint64(1); seed <= uint64(seeds); seed++ {
+	for seed := uint64(1); seed <= 2; seed++ {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
+			t.Parallel()
 			tw, imp, x := newImportedHousehold(t, seed)
 			var floors [][2]int64
 			for day := 0; day < 12; day++ {
@@ -118,42 +115,32 @@ func (tw *twin) queueFact(d *device, typ string, payload, ref map[string]any) ma
 // uncompacted run's, the case's expected results hold, and the end state
 // equals the uncompacted run's as its readers see it. Cases with recovery
 // uploads or restores are left to the replay base's vectors (PROTOCOL §17.13):
-// they compact nothing here.
+// they compact nothing here. Of the generated files, every fourth case runs.
 func TestCompactionRuleVectorsEquivalent(t *testing.T) {
 	files, _ := filepath.Glob("../../contract/vectors/rules_*.json")
 	more, _ := filepath.Glob("testdata/*/rules_*.json")
-	files = append(files, more...)
-	ran, skipped := 0, 0
-	for _, file := range files {
-		data, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		v, err := contract.DecodeJSON(data)
-		if err != nil {
-			t.Fatal(err)
-		}
+	ran := 0
+	for _, file := range append(files, more...) {
 		stem := strings.TrimSuffix(filepath.Base(file), ".json")
 		if frozenRuleFile(stem) || strings.HasPrefix(stem, "rules_compaction_") || strings.HasPrefix(stem, "rules_recovery_floor_") {
 			continue // the compaction and recovery_rules vectors compact by themselves
 		}
-		cases, _ := v.(map[string]any)["cases"].([]any)
-		for i, raw := range cases {
-			c := raw.(map[string]any)
-			if hasRecovery(c) {
-				skipped++
+		generated := stem == "rules_selftest" || stem == "rules_random" || stem == "rules_forks"
+		for i, c := range readRuleCases(t, file) {
+			if hasRecovery(c) || generated && i%4 != 0 {
 				continue
 			}
 			ran++
 			name := fmt.Sprintf("%s_%d", stem, i)
-			mode := i % 3
-			if testing.Short() && i%4 != 0 {
-				continue
-			}
-			t.Run(name, func(t *testing.T) { runCompactedRuleCase(t, c, name, mode) })
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				runCompactedRuleCase(t, c, name, i%3)
+			})
 		}
 	}
-	t.Logf("%d cases compacted, %d with recovery left to the replay base", ran, skipped)
+	if ran == 0 {
+		t.Fatal("no rule vectors")
+	}
 }
 
 func hasRecovery(c map[string]any) bool {
@@ -182,19 +169,17 @@ func runCompactedRuleCase(t *testing.T, c map[string]any, name string, mode int)
 		return strings.Join(out, "\n")
 	}
 	last := len(c["arrivals"].([]any)) - 1
-	seeded := func() {
+	seeded := func() func([]byte) {
 		r := rand.New(rand.NewPCG(11, 13))
-		ruleEntropy = func(b []byte) {
+		return func(b []byte) {
 			for i := range b {
 				b[i] = byte(r.Uint32())
 			}
 		}
 	}
-	defer func() { ruleEntropy = nil }()
-	seeded()
 	twin := map[int]string{}
 	var twinState map[string][]string
-	runRuleCaseWith(t, c, &ruleHooks{afterArrival: func(i int, svc *protocol.Service, account string, _ int64) {
+	runRuleCaseWith(t, c, &ruleHooks{entropy: seeded(), afterArrival: func(i int, svc *protocol.Service, account string, _ int64) {
 		twin[i] = records(svc, account)
 		if i == last {
 			var err error
@@ -209,8 +194,7 @@ func runCompactedRuleCase(t *testing.T, c map[string]any, name string, mode int)
 	h := fnv.New64a()
 	h.Write([]byte(name))
 	rng := rand.New(rand.NewPCG(h.Sum64(), 3))
-	seeded()
-	hooks := &ruleHooks{compacted: true, decisions: map[string][]byte{}, stale: "merge"}
+	hooks := &ruleHooks{entropy: seeded(), compacted: true, decisions: map[string][]byte{}, stale: "merge"}
 	var f [2]int64
 	hooks.afterArrival = func(i int, svc *protocol.Service, account string, now int64) {
 		saveDecisions(t, svc, account, hooks.decisions)

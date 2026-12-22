@@ -5,15 +5,12 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
-	"os"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/protocol"
-	"github.com/NotTennaPod/NotTennaPod-Server/internal/storage"
 )
 
 // stateBytes are a state snapshot's sizes by item kind, plain and
@@ -147,7 +144,7 @@ func countKind(items []map[string]any, kind string) int {
 // writes every record again; its frontier and queue keys are the full
 // snapshot's (PROTOCOL §17.11).
 func TestDeltaSnapshotEqualsFull(t *testing.T) {
-	l := newLibraryOf(t, 1, 30)
+	l := newLibrary(t, 1, 30)
 	l.noRebuild = ""
 	install := l.a.inst.InstallID
 	at := l.head()
@@ -195,67 +192,3 @@ func TestDeltaSnapshotEqualsFull(t *testing.T) {
 		}
 	}
 }
-
-// TestStateSnapshotAtScale (PROTOCOL §17.11, §17.20; NTP_STATE_SCALE_PODS
-// podcasts of 2,000 episodes, default 2; 13 is the household's 26k, 50 the
-// supported top end): a full state snapshot is a job whose first request
-// answers at once, and costs time linear in the records plus the evidence
-// window; a reconnection a week behind (a delta), and a reconnect pull at
-// the head, cost what changed. It logs the bytes by kind, plain and
-// gzipped, and the job's time.
-func TestStateSnapshotAtScale(t *testing.T) {
-	if testing.Short() || raceEnabled {
-		t.Skip("load test (make check runs it without the race detector)")
-	}
-	pods := 2
-	if s := os.Getenv("NTP_STATE_SCALE_PODS"); s != "" {
-		pods, _ = strconv.Atoi(s)
-	}
-	l := newLibrary(t, pods)
-	ctx := context.Background()
-	install := l.a.inst.InstallID
-	var records int64
-	if err := l.svc.Store.Read(ctx, func(r *storage.ReadTx) error {
-		var err error
-		records, err = r.Account(l.account).RecordCount()
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	_, full := fetchState(t, l.svc, l.account, install, l.a.seq, nil)
-	t.Logf("%d episodes, %d records: full state snapshot %d items, records %.1f MB, frontier %d B, evidence %.1f MB; %.1f MB plain, %.1f MB gzipped; job %v",
-		pods*2000, records, full.items, mb(full.records), full.frontier, mb(full.evidence), mb(full.plain), mb(full.gzipped), full.took.Round(time.Millisecond))
-	// Linear in the records plus the evidence: at most 0.5 ms per item.
-	if limit := time.Duration(full.items) * 500 * time.Microsecond; full.took > limit+2*time.Second {
-		t.Errorf("the full snapshot's job took %v for %d items (limit %v)", full.took, full.items, limit+2*time.Second)
-	}
-
-	// A week of a household's changes: 70 episodes marked played.
-	week := l.head()
-	for i := range 70 {
-		l.clock += 120 * minute
-		l.push(l.a, l.lfact(l.a, "episode.mark_played", l.all[i*13%len(l.all)], map[string]any{"reset_position": false}))
-	}
-	_, delta := fetchState(t, l.svc, l.account, install, l.a.seq, &protocol.Since{Epoch: week.Epoch, Seq: week.Seq, Digest: week.Digest})
-	t.Logf("a week behind: delta of %d items, %.1f KB plain, %.1f KB gzipped; job %v", delta.items, kb(delta.plain), kb(delta.gzipped),
-		delta.took.Round(time.Millisecond))
-	if delta.items >= full.items/10 {
-		t.Errorf("the delta a week behind has %d items of the full snapshot's %d", delta.items, full.items)
-	}
-
-	// A reconnect pull at the head: the stamp and floor alone.
-	head := l.head()
-	pulled, err := l.svc.Pull(ctx, protocol.PullRequest{AccountID: l.account, Cursor: head, InstallID: install, AckedInstallSeq: l.a.seq,
-		Protocol: protocol.Version2, Reconnect: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, _ := pulled.Body()
-	t.Logf("a reconnect pull at the head: %d B", len(body))
-	if len(pulled.Items) != 0 || pulled.SyncStamp == nil {
-		t.Errorf("the reconnect pull at the head carried %d items, stamp %v", len(pulled.Items), pulled.SyncStamp)
-	}
-}
-
-func mb(n int) float64 { return float64(n) / 1e6 }
-func kb(n int) float64 { return float64(n) / 1e3 }

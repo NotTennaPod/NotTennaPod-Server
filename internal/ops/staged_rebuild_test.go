@@ -244,16 +244,13 @@ func TestStagedRetiresCompletedParts(t *testing.T) {
 // held the writer for 66 s in place): a recovery of it derives in a staging
 // file, holding the writer only for its publication.
 func TestConcentratedHistoryIsStaged(t *testing.T) {
-	if testing.Short() || raceEnabled {
-		t.Skip("load test")
-	}
 	l := newListenEnv(t)
 	a := l.device("A")
 	var batch []map[string]any
 	for i := 0; i < 1100; i++ {
 		l.clock += minute
 		batch = append(batch, l.lfact(a, "favorite.set", l.ref, map[string]any{"on": i%2 == 0}))
-		if len(batch) == 100 {
+		if len(batch) == 500 || i == 1099 {
 			for _, r := range l.push(a, batch...) {
 				if r.Status != "accepted" {
 					t.Fatalf("push: %+v", r)

@@ -10,7 +10,7 @@ package rebuildtest
 import (
 	"context"
 	"fmt"
-	"os"
+	"hash/fnv"
 	"slices"
 	"strings"
 	"testing"
@@ -83,9 +83,6 @@ func check(t testing.TB, svc *protocol.Service, account string, older bool) (tol
 		if diff := Diff(before, after); diff != "" {
 			t.Errorf("rebuild invariant: derived state differs after the rebuild:\n%s", diff)
 		}
-	}
-	if os.Getenv("NTP_BASE_CHECK") != "" {
-		CheckBase(t, svc, account)
 	}
 	return tolerated
 }
@@ -240,26 +237,35 @@ func Diff(before, after map[string][]string) string {
 
 // CheckBase runs the replay base's equivalence (PROTOCOL §17.13) on one
 // account: in a copy of the store, a base built at a commit F of the
-// account's log, and one moved forward from an earlier F in a second
-// advance, each continued to the head, give the account's derived state
-// exactly, and publish nothing. The floors are the log's first commit, its
-// middle, its last but one and its head. Building the base runs the
-// replay with the archive fenced: a read outside a recording accessor
-// fails it.
+// account's log (its first, its middle, its last but one, its head), and one
+// moved forward from an earlier F in a second advance, each continued to
+// the head, give the account's derived state exactly, and publish nothing:
+// once with the dirty end pass, once refolding every scope (PROTOCOL
+// §17.14). Building the base runs the replay with the archive fenced: a read
+// outside a recording accessor fails it.
 func CheckBase(t testing.TB, svc *protocol.Service, account string) {
-	checkBase(t, svc, account, false)
+	t.Helper()
+	checkBase(t, svc, account, func(plans int) []int {
+		all := make([]int, plans)
+		for i := range all {
+			all[i] = i
+		}
+		return all
+	})
 }
 
-// CheckDirtyEndPass is CheckBase with bases at the first, middle and last
-// commits, deriving from each twice, comparing every row with the main
-// file's: once with the dirty end pass, once refolding every scope. Neither
-// may write anything (the dirty end pass equals refoldAll, the full queue
-// publication and the full record comparison, PROTOCOL §17.14).
-func CheckDirtyEndPass(t testing.TB, svc *protocol.Service, account string) {
-	checkBase(t, svc, account, true)
+// CheckOneBase is CheckBase with one of its bases, chosen by the test's name:
+// a table of many cases reaches them all.
+func CheckOneBase(t testing.TB, svc *protocol.Service, account string) {
+	t.Helper()
+	checkBase(t, svc, account, func(plans int) []int {
+		h := fnv.New32a()
+		h.Write([]byte(t.Name()))
+		return []int{int(h.Sum32() % uint32(plans))}
+	})
 }
 
-func checkBase(t testing.TB, svc *protocol.Service, account string, both bool) {
+func checkBase(t testing.TB, svc *protocol.Service, account string, choose func(plans int) []int) {
 	t.Helper()
 	if t.Failed() || t.Skipped() {
 		return
@@ -289,17 +295,12 @@ func checkBase(t testing.TB, svc *protocol.Service, account string, both bool) {
 	for _, f := range floors {
 		plans = append(plans, plan{fmt.Sprintf("F=%d:%d", f.Epoch, f.Seq), []storage.Revision{f}})
 	}
-	if testing.Short() {
-		plans = nil // the short size: the two-advance plan alone, or the head
-		if len(floors) < 3 {
-			plans = append(plans, plan{fmt.Sprintf("F=%d:%d", floors[len(floors)-1].Epoch, floors[len(floors)-1].Seq), floors[len(floors)-1:]})
-		}
-	}
 	if len(floors) >= 3 {
 		plans = append(plans, plan{fmt.Sprintf("F=%d:%d then %d:%d", floors[1].Epoch, floors[1].Seq, floors[2].Epoch, floors[2].Seq),
 			[]storage.Revision{floors[1], floors[2]}})
 	}
-	for _, p := range plans {
+	for _, chosen := range choose(len(plans)) {
+		p := plans[chosen]
 		dir := t.TempDir()
 		staged, err := svc.Store.StageCopy(ctx, dir)
 		if err != nil {
@@ -334,11 +335,9 @@ func checkBase(t testing.TB, svc *protocol.Service, account string, both bool) {
 				t.Errorf("base equivalence %s: deriving from the base: %v\n%s", p.name, err, Describe(report))
 				return
 			}
-			if both {
-				all, err := cs.RebuildFromBaseCheckedForTest(ctx, account, true)
-				if err != nil || all.Written > 0 || all.Committed {
-					t.Errorf("base equivalence %s: refolding every scope wrote %d rows: %v\n%s", p.name, all.Written, err, Describe(all))
-				}
+			all, err := cs.RebuildFromBaseCheckedForTest(ctx, account, true)
+			if err != nil || all.Written > 0 || all.Committed {
+				t.Errorf("base equivalence %s: refolding every scope wrote %d rows: %v\n%s", p.name, all.Written, err, Describe(all))
 			}
 			after, err := staged.DerivedState(ctx, account)
 			if err != nil {

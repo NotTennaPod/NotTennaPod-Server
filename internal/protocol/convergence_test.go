@@ -166,7 +166,7 @@ func (rp *convReplica) pullOnce(t *testing.T, h *harness, ctx context.Context, k
 
 func TestConvergenceUnderConcurrentPushesAndPulls(t *testing.T) {
 	h := newHarness(t)
-	const installs, perInstall = 4, 30
+	const installs, perInstall = 4, 15
 	seed := uint64(time.Now().UnixNano())
 	t.Logf("seed %d", seed)
 	gen := rand.New(rand.NewPCG(seed, 1))

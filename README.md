@@ -33,7 +33,6 @@ Go 1.27.1. A server that a browser can set up also needs Node 24 or later and np
 this directory:
 
 ```sh
-make core
 make build
 .work/bin/nottennapod-server -listen 127.0.0.1:8080 -data-dir .work/data
 curl --fail http://127.0.0.1:8080/healthz
@@ -70,8 +69,7 @@ the distribution's `ffmpeg` package on Linux (`apt install ffmpeg` on Debian and
 Ubuntu). The server finds them on `PATH`, or through `--ffmpeg PATH` and
 `--ffprobe PATH`, and checks every conversion at start (`GET /v1/admin/media`).
 Without them the relay still works and such episodes are reported as unsupported.
-`make media-acceptance` runs the conversion tests, which fail rather than skip
-when ffmpeg is missing.
+The checks run the conversion tests, so they need both too.
 
 **Docker image.** `make docker` builds the container image with Docker's buildx
 for this machine's platform and loads it as `nottennapod-server:<version>`,
@@ -103,9 +101,10 @@ of a stopped server's data directory (which it never writes) it checks the
 database's integrity, authenticates the archive and the sealed values with the
 directory's own keys as a restore does, verifies every account's log digest chain
 and runs the rebuild invariant, and names the account and the first divergence of
-anything that fails. `make core`, `make medium` and `make full` never run it.
+anything that fails. No check runs it.
 
-`GO=/absolute/path/to/go make core` selects a local toolchain. `make cross-build`
+`make change` checks a change and `make release` everything ([TESTING](docs/TESTING.md));
+`GO=/absolute/path/to/go` selects a local toolchain. `make cross-build`
 builds the binary for the platforms the image runs, `linux/arm64` and `linux/amd64`;
 release readiness also requires runtime tests on Linux.
 The external Go modules the server uses directly are the pure-Go SQLite driver

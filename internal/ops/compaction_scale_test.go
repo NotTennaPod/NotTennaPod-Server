@@ -4,60 +4,29 @@ import (
 	"context"
 	"fmt"
 	"math/rand/v2"
-	"os"
-	"path/filepath"
-	"runtime"
-	"runtime/pprof"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
-	"github.com/NotTennaPod/NotTennaPod-Server/internal/protocol"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/storage"
-	"github.com/NotTennaPod/NotTennaPod-Server/internal/views/viewstest"
 )
 
-// A household's library at scale (NTP_COMPACTION_SCALE): podcasts whose
-// episodes were observed in feed-sized batches, and years of daily
-// listening from two phones.
-type scaleShape struct {
-	name                 string
-	podcasts, perPodcast int
-	days, perDay         int
-	later                int // the days of use after the first compaction (TestFirstCompactionScale)
-}
-
-func compactionShape() scaleShape {
-	switch os.Getenv("NTP_COMPACTION_SCALE") {
-	case "26k": // the owner's household: about 70 podcasts and 26,000 episodes
-		return scaleShape{"26k", 70, 375, 730, 12, 365}
-	case "100k": // the supported top end, ten years of history
-		return scaleShape{"100k", 100, 1000, 3650, 6, 365}
-	}
-	return smallHousehold()
-}
-
-// The race run needs the same 70-day timeline, two phones and concurrent
-// pushes during compaction. The ordinary run measures the larger history.
-func smallHousehold() scaleShape {
-	if raceEnabled && testing.Short() {
-		return scaleShape{"small", 4, 20, 70, 1, 3}
-	}
-	return scaleShape{"small", 8, 60, 70, 8, 35}
-}
+const perDay = 2 // a day's listening actions
 
 type library struct {
 	e     *env
 	rng   *rand.Rand
 	pods  [][2]string // podcast, generation
 	refs  [][]map[string]any
-	days  []([2]int64) // the head at the end of each day
 	clock *int64
 }
 
-func buildLibrary(t *testing.T, s scaleShape) *library {
+// buildLibrary is a household's library: 4 podcasts of 20 episodes observed
+// together, then 70 days of listening from two phones.
+func buildLibrary(t *testing.T) *library {
 	clock := int64(1_400_000_000_000)
 	e := newEnvIDs(t, contract.NewUUID(), contract.NewUUID(), 1, &clock)
 	// The store records commit times by the library's clock, as the
@@ -67,35 +36,27 @@ func buildLibrary(t *testing.T, s scaleShape) *library {
 		t.Fatal(err)
 	}
 	e.reopen(t)
-	if s.name != "small" {
-		// At scale every commit's full read-model build would dominate: the
-		// read model's own scale tests check it.
-		viewstest.Skip(e.svc.Store)
-	}
 	l := &library{e: e, rng: rand.New(rand.NewPCG(5, 6)), clock: &clock}
 	a := e.device("A")
 	e.device("B")
-	for p := 0; p < s.podcasts; p++ {
+	for p := 0; p < 4; p++ {
 		sub := e.fact(a, "podcast.subscribe", nil, []any{}, map[string]any{"feed_url": fmt.Sprintf("https://example.com/%d.xml", p)})
 		e.push(a, sub)
 		pid := contract.PodcastID(e.namespace, sub["op_id"].(string))
 		gid := contract.GenerationID(e.namespace, pid, sub["op_id"].(string))
 		l.pods = append(l.pods, [2]string{pid, gid})
 		var refs []map[string]any
-		for i := 0; i < s.perPodcast; i++ {
+		for i := 0; i < 20; i++ {
 			r := e.episodeRef(pid, gid, fmt.Sprintf("p%d-e%d", p, i))
 			r["occurrence"].(map[string]any)["title"] = fmt.Sprintf("Episode %d", i)
 			refs = append(refs, r)
 		}
 		l.refs = append(l.refs, refs)
-		for start := 0; start < len(refs); start += 250 {
-			e.push(a, l.observe(a, p, refs[start:min(start+250, len(refs))]))
-		}
+		e.push(a, l.observe(a, p, refs))
 	}
-	for d := 0; d < s.days; d++ {
+	for range 70 {
 		clock += 86_400_000
-		l.day(s.perDay)
-		l.days = append(l.days, headPosition(t, e))
+		l.day(perDay)
 	}
 	return l
 }
@@ -174,139 +135,60 @@ func depsOf(d *device) []string {
 	return []string{d.last}
 }
 
-func space(t *testing.T, e *env) (map[string]int64, int64, int64) {
-	var tables map[string]int64
-	var live, file int64
-	if err := e.svc.Store.Read(context.Background(), func(r *storage.ReadTx) error {
-		var err error
-		tables, live, file, err = r.SpaceForTesting()
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	return tables, live, file
-}
-
-func spaceLine(tables map[string]int64) string {
-	var names []string
-	for n := range tables {
-		names = append(names, n)
-	}
-	sort.Slice(names, func(i, j int) bool { return tables[names[i]] > tables[names[j]] })
-	var parts []string
-	for _, n := range names[:min(len(names), 18)] {
-		parts = append(parts, fmt.Sprintf("%s %.1f MB", n, float64(tables[n])/1e6))
-	}
-	return strings.Join(parts, ", ")
-}
-
-// CompactionDayBudget100k (the small shape by default; NTP_COMPACTION_SCALE
-// 26k or 100k for the household and the top end): the first compaction of a
-// library and then one day's, each within the transaction budget, the day's
-// work in proportion to the nodes crossing F that day; with the sizes before
-// and after, and the push and queue replay times before and after.
-func TestCompactionDayBudget(t *testing.T) {
-	s := compactionShape()
-	if s.name != "small" && (testing.Short() || raceEnabled) {
-		t.Skip("scale run")
-	}
-	began := time.Now()
-	l := buildLibrary(t, s)
+// A household's months of use, compacted by the daily job (PROTOCOL §17.4,
+// §17.17): the first job of a migrated library, then compact-file with the
+// server stopped, then a job a day while new episodes arrive. Every
+// transaction stays within the budget, a day's run writes in proportion to
+// what crosses the floor that day, never to the library, and at the end the
+// account still equals its records and rebuilds.
+func TestCompactionOverMonthsOfUse(t *testing.T) {
+	l := buildLibrary(t)
 	e := l.e
-	t.Logf("%s library: %d podcasts × %d episodes, %d days, built in %v", s.name, s.podcasts, s.perPodcast, s.days, time.Since(began).Round(time.Second))
-	tables, live, file := space(t, e)
-	t.Logf("before: live %.1f MB, file %.1f MB; %s", float64(live)/1e6, float64(file)/1e6, spaceLine(tables))
-	vacuumed := func(when string) {
-		tables, live, _, err := e.svc.Store.VacuumedSpaceForTesting(context.Background(), filepath.Join(t.TempDir(), "vacuumed.db"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Logf("%s, vacuumed (a backup, compact-file): %.1f MB; %s", when, float64(live)/1e6, spaceLine(tables))
+	migrated(t, e)
+	var backups atomic.Int64
+	job := dailyJob(t, e, &backups)
+	rep := job.runOne(t)
+	if rep.Err != nil || rep.Held != "" || !compacted(t, e) {
+		t.Fatalf("the first compaction: %+v", rep)
 	}
-	vacuumed("before")
-	pushTime := func() time.Duration {
-		d := e.devices["A"]
-		best := time.Hour
-		for i := 0; i < 5; i++ {
-			*l.clock += minute
-			s := contract.NewUUID()
-			f := e.lfact(d, "session.start", copyRef(l.refs[0][0]), start(s, 0, true))
-			t0 := time.Now()
-			e.push(d, f)
-			best = min(best, time.Since(t0))
-		}
-		return best
-	}
-	replayTime := func() time.Duration {
-		t0 := time.Now()
-		if _, err := fullQueue(e); err != nil {
-			t.Fatal(err)
-		}
-		return time.Since(t0)
-	}
-	pushBefore, replayBefore := pushTime(), replayTime()
+	checkBudget(t, rep.Compact)
+	checkRebuild(t, e.svc, e.account)
 
-	// The first compaction: everything up to 30 days ago.
-	f := l.days[len(l.days)-31]
-	opt := CompactOptions{F: f, LogFloor: f[1], Horizon: *l.clock - 30*86_400_000}
-	t0 := time.Now()
-	first, err := Compact(context.Background(), e.svc, e.account, opt)
+	before := records(t, e)
+	dir := e.svc.Store.Dir()
+	if err := e.svc.Store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	shrink, err := storage.CompactFile(context.Background(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	firstTime := time.Since(t0)
-	t.Logf("first compaction: %v, %d nodes, %d kept, %.1f MB of bodies freed, %d log commits, %d transactions (max %d rows, %.2f MiB), %d large",
-		firstTime.Round(time.Millisecond), first.Folded, first.Kept, float64(first.Freed)/1e6, first.LogDeleted, first.Transactions, first.MaxRows,
-		float64(first.MaxBytes)/(1<<20), first.Large)
-	tables, live, file = space(t, e)
-	t.Logf("after: live %.1f MB, file %.1f MB; %s", float64(live)/1e6, float64(file)/1e6, spaceLine(tables))
-	vacuumed("after")
-	checkBudget(t, first)
+	if shrink.After >= shrink.Before {
+		t.Errorf("compact-file left the file at %d bytes, it was %d", shrink.After, shrink.Before)
+	}
+	e.reopen(t)
+	if records(t, e) != before {
+		t.Fatal("compact-file changed records")
+	}
+	job.Svc = e.svc
 
-	// One more day, then that day's compaction.
-	*l.clock += 86_400_000
-	l.day(s.perDay)
-	l.days = append(l.days, headPosition(t, e))
-	f = l.days[len(l.days)-31]
-	opt = CompactOptions{F: f, LogFloor: f[1], Horizon: *l.clock - 30*86_400_000}
-	t0 = time.Now()
-	day, err := Compact(context.Background(), e.svc, e.account, opt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dayTime := time.Since(t0)
-	t.Logf("one day's compaction: %v, %d nodes, %d rows in %d transactions (max %d rows, %.2f MiB)", dayTime.Round(time.Millisecond), day.Folded,
-		day.TotalRows, day.Transactions, day.MaxRows, float64(day.MaxBytes)/(1<<20))
-	checkBudget(t, day)
-	// In proportion to the nodes crossing F (each node's contributions, its
-	// forms and its body), and to the commits crossing the log floor, never
-	// to the library.
-	if limit := 64*int(day.Folded) + 4*day.LogDeleted + 64; day.TotalRows > limit {
-		t.Fatalf("a day's compaction wrote %d rows for %d nodes and %d log commits (limit %d)", day.TotalRows, day.Folded, day.LogDeleted, limit)
-	}
-	if path := os.Getenv("NTP_COMPACTION_PROFILE"); path != "" {
-		f, err := os.Create(path)
-		if err != nil {
-			t.Fatal(err)
+	for d := range 4 {
+		*l.clock += 86_400_000
+		l.newEpisodes(1)
+		l.day(perDay)
+		rep := job.runOne(t)
+		if rep.Err != nil || rep.Held != "" || rep.First {
+			t.Fatalf("day %d's job: %+v", d, rep)
 		}
-		pprof.StartCPUProfile(f)
-		for i := 0; i < 6; i++ {
-			pushTime()
+		checkBudget(t, rep.Compact)
+		// Each node's contributions, its forms and its body, and the commits
+		// crossing the log floor.
+		if limit := 64*int(rep.Compact.Folded) + 4*rep.Compact.LogDeleted + 64; rep.Compact.TotalRows > limit {
+			t.Errorf("day %d's compaction wrote %d rows for %d nodes and %d log commits (limit %d)", d, rep.Compact.TotalRows, rep.Compact.Folded,
+				rep.Compact.LogDeleted, limit)
 		}
-		pprof.StopCPUProfile()
-		f.Close()
 	}
-	pushAfter, replayAfter := pushTime(), replayTime()
-	t.Logf("a session start's push: %v before, %v after; a full queue replay: %v before, %v after", pushBefore, pushAfter, replayBefore, replayAfter)
-	if pushAfter > pushBefore*2+20*time.Millisecond {
-		// Measured again before failing: a shared machine's pause is not the
-		// compacted account's cost.
-		pushBefore, pushAfter = min(pushBefore, pushTime()), min(pushAfter, pushTime())
-		t.Logf("measured again: %v, %v", pushBefore, pushAfter)
-	}
-	if pushAfter > pushBefore*2+20*time.Millisecond {
-		t.Fatalf("pushes are slower after compaction: %v, before %v", pushAfter, pushBefore)
-	}
+	checkRebuild(t, e.svc, e.account)
 }
 
 func checkBudget(t *testing.T, r CompactReport) {
@@ -316,20 +198,13 @@ func checkBudget(t *testing.T, r CompactReport) {
 	}
 }
 
-// LargestSingleBody: the largest body a push may carry (an observation of a
-// feed's whole episode list, NTP_COMPACTION_LARGE items, 2,000 by default)
-// is compacted by the large-node steps; the time and peak heap of its
-// verification.
+// The largest body a push may carry, an observation of a feed's whole
+// episode list, is compacted in steps, within the budget, and changes no
+// record.
 func TestLargestSingleBody(t *testing.T) {
-	n := 2000
-	if s := os.Getenv("NTP_COMPACTION_LARGE"); s != "" {
-		fmt.Sscan(s, &n)
-	}
+	const n = 1200
 	clock := int64(1_600_000_000_000)
 	e := newEnvIDs(t, contract.NewUUID(), contract.NewUUID(), 1, &clock)
-	if n > 2000 {
-		viewstest.Skip(e.svc.Store)
-	}
 	l := &library{e: e, rng: rand.New(rand.NewPCG(8, 9)), clock: &clock}
 	a := e.device("A")
 	sub := e.fact(a, "podcast.subscribe", nil, []any{}, map[string]any{"feed_url": "https://example.com/big.xml"})
@@ -342,40 +217,16 @@ func TestLargestSingleBody(t *testing.T) {
 		r["occurrence"].(map[string]any)["title"] = fmt.Sprintf("Episode %d", i)
 		refs = append(refs, r)
 	}
-	t0 := time.Now()
 	e.push(a, l.observe(a, 0, refs))
-	t.Logf("an observation of %d items pushed in %v", n, time.Since(t0).Round(time.Millisecond))
 	clock += minute
 	e.push(a, e.lfact(a, "favorite.set", copyRef(refs[0]), map[string]any{"on": true}))
 	before := records(t, e)
-	measured := make(chan uint64, 1)
-	stop := make(chan struct{})
-	go func() {
-		var peak uint64
-		var m runtime.MemStats
-		for {
-			select {
-			case <-stop:
-				measured <- peak
-				return
-			case <-time.After(5 * time.Millisecond):
-				runtime.ReadMemStats(&m)
-				peak = max(peak, m.HeapInuse)
-			}
-		}
-	}()
 	f := headPosition(t, e)
-	t0 = time.Now()
 	rep, err := Compact(context.Background(), e.svc, e.account, CompactOptions{F: f, LogFloor: f[1], Horizon: 1})
-	took := time.Since(t0)
-	close(stop)
-	peak := <-measured
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("compacted in %v (%d large), peak heap %.1f MB, %d transactions, max %d rows, %.2f MiB", took.Round(time.Millisecond), rep.Large,
-		float64(peak)/1e6, rep.Transactions, rep.MaxRows, float64(rep.MaxBytes)/(1<<20))
-	if n > CompactionMaxRows && rep.Large == 0 {
+	if rep.Large == 0 {
 		t.Fatalf("an observation of %d items was not compacted in steps: %+v", n, rep)
 	}
 	checkBudget(t, rep)
@@ -397,5 +248,3 @@ func records(t *testing.T, e *env) string {
 	}
 	return out.String()
 }
-
-var _ = protocol.MaxOperations

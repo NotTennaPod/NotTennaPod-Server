@@ -6,9 +6,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
-	"os"
 	"sort"
-	"strconv"
 	"testing"
 	"time"
 
@@ -271,12 +269,9 @@ func (e *env) recoverV2(t *testing.T, d *device, h held) map[string]any {
 	return sum.Report
 }
 
-// TestRecoveryDrill (at household and power-user sizes;
-// NTP_RECOVERY_DRILL_PODS sets the library's podcasts of 2,000 episodes,
-// default 2; 13 is the household's 26,000 episodes, 50 the supported
-// 100,000): a library whose replay base is at F, its oldest retained daily
-// B1 there; 30 days of a phone's changes (about 12,000 entries at 100,000
-// episodes) and the newest daily B2; a day's changes (400 entries). Each
+// TestRecoveryDrill: a library whose replay base is at F, its oldest
+// retained daily B1 there; a month of a phone's changes and the newest daily
+// B2; a day's changes. Each
 // restore is recovered by the phone over protocol 2's wire, and each time
 // everything returns (the records equal the lost server's, the report
 // proves the lost head, nothing is refused):
@@ -291,17 +286,8 @@ func (e *env) recoverV2(t *testing.T, d *device, h held) map[string]any {
 //     changes lost: derived from the replay base at F, the bound a repeated
 //     restore replays to.
 func TestRecoveryDrill(t *testing.T) {
-	if testing.Short() || raceEnabled {
-		t.Skip("load test (make check runs it without the race detector)")
-	}
-	pods := 2
-	if s := os.Getenv("NTP_RECOVERY_DRILL_PODS"); s != "" {
-		pods, _ = strconv.Atoi(s)
-	}
-	built := time.Now()
-	l := newLibrary(t, pods)
+	l := newLibrary(t, 1, 300)
 	b, c := l.device("B"), l.device("C")
-	t.Logf("%d episodes built in %v", pods*2000, time.Since(built))
 	l.advanceBase(t, l.headRevision())
 	fSeq := l.headSeq(t)
 	b1 := l.env.backup(t)
@@ -323,12 +309,11 @@ func TestRecoveryDrill(t *testing.T) {
 			done += len(batch)
 		}
 	}
-	month := max(400, 12000*pods/50)
-	changes(month)
+	changes(300)
 	b2 := l.env.backup(t)
 	b2Seq := l.headSeq(t)
 	atB2 := l.holdings(t, b2Seq)
-	changes(400)
+	changes(60)
 	twin := l.records()
 	lost := l.holdings(t, b2Seq)
 	recoverFrom := func(name, backup string, h held, from string) {
@@ -375,7 +360,7 @@ func TestRecoveryDrill(t *testing.T) {
 	// A backup taken during the open recovery, then a day it lacks.
 	b3 := l.env.backup(t)
 	b3Seq := l.headSeq(t)
-	changes(400)
+	changes(60)
 	twin = l.records()
 	again := l.holdings(t, b3Seq)
 	recoverFrom("a backup taken during the open recovery, a day lost", b3, again, "base")

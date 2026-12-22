@@ -179,12 +179,11 @@ func (s *commitRun) push(f map[string]any) string {
 	// exactly the same slot, fact and secrets until we have its receipt.
 	res := s.do(http.MethodPost, "/v1/push", body, s.p.cred)
 	retried := false
-	for attempt := 0; attempt < 3 && res.status == http.StatusServiceUnavailable && res.str("error") == "server_busy"; attempt++ {
-		delay := res.retryAfter()
-		if delay <= 0 || delay > 30 {
+	for deadline := time.Now().Add(30 * time.Second); res.status == http.StatusServiceUnavailable && res.str("error") == "server_busy" && time.Now().Before(deadline); {
+		if delay := res.retryAfter(); delay <= 0 || delay > 30 {
 			s.t.Fatalf("invalid push retry_after: %s", res.raw)
 		}
-		time.Sleep(time.Duration(delay) * time.Second)
+		time.Sleep(50 * time.Millisecond) // not the whole wait it asks for: the push ends on this machine
 		retried = true
 		res = s.do(http.MethodPost, "/v1/push", body, s.p.cred)
 	}

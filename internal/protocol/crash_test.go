@@ -364,10 +364,7 @@ func TestCrashDuringPushAppliesEveryOperationExactlyOnce(t *testing.T) {
 			t.Fatalf("acknowledged slot lost: consumed %d, acknowledged %d", consumed, client.acked)
 		}
 	}
-	random, synchronized := 18, 6
-	if testing.Short() {
-		random, synchronized = 4, 2
-	}
+	const random, synchronized = 18, 6
 	client.took = 20 * time.Millisecond
 	interrupted, pauses := 0, 0
 	step := (random + synchronized) / synchronized
@@ -463,7 +460,7 @@ func TestCrashDuringPushAppliesEveryOperationExactlyOnce(t *testing.T) {
 	}
 	t.Logf("%d random kills (%d with a request in flight) and %d kills inside the push transaction; %d commits", random,
 		interrupted, pauses, h.head().Seq)
-	if (interrupted == 0 && !testing.Short()) || pauses != synchronized {
+	if interrupted == 0 || pauses != synchronized {
 		t.Errorf("the kills did not interrupt pushes (%d in flight, %d paused)", interrupted, pauses)
 	}
 }

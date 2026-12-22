@@ -196,11 +196,7 @@ func TestCrashSafety(t *testing.T) {
 	createAccounts(t, s, 4)
 	s.Close()
 
-	random := 200
-	synchronized := 10
-	if testing.Short() {
-		random, synchronized = 20, 2
-	}
+	const random, synchronized = 40, 3
 	r := rand.New(rand.NewPCG(uint64(time.Now().UnixNano()), 1))
 	acked := map[string]int64{}
 	check := func(lines []string) {

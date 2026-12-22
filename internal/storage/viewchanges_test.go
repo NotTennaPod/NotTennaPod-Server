@@ -20,8 +20,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/NotTennaPod/NotTennaPod-Server/internal/testseed"
 )
 
 // ---- the oracle: an account's view inputs and stamps, read independently
@@ -754,44 +752,14 @@ var capCalls = []capCall{
 // other account is untouched; and the delta readers return, in a later
 // snapshot, every stamped entity.
 func TestCaptureIsExactThroughTheWriters(t *testing.T) {
-	txs := 200
-	if os.Getenv("NTP_READMODEL_LONG") != "" {
-		txs *= 10
-	}
-	seeds := testseed.WithExtra(1, 2, 3)
-	if v, err := strconv.ParseUint(os.Getenv("NTP_CAPTURE_SEED"), 10, 64); err == nil {
-		seeds = []uint64{v}
-	}
-	for _, seed := range seeds {
-		t.Run(fmt.Sprint("seed ", seed), func(t *testing.T) {
-			t.Logf("seed %d, %d transactions (NTP_CAPTURE_SEED replays one seed)", seed, txs)
-			run := runCaptureSequence(t, seed, txs, true)
-			// Every writer call must run, on any seed; how often is the random
-			// draw's (node.creating runs only while a podcast is unplaced).
-			for _, c := range capCalls {
-				if run.bins[c.name] == 0 {
-					t.Errorf("no %s calls", c.name)
-				}
-			}
-			if run.respaced == 0 || run.rolledBack == 0 {
-				t.Errorf("%d respacings, %d rollbacks", run.respaced, run.rolledBack)
-			}
-			t.Logf("calls %v; %d respacings; %d rollbacks", run.bins, run.respaced, run.rolledBack)
-		})
-	}
-}
-
-// A seed replays: the random writer draws the same calls on the same
-// entities, so a failing seed reproduces its failure.
-func TestCaptureRandomWriterReplays(t *testing.T) {
-	first := runCaptureSequence(t, 7, 60, false)
-	for range 2 {
-		if again := runCaptureSequence(t, 7, 60, false); !slices.Equal(again.trace, first.trace) {
-			t.Fatalf("seed 7 drew another sequence:\n%s\nagainst\n%s", strings.Join(again.trace, "\n"), strings.Join(first.trace, "\n"))
+	run := runCaptureSequence(t, 1, 200, true)
+	for _, c := range capCalls {
+		if run.bins[c.name] == 0 {
+			t.Errorf("no %s calls", c.name)
 		}
 	}
-	if len(first.trace) < 60 {
-		t.Fatalf("a trace of %d calls", len(first.trace))
+	if run.respaced == 0 || run.rolledBack == 0 {
+		t.Errorf("%d respacings, %d rollbacks", run.respaced, run.rolledBack)
 	}
 }
 

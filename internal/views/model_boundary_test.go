@@ -50,12 +50,11 @@ func setStates(ids []string, state string) func(a *storage.AccountTx) error {
 // catching up on more changes than two pages (26,000 and 6,300 at full size,
 // budgetSizes); never a full build.
 func TestBoundaryChangePagesAndBatches(t *testing.T) {
-	skipUnderRace(t)
 	page, batch := storage.ViewChangesPage, storage.ViewBatch
 	if page != 1000 || batch != 500 {
 		t.Fatalf("pages of %d and batches of %d: the cases below assume 1,000 and 500", page, batch)
 	}
-	b := budgets(t)
+	b := budgets
 	s := openShaped(t, "b", repeatShape(b.boundaryPodcasts, viewstest.Shape{Episodes: 500, Queued: 10, Months: 4}))
 	all := s.allEpisodes()
 	state := "played"

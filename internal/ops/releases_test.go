@@ -3,7 +3,6 @@ package ops
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -153,16 +152,9 @@ func TestMergeCarriesAnonymousEpisodes(t *testing.T) {
 }
 
 // A whole-feed GUID and enclosure change is placed and published once
-// per fetch. NTP_IDENTITY_PERF sets the episode count (default 300; the
-// target is a 3,000-episode rotation in seconds).
+// per fetch.
 func TestRotationPerformance(t *testing.T) {
-	if testing.Short() || raceEnabled {
-		t.Skip("load test")
-	}
-	n := 300
-	if s := os.Getenv("NTP_IDENTITY_PERF"); s != "" {
-		fmt.Sscan(s, &n)
-	}
+	const n = 300
 	c := newCatalogEnv(t)
 	items := make([]idItem, n)
 	for i := range items {
@@ -180,7 +172,7 @@ func TestRotationPerformance(t *testing.T) {
 	c.serverFetch(t, idFeed(t, c.clock, items...), "")
 	took := time.Since(start)
 	t.Logf("n=%d rotated fetch %v", n, took)
-	if limit := time.Duration(n) * 20 * time.Millisecond; took > limit && took > 10*time.Second {
+	if took > 10*time.Second {
 		t.Errorf("the rotation of %d episodes took %v", n, took)
 	}
 	if got := c.episodeRecord(c.idOf("old-0"), "metadata"); !strings.Contains(got, `new.example.com/0.mp3`) {

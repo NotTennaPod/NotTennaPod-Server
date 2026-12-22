@@ -211,7 +211,8 @@ func TestUnknownAndKnownUsernamesAreIndistinguishable(t *testing.T) {
 // server_busy with retry_after, and the server recovers.
 func TestBusyServerAnswersServerBusy(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, withHasher(auth.NewHasher(auth.Params{Memory: 4 * 1024, Time: 8, Threads: 1})))
+	// A hash much longer than a scheduler's turn, so the sign-ins queue up on one processor too.
+	e := newEnv(t, withHasher(auth.NewHasher(auth.Params{Memory: 4 * 1024, Time: 40, Threads: 1})))
 	admin, _ := e.setupAdmin("root", "root-password-1")
 	e.createAccount(admin, "alice", "alice-password-1", false)
 	const n = 32

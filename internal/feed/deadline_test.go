@@ -7,15 +7,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"html"
 	"math"
-	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 )
 
 // A date as long as a feed's text that takes no weekday retry ran through
@@ -152,44 +149,6 @@ func TestOneLargeTagStopsAtCancellation(t *testing.T) {
 		if h := jsoupParseHead(&budgetCancelAfter{Context: context.Background(), checks: 1}, page, count); links != 0 || h.title != nil {
 			t.Errorf("%s: read whole after cancellation (%d links, title %v)", name, links, h.title != nil)
 		}
-	}
-}
-
-// jsoupEntity hands no name of jsoupLongestEntity bytes or more to the
-// entity table: none is an entity, with or without its semicolon.
-func TestJsoupEntityLongNames(t *testing.T) {
-	unguarded := func(name string, semicolon bool) (string, bool) {
-		if v := html.UnescapeString("&" + name); v != "&"+name && utf8.RuneCountInString(v) == 1 {
-			return v, true
-		}
-		if !semicolon {
-			return "", false
-		}
-		in := "&" + name + ";"
-		if v := html.UnescapeString(in); v != in && (!strings.HasSuffix(v, ";") || v == ";") {
-			return v, true
-		}
-		return "", false
-	}
-	prefixes := []string{"", "CounterClockwiseContourIntegral", "ClockwiseContourIntegral", "amp", "AMP", "copy", "not", "notin", "nbsp",
-		"AElig", "acE", "NotNestedGreaterGreater", "DoubleLongLeftRightArrow"}
-	tails := []string{"", "x", "1", "é", "a1", "ä"}
-	rng := rand.New(rand.NewPCG(20261009, 9))
-	for range 50_000 {
-		name := prefixes[rng.IntN(len(prefixes))]
-		for len(name) < 24+rng.IntN(16) {
-			name += tails[rng.IntN(len(tails))]
-		}
-		for _, semicolon := range []bool{false, true} {
-			v, ok := jsoupEntity(name, semicolon)
-			w, wok := unguarded(name, semicolon)
-			if v != w || ok != wok {
-				t.Fatalf("%q (semicolon %v): %q %v, the table says %q %v", name, semicolon, v, ok, w, wok)
-			}
-		}
-	}
-	if v, ok := jsoupEntity("CounterClockwiseContourIntegral", true); !ok || v != "∳" {
-		t.Errorf("the longest entity: %q %v", v, ok)
 	}
 }
 

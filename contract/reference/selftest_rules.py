@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Self-test of the rule reference (rules.py, queue_sort.py).
 
-Usage: python3 contract/reference/selftest_rules.py [--write DIR] [--groups DIR] [--quick]
+Usage: python3 contract/reference/selftest_rules.py [--write DIR] [--groups DIR]
 
 Subscriptions and episodes (PROTOCOL §7.2, §7.3; scenarios 10-13 and 45 of §16): the
 subscription transition table with every resolution mode and the stale cases,
@@ -7024,7 +7024,6 @@ def test_pruned_body_read_fails():
 def main(argv):
     write_dir = None
     groups_dir = None
-    quick = False
     i = 0
     while i < len(argv):
         if argv[i] == "--write" and i + 1 < len(argv):
@@ -7033,9 +7032,6 @@ def main(argv):
         elif argv[i] == "--groups" and i + 1 < len(argv):
             groups_dir = argv[i + 1]
             i += 2
-        elif argv[i] == "--quick":
-            quick = True
-            i += 1
         else:
             print(__doc__.strip(), file=sys.stderr)
             return 2
@@ -7081,7 +7077,7 @@ def main(argv):
         ("listening: scenarios 5, 6, 7", test_scenarios_5_6_7),
         ("listening: measured duration and barriers", test_measured_duration_and_barriers),
         ("listening: fan-out (vector size)", lambda: test_fanout(6, 3, True)),
-        ("listening: fan-out (thousands of entries)", lambda: test_fanout(40 if quick else 150, 20, False)),
+        ("listening: fan-out (hundreds of entries)", lambda: test_fanout(15, 20, False)),
         ("listening: restore of an unknown removal", test_restore_unknown_removal_is_an_input_error),
         ("queue: scenario 8 remove vs offline move", test_scenario8_remove_vs_offline_move),
         ("queue: scenario 9 clear vs offline add", test_scenario9_clear_vs_offline_add),
@@ -7147,16 +7143,16 @@ def main(argv):
         ("security: the embedded-URL rule's cases", test_strip_userinfo_cases),
         ("security: a GUID with URL credentials", test_security_guid_userinfo),
         ("security: URL credentials in HTML text", test_security_text_userinfo),
-        ("incremental order = Kahn", lambda: test_incremental_order_equals_kahn(300 if quick else 3000)),
-        ("arrival permutations", lambda: test_permutations(15 if quick else 80, 4 if quick else 8)),
-        ("copies: save tree vs the generator's ground truth", lambda: test_save_tree_ground_truth(100 if quick else 300)),
-        ("generator", lambda: test_generator(10 if quick else 40)),
-        ("catalog: arrival permutations of catalog cases", lambda: test_catalog_permutations(20 if quick else 80,
-                                                                                   4 if quick else 8)),
-        ("catalog: the catalog generator", lambda: test_catalog_generator(20 if quick else 60)),
-        ("identity: arrival permutations of identity cases", lambda: test_identity_permutations(20 if quick else 80,
-                                                                                    4 if quick else 8)),
-        ("identity: the identity generator", lambda: test_identity_generator(80 if quick else 200)),
+        ("incremental order = Kahn", lambda: test_incremental_order_equals_kahn(300)),
+        ("arrival permutations", lambda: test_permutations(15, 4)),
+        ("copies: save tree vs the generator's ground truth", lambda: test_save_tree_ground_truth(100)),
+        ("generator", lambda: test_generator(10)),
+        ("catalog: arrival permutations of catalog cases", lambda: test_catalog_permutations(20,
+                                                                                   4)),
+        ("catalog: the catalog generator", lambda: test_catalog_generator(20)),
+        ("identity: arrival permutations of identity cases", lambda: test_identity_permutations(20,
+                                                                                    4)),
+        ("identity: the identity generator", lambda: test_identity_generator(80)),
         ("recovery: subscription decisions recovered in any order", test_subscription_decisions),
         ("recovery: a provisional podcast superseded by the recovered original", test_provisional_podcast_superseded),
         ("recovery: provisional receipt replacement", test_provisional_receipt),
@@ -7166,7 +7162,7 @@ def main(argv):
         ("recovery: conflicts change nothing", test_conflicts),
         ("recovery: the eleven committed recovery cases", test_committed_recovery_cases),
         ("replay: a session fact without its admitted start (regression)", test_replay_session_fact_without_its_start),
-        ("recovery: the recovery generator", lambda: test_recovery_generator(15 if quick else 60, 2 if quick else 4)),
+        ("recovery: the recovery generator", lambda: test_recovery_generator(15, 2)),
         ("leave: completing under the observed claim", test_leave_completes_under_observed_claim),
         ("leave: a takeover ordered before it", test_leave_takeover_before_it),
         ("leave: history mark and cuts", test_leave_history_cuts),

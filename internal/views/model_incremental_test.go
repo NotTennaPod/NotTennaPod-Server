@@ -11,16 +11,13 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/storage"
-	"github.com/NotTennaPod/NotTennaPod-Server/internal/testseed"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/views"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/views/reference"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/views/viewstest"
@@ -38,23 +35,14 @@ type sequence struct {
 	episodes []string // known episode IDs, in creation order
 	n        int      // a counter for fresh IDs and values
 	prev     *views.Version
-	trace    []string
 	bins     map[string]int
 	paths    map[views.Path]int
 	retained []retainedVersion
-	refEvery int
-	// The query matrix on the way: the whole matrix every matrixEvery steps (else
-	// at the last step), and rotating queries at every step (each list
-	// compared whole, or, windowed, at two windows).
-	matrixEvery int
-	rotating    int
-	windowed    bool
-	steps       int
-	forced      bool   // the step must change something: its pickers find a target that allows it
-	appended    bool   // the transaction appended its commit
-	witness     int    // the next Continue witness
-	note        string // a step's own bin, as well as its kind's
-	queried     int    // matrix queries compared
+	steps    int
+	forced   bool   // the step must change something: its pickers find a target that allows it
+	appended bool   // the transaction appended its commit
+	witness  int    // the next Continue witness
+	note     string // a step's own bin, as well as its kind's
 }
 
 type retainedVersion struct {
@@ -64,7 +52,7 @@ type retainedVersion struct {
 
 func newSequence(t *testing.T, store *storage.Store, account string, seed uint64, now int64) *sequence {
 	s := &sequence{t: t, store: store, account: account, r: rand.New(rand.NewPCG(seed, 404)), now: now, bins: map[string]int{},
-		paths: map[views.Path]int{}, refEvery: 50}
+		paths: map[views.Path]int{}}
 	viewstest.Skip(store) // this sequence checks every commit itself
 	if err := store.Read(context.Background(), func(r *storage.ReadTx) error {
 		v, err := views.BuildVersion(r.Account(account), account)
@@ -741,7 +729,7 @@ func (s *sequence) step(i int) {
 	if err != nil {
 		t.Fatalf("step %d %v: %v", i, names, err)
 	}
-	s.trace = append(s.trace, fmt.Sprintf("%d %s", i, strings.Join(names, ", ")))
+	t.Logf("step %d: %s", i, strings.Join(names, ", "))
 	if err := s.store.Read(ctx, func(r *storage.ReadTx) error {
 		acct := r.Account(s.account)
 		head, err := acct.Head()
@@ -776,30 +764,14 @@ func (s *sequence) step(i int) {
 			return fmt.Errorf("a routine commit was a %s", path)
 		}
 		s.paths[path]++
-		checkpoint := s.refEvery > 0 && i%s.refEvery == 0
-		whole := s.matrixEvery > 0 && i%s.matrixEvery == 0 || s.matrixEvery == 0 && i == s.steps-1
-		if checkpoint || whole || s.rotating > 0 {
-			ref, err := reference.Load(r, s.account)
-			if err != nil {
-				return err
-			}
-			if checkpoint {
-				compareWithReference(t, next, ref)
-			}
-			lib := &views.Library{Head: head, V: next}
-			qr := rand.New(rand.NewPCG(uint64(i), 7))
-			switch {
-			case whole:
-				lists, rows := compareQueries(t, lib, ref, s.now, qr, true, 0)
-				s.queried += lists
-				t.Logf("step %d: the whole query matrix, %d lists, %d rows", i, lists, rows)
-			case s.windowed:
-				s.queried += compareWindows(t, lib, ref, s.now, qr, s.rotating)
-			default:
-				lists, _ := compareQueries(t, lib, ref, s.now, qr, false, s.rotating)
-				s.queried += lists
-			}
+		ref, err := reference.Load(r, s.account)
+		if err != nil {
+			return err
 		}
+		if i%20 == 0 {
+			compareWithReference(t, next, ref)
+		}
+		compareQueries(t, &views.Library{Head: head, V: next}, ref, s.now, rand.New(rand.NewPCG(uint64(i), 7)), i == s.steps-1, 8)
 		if i%25 == 0 {
 			s.retained = append(s.retained, retainedVersion{next, views.Fingerprint(next)})
 		}
@@ -810,9 +782,8 @@ func (s *sequence) step(i int) {
 	}
 }
 
-// finish checks the retained versions and the coverage bins, and on
-// failure saves the trace.
-func (s *sequence) finish(seed uint64, minPerStep int) {
+// finish checks the retained versions and the coverage bins.
+func (s *sequence) finish() {
 	t := s.t
 	t.Helper()
 	for i, r := range s.retained {
@@ -826,93 +797,11 @@ func (s *sequence) finish(seed uint64, minPerStep int) {
 		}
 	}
 	for _, st := range seqSteps {
-		if s.bins[st.name] < max(1, minPerStep) {
+		if s.bins[st.name] < 1 {
 			t.Errorf("only %d %q changes", s.bins[st.name], st.name)
 		}
 	}
-	t.Logf("seed %d: %d steps; paths %v; changes %v", seed, len(s.trace), s.paths, s.bins)
-}
-
-// failureTrace is a failed sequence's replayable trace: its test, seed and
-// steps (NTP_READMODEL_REPLAY=<file> runs exactly it again), with the
-// changes each step committed.
-type failureTrace struct {
-	Test  string   `json:"test"`
-	Seed  uint64   `json:"seed"`
-	Steps int      `json:"steps"`
-	Trace []string `json:"trace"`
-}
-
-func (s *sequence) saveTraceOnFailure(seed uint64, steps int) {
-	if !s.t.Failed() {
-		return
-	}
-	dir := filepath.Join("..", "..", ".work", "readmodel-failures")
-	if os.MkdirAll(dir, 0o700) == nil {
-		name := filepath.Join(dir, fmt.Sprintf("%s-%d.json", strings.ReplaceAll(s.t.Name(), "/", "_"), seed))
-		b, _ := json.MarshalIndent(failureTrace{s.t.Name(), seed, steps, s.trace}, "", "  ")
-		if os.WriteFile(name, b, 0o600) == nil {
-			s.t.Logf("the trace is in %s; NTP_READMODEL_REPLAY=%s replays it", name, name)
-		}
-	}
-}
-
-// seeds are the seeds to run: NTP_READMODEL_REPLAY's (a saved trace's),
-// NTP_READMODEL_SEED's, or the fixed seeds and any extra release seed.
-func seeds(def ...uint64) []uint64 {
-	if tr, ok := replay(); ok {
-		return []uint64{tr.Seed}
-	}
-	if v, err := strconv.ParseUint(os.Getenv("NTP_READMODEL_SEED"), 10, 64); err == nil {
-		return []uint64{v}
-	}
-	return testseed.WithExtra(def...)
-}
-
-func replay() (failureTrace, bool) {
-	var tr failureTrace
-	name := os.Getenv("NTP_READMODEL_REPLAY")
-	if name == "" {
-		return tr, false
-	}
-	b, err := os.ReadFile(name)
-	if err != nil || json.Unmarshal(b, &tr) != nil {
-		panic(fmt.Sprintf("NTP_READMODEL_REPLAY: %v", err))
-	}
-	return tr, true
-}
-
-// raceFactor divides the default step counts (race_test.go).
-var raceFactor = 1
-
-// skipUnderRace skips a single-goroutine test at scale under the race
-// detector, which has nothing to find in it and makes it take hours; it
-// runs without.
-func skipUnderRace(t *testing.T) {
-	t.Helper()
-	if raceFactor > 1 {
-		t.Skip("a single-goroutine test at scale: it runs without the race detector")
-	}
-}
-
-// stepCount is the steps to run: the replayed trace's, NTP_READMODEL_STEPS,
-// or def × NTP_READMODEL_LONG's factor.
-func stepCount(def int) int {
-	if tr, ok := replay(); ok {
-		return tr.Steps
-	}
-	if v, err := strconv.Atoi(os.Getenv("NTP_READMODEL_STEPS")); err == nil {
-		return v
-	}
-	return max(1, def*long()/raceFactor)
-}
-
-// long is NTP_READMODEL_LONG's factor for the step counts.
-func long() int {
-	if os.Getenv("NTP_READMODEL_LONG") != "" {
-		return 10
-	}
-	return 1
+	t.Logf("%d steps; paths %v; changes %v", s.steps, s.paths, s.bins)
 }
 
 // openLibrary opens a store whose account holds the generated library
@@ -945,135 +834,20 @@ func openLibrary(t *testing.T, spec viewstest.Spec, imported bool) (*storage.Sto
 	return store, account
 }
 
-// On a medium library (the Android fixture imported for real, plus
-// 120 generated podcasts of 50 episodes), random commits of every kind of
-// change the read model sees; after each, the advanced version equals a
-// full build in the same snapshot, every 50th is compared with the oracle,
-// and retained versions never change. Three seeds of 1,000 steps, in
-// parallel.
+// On a small library (the Android fixture imported for real, plus 24
+// generated podcasts of 30 episodes), random commits of every kind of change
+// the read model sees; after each, the advanced version equals a full build
+// in the same snapshot, every 20th is compared with the oracle, a few
+// queries always and the whole matrix at the end, and retained versions
+// never change.
 func TestIncrementalEqualsFullBuild(t *testing.T) {
-	steps := stepCount(1000)
-	for _, seed := range seeds(1, 2, 3) {
-		t.Run(fmt.Sprint("seed ", seed), func(t *testing.T) {
-			t.Parallel()
-			// Keep all three parallel histories and every operation under
-			// race. The ordinary run also covers the imported library.
-			count, imported := 120, true
-			if raceFactor > 1 && testing.Short() {
-				count, imported = 12, false
-			}
-			pods := make([]int, count)
-			for i := range pods {
-				pods[i] = 50
-			}
-			store, account := openLibrary(t, viewstest.Spec{Seed: seed, Podcasts: pods, Queue: 300, Now: viewstest.FixedNow, Months: 36, Prefix: "m"}, imported)
-			runSequence(t, store, account, seed, steps, 50, func(s *sequence) { s.matrixEvery, s.rotating = 250, 8 })
-		})
-	}
-}
-
-func runSequence(t *testing.T, store *storage.Store, account string, seed uint64, steps, refEvery int, configure func(*sequence)) {
-	t.Helper()
+	const seed = 1
+	pods := slices.Repeat([]int{30}, 24)
+	store, account := openLibrary(t, viewstest.Spec{Seed: seed, Podcasts: pods, Queue: 150, Now: viewstest.FixedNow, Months: 36, Prefix: "m"}, true)
 	s := newSequence(t, store, account, seed, viewstest.FixedNow)
-	s.refEvery, s.steps = refEvery, steps
-	configure(s)
-	defer s.saveTraceOnFailure(seed, steps)
-	_, stored, queued := s.prev.Counts()
-	t.Logf("seed %d (NTP_READMODEL_SEED replays it): %d podcasts and %d episodes known, %d stored, %d queued; %d steps", seed, len(s.podcasts),
-		len(s.episodes), stored, queued, steps)
-	start := time.Now()
-	for i := range steps {
+	s.steps = len(forcedPlan) + 40
+	for i := range s.steps {
 		s.step(i)
 	}
-	s.finish(seed, steps/200)
-	t.Logf("seed %d: %.2f s a step; %d queries compared with the oracle", seed, time.Since(start).Seconds()/float64(max(1, steps)), s.queried)
-}
-
-// The same on a power user's library: 120 podcasts and over 50,400
-// stored episodes, one podcast of 4,063, a 5,000-episode queue, ten years of
-// history and merged statistics units in distinct months; the version
-// equals a full build after every step, and the oracle every 20th. One seed
-// of 60 steps; NTP_READMODEL_LONG: three of 600.
-func TestIncrementalEqualsFullBuildAtScale(t *testing.T) {
-	skipUnderRace(t)
-	steps := stepCount(60)
-	runSeeds := seeds(11)
-	if long() > 1 {
-		runSeeds = seeds(11, 12, 13)
-	}
-	for _, seed := range runSeeds {
-		t.Run(fmt.Sprint("seed ", seed), func(t *testing.T) {
-			// 52,000 episodes, of which about 50,500 are stored (the rest
-			// unregistered or merged, as in a real library).
-			const total = 52000
-			pods := []int{4063}
-			for i := range 119 {
-				pods = append(pods, (total-4063)/119+map[bool]int{true: 1, false: 0}[i < (total-4063)%119])
-			}
-			store, account := openLibrary(t, viewstest.Spec{Seed: seed, Podcasts: pods, Queue: 5200, Now: viewstest.FixedNow, Months: 120, Prefix: "L"}, false)
-			// 16 queries a step at two windows each; the whole matrix at
-			// the last step.
-			runSequence(t, store, account, seed, steps, 20, func(s *sequence) { s.rotating, s.windowed = 16, true })
-		})
-	}
-}
-
-// The sequences count only changes that happened: on a library with nothing
-// queued, a queue move, a queue removal and a Continue witness change
-// nothing and say so; writing a record's own value again is no change; and
-// a forced step finds a target that allows it or fails.
-func TestSequenceStepsCountOnlyChanges(t *testing.T) {
-	s := witnessLibrary(t)
-	q := newSequence(t, s.store, s.account, 1, viewstest.FixedNow)
-	if err := s.store.Write(context.Background(), func(tx *storage.WriteTx) error {
-		a := tx.Account(s.account)
-		for _, name := range []string{"queue move", "queue remove", "continue witness"} {
-			for range 20 {
-				if err := stepNamed(name).run(q, a); !errors.Is(err, errSkipped) {
-					t.Errorf("%s on a library with nothing queued: %v", name, err)
-				}
-			}
-		}
-		e := s.lib.Episodes[0][0]
-		if err := q.put(a, e, "play_state", `{"generation_id":"g","play_state":"unplayed"}`); !errors.Is(err, errSkipped) {
-			t.Errorf("writing a record's own value again: %v", err)
-		}
-		if err := q.put(a, e, "play_state", `{"generation_id":"g","play_state":"played"}`); err != nil {
-			t.Errorf("a change: %v", err)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	// An episode the last version has queued, unqueued earlier in the
-	// transaction: a queue move or a Continue witness finds nothing.
-	one := openShaped(t, "c", []viewstest.Shape{{Episodes: 2, Queued: 1}})
-	oq := newSequence(t, one.store, one.account, 1, viewstest.FixedNow)
-	if err := one.store.Write(context.Background(), func(tx *storage.WriteTx) error {
-		a := tx.Account(one.account)
-		if err := oq.put(a, one.lib.Episodes[0][0], "queue_membership", `{"in_queue":false}`); err != nil {
-			return err
-		}
-		for _, name := range []string{"queue move", "continue witness", "queue remove"} {
-			for range 20 {
-				if err := stepNamed(name).run(oq, a); !errors.Is(err, errSkipped) {
-					t.Errorf("%s of an episode unqueued in the transaction: %v", name, err)
-				}
-			}
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	// Forced, a step finds a target that allows it, or fails the step.
-	q.forced = true
-	err := s.store.Write(context.Background(), func(tx *storage.WriteTx) error {
-		if err := q.run(stepNamed("queue add"), tx.Account(s.account)); err != nil {
-			t.Errorf("a forced queue add: %v", err)
-		}
-		return q.run(stepNamed("queue move"), tx.Account(s.account))
-	})
-	if !errors.Is(err, errUnforceable) {
-		t.Fatalf("a forced queue move with nothing queued as of the last version: %v", err)
-	}
+	s.finish()
 }

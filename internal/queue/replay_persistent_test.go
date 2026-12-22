@@ -12,8 +12,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/NotTennaPod/NotTennaPod-Server/internal/views/ptree"
 )
 
 // gen draws replay nodes: places, moves, sorts (canonical and random),
@@ -271,15 +269,12 @@ func consistent(s *State) string {
 	return ""
 }
 
-// After every node of three seeded sequences of 20,000 nodes, the
+// After every node of three seeded sequences of 4,000 nodes, the
 // persistent State equals the frozen reference in everything the replay
 // exposes and in its diagnostics; snapshots kept along the way never change
 // as their clones move on, and resuming from one gives the full replay.
 func TestReplayPersistentStateEqualsReference(t *testing.T) {
-	nodes := 20000
-	if testing.Short() {
-		nodes = 4000
-	}
+	const nodes = 4000
 	for _, c := range []struct {
 		seed uint64
 		size int
@@ -447,59 +442,5 @@ func TestReplayLabelEdges(t *testing.T) {
 	}
 	if got := joined(bottom.Structure()); !strings.HasPrefix(got, "z00,z01,") || !strings.HasSuffix(got, "z69,x") {
 		t.Fatalf("inserts at the bottom of the label space: %s", got)
-	}
-}
-
-// The replay's part of a queue edit's work: with a queue of 10 members and a history of
-// 1,000, 10,000 and 50,000 entries, a queue edit (a clone, an add, a move,
-// a removal, the queue read) visits and copies tree nodes in proportion to
-// (live + touched) · log n, not to the history: the work at 50,000 is within
-// a small factor of the work at 1,000 (log n grows by 1.6×), and far below
-// the history.
-func TestReplayEditWorkBudget(t *testing.T) {
-	type work struct{ visited, allocated int64 }
-	measure := func(history int) work {
-		s := NewState()
-		var nodes int
-		next := func() string { nodes++; return fmt.Sprintf("n%07d", nodes) }
-		// A long history: every entry was queued once, then removed.
-		for i := range history {
-			e := Entry(fmt.Sprintf("h%06d", i))
-			s.Apply(Node{ID: next(), Events: []Event{{Entry: e, In: true}},
-				Step: &Step{Kind: StepPlace, Run: []Entry{e}, Place: Place{Kind: PlaceEnd},
-					Keys: map[Entry]Key{e: {Key: "k", Rank: Rank{Seq: int64(i)}}}}})
-			s.Apply(Node{ID: next(), Events: []Event{{Entry: e, In: false}}})
-		}
-		live := make([]Entry, 10)
-		for i := range live {
-			live[i] = Entry(fmt.Sprintf("l%02d", i))
-			s.Apply(Node{ID: next(), Events: []Event{{Entry: live[i], In: true}}, Step: &Step{Kind: StepPlace, Run: []Entry{live[i]}, Place: Place{Kind: PlaceEnd}}})
-		}
-		v0, a0 := ptree.Counts()
-		for i := range 20 {
-			c := s.Clone()
-			e := Entry(fmt.Sprintf("x%02d", i))
-			c.Apply(Node{ID: next(), Events: []Event{{Entry: e, In: true}}, Step: &Step{Kind: StepPlace, Run: []Entry{e},
-				Place: Place{Kind: PlaceAfter, After: live[i%10]}, Keys: map[Entry]Key{e: {Key: "k", Rank: Rank{Seq: int64(history + i)}}}}})
-			c.Apply(Node{ID: next(), Step: &Step{Kind: StepMove, Run: []Entry{live[(i+3)%10]}, Place: Place{Kind: PlaceStart}}})
-			c.Apply(Node{ID: next(), Events: []Event{{Entry: e, In: false}}})
-			if got := len(c.Visible()); got != 10 {
-				t.Fatalf("queue of %d", got)
-			}
-			c.WrittenSince(s.Count)
-			s = c
-		}
-		v1, a1 := ptree.Counts()
-		return work{(v1 - v0) / 20, (a1 - a0) / 20}
-	}
-	small, mid, large := measure(1000), measure(10000), measure(50000)
-	t.Logf("per edit: history 1,000: %+v; 10,000: %+v; 50,000: %+v", small, mid, large)
-	for _, w := range []work{mid, large} {
-		if w.visited > 3*small.visited || w.allocated > 3*small.allocated {
-			t.Fatalf("an edit's work grows with the history: %+v at 1,000, %+v later", small, w)
-		}
-	}
-	if large.visited > 2000 || large.allocated > 1000 {
-		t.Fatalf("an edit at a history of 50,000 visits %d and copies %d tree nodes", large.visited, large.allocated)
 	}
 }

@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/protocol"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/storage"
 )
@@ -73,7 +72,6 @@ type CompactOptions struct {
 	// Test seams.
 	afterTx func(phase string) error // runs after each committed transaction; an error ends the run as a crash would
 	fault   func(check string) bool  // a row check that fails (CompactionRowCheckInjectedFailure)
-	mutate  string                   // an extractor that writes a wrong form and skips its check (CompactionExtractorMutation)
 	reading func()                   // runs while an import's summary is read
 }
 
@@ -266,9 +264,6 @@ func (r *compactor) open(ctx context.Context) error {
 		}
 		if positionLess(f, state.F) {
 			f = state.F
-		}
-		if r.opt.mutate == "floor" {
-			f[1]++ // past F (CompactionExtractorMutation)
 		}
 		r.rec = storage.CompactionRun{Horizon: horizon, F: f, LogFloor: floor, Phase: "evidence", Cursor: encodeCursor(cursorAfter(state.F)),
 			StartedAt: now.UnixMilli()}
@@ -556,9 +551,6 @@ func (r *compactor) extract(acct *storage.AccountTx, n storage.CompactionNode, w
 		if err != nil {
 			return "", err
 		}
-		if r.opt.mutate == "step" {
-			mf, mr, md = mutateForm(mf, mr, md)
-		}
 		if err := acct.SetQueueStepForm(n.ID, mf, mr, md); err != nil {
 			return "", err
 		}
@@ -568,10 +560,8 @@ func (r *compactor) extract(acct *storage.AccountTx, n storage.CompactionNode, w
 		if mf == nil && mr == nil && md == nil {
 			form.Fact, form.Receipt, form.NodeDecision = row.Fact, row.Receipt, row.NodeDecision
 		}
-		if r.opt.mutate != "step" {
-			if err := checkStepForm(c, row, form); err != nil || r.faulty("step") {
-				return "queue step", ignoreMismatch(err)
-			}
+		if err := checkStepForm(c, row, form); err != nil || r.faulty("step") {
+			return "queue step", ignoreMismatch(err)
 		}
 	}
 	if !n.Fact {
@@ -600,22 +590,16 @@ func (r *compactor) extract(acct *storage.AccountTx, n storage.CompactionNode, w
 		return "", err
 	}
 	if len(ids) > 0 {
-		write := ids
-		if r.opt.mutate == "no_media" {
-			write = nil
-		}
-		if err := acct.PutNoMediaEvidence(n.ID, write); err != nil {
+		if err := acct.PutNoMediaEvidence(n.ID, ids); err != nil {
 			return "", err
 		}
-		w.add(len(write), 0)
-		if r.opt.mutate != "no_media" {
-			got, err := acct.NoMediaEvidence(n.ID)
-			if err != nil {
-				return "", err
-			}
-			if !slices.Equal(got, ids) || r.faulty("no_media") {
-				return "no-media evidence", nil
-			}
+		w.add(len(ids), 0)
+		got, err := acct.NoMediaEvidence(n.ID)
+		if err != nil {
+			return "", err
+		}
+		if !slices.Equal(got, ids) || r.faulty("no_media") {
+			return "no-media evidence", nil
 		}
 	}
 	if n.Fact {
@@ -660,9 +644,6 @@ func (r *compactor) encodeOne(acct *storage.AccountTx, node string, c storage.No
 			slog.Warn("compaction: a contribution does not re-encode", "account", r.account, "node", node, "scope", c.Scope, "error", err)
 		}
 		return "contribution", nil
-	}
-	if r.opt.mutate == "encoder" {
-		enc = mutateEncoding(enc)
 	}
 	if err := acct.SetContributionEncoded(c.Scope, node, c.Effect, enc); err != nil {
 		return "", err
@@ -1018,14 +999,10 @@ func (r *compactor) largeExtract(ctx context.Context, n storage.CompactionNode, 
 			if st.Rows != int64(start) {
 				return fmt.Errorf("ops: the large node %s's extraction moved", n.ID)
 			}
-			write := batch
-			if r.opt.mutate == "no_media" {
-				write = nil
-			}
-			if err := acct.PutNoMediaEvidence(n.ID, write); err != nil {
+			if err := acct.PutNoMediaEvidence(n.ID, batch); err != nil {
 				return err
 			}
-			b.add(len(write), 0)
+			b.add(len(batch), 0)
 			return acct.PutNodeCompaction(n.ID, storage.NodeCompactionRow{State: "extracting", Rows: st.Rows + int64(len(batch)),
 				Hash: runningHash(st.Hash, batch)})
 		}); err != nil {
@@ -1036,14 +1013,12 @@ func (r *compactor) largeExtract(ctx context.Context, n storage.CompactionNode, 
 	// against the body's (count and hash).
 	cert := storage.NodeCompactionRow{State: "verified", Rows: int64(len(ids)), Hash: runningHash(runningHash("", nil), ids), BodyHash: bodyHash}
 	stored := cert.Hash
-	if r.opt.mutate != "no_media" {
-		if err := r.svc.Store.Read(ctx, func(rt *storage.ReadTx) error {
-			got, err := rt.Account(r.account).NoMediaEvidence(n.ID)
-			stored = runningHash(runningHash("", nil), got)
-			return err
-		}); err != nil {
-			return err
-		}
+	if err := r.svc.Store.Read(ctx, func(rt *storage.ReadTx) error {
+		got, err := rt.Account(r.account).NoMediaEvidence(n.ID)
+		stored = runningHash(runningHash("", nil), got)
+		return err
+	}); err != nil {
+		return err
 	}
 	verified := false
 	if err := r.write(ctx, "large", func(acct *storage.AccountTx, b *txBudget) error {
@@ -1345,35 +1320,4 @@ func RollbackLine(acct *storage.AccountTx, accountID string, pre storage.PreMigr
 	}
 	return fmt.Sprintf("Going back to the previous release brings back everything except changes before %s that only phones held, and later changes that build on them.",
 		time.UnixMilli(c.Time).UTC().Format("2 January 2006")), nil
-}
-
-// ---- test mutations (CompactionExtractorMutation)
-
-func mutateForm(f, r, d []byte) ([]byte, []byte, []byte) {
-	empty, _ := contract.Canonical(map[string]any{})
-	if f != nil {
-		f = empty
-	}
-	if d != nil {
-		d = empty
-	}
-	return f, r, d
-}
-
-func mutateEncoding(enc string) string {
-	// Point every dictionary key at the next one.
-	var b strings.Builder
-	for i := 0; i < len(enc); i++ {
-		b.WriteByte(enc[i])
-		if enc[i] == '#' {
-			j := i + 1
-			for j < len(enc) && enc[j] >= '0' && enc[j] <= '9' {
-				j++
-			}
-			k, _ := strconv.ParseInt(enc[i+1:j], 10, 64)
-			b.WriteString(strconv.FormatInt(k+1, 10))
-			i = j - 1
-		}
-	}
-	return b.String()
 }

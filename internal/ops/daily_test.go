@@ -249,58 +249,54 @@ func TestFirstCompactionInTheDailyJob(t *testing.T) {
 
 // MigrationStepsResumable (PROTOCOL §17.17): a stop after any step of the
 // first compaction (its check, its backup, each batch of seals) or after any
-// transaction of its run, then the next day's job, leaves the account as
-// one uninterrupted job does: equal to its uncompacted twin, its seals
-// written, compacted through F.
+// transaction of its run leaves the account equal to its uncompacted twin,
+// and the next day's job goes on. Here each day's job gets one step further
+// than the last, until one ends: the seals are written and the account is
+// compacted through F.
 func TestFirstCompactionStepsResumable(t *testing.T) {
-	household := func() (*twin, DailyJob, *atomic.Int64) {
-		tw := clockedHousehold(t, 53)
-		tw.olderHistory(16)
-		migrated(t, tw.comp)
-		var backups atomic.Int64
-		job := dailyJob(t, tw.comp, &backups)
-		job.opt.MaxRows = 30
-		return tw, job, &backups
-	}
-	stops := 0
-	{
-		_, job, _ := household()
-		job.fault = func(string) error { stops++; return nil }
-		job.opt.afterTx = func(string) error { stops++; return nil }
-		job.runOne(t)
-	}
-	if stops < 6 {
-		t.Fatalf("only %d steps to stop after", stops)
-	}
+	tw := clockedHousehold(t, 53)
+	tw.olderHistory(16)
+	migrated(t, tw.comp)
+	var backups atomic.Int64
+	job := dailyJob(t, tw.comp, &backups)
+	job.opt.MaxRows = 30
 	errStop := errors.New("stopped")
-	for at := 1; at <= stops; at++ {
-		t.Run(fmt.Sprintf("stop %d of %d", at, stops), func(t *testing.T) {
-			tw, job, backups := household()
-			n := 0
-			stop := func(string) error {
-				if n++; n == at {
-					return errStop
-				}
-				return nil
+	steps := map[string]bool{}
+	for at := 1; ; at++ {
+		if at > 200 {
+			t.Fatal("the job never finished: a resumed one makes no progress")
+		}
+		n := 0
+		stop := func(step string) error {
+			if n++; n == at {
+				steps[step] = true
+				return errStop
 			}
-			stopped := job
-			stopped.fault, stopped.opt.afterTx = stop, stop
-			if rep := stopped.runOne(t); !errors.Is(rep.Err, errStop) {
-				t.Fatalf("the stopped run: %+v", rep)
-			}
-			rep := job.runOne(t)
-			if rep.Err != nil || rep.Held != "" || !compacted(t, tw.comp) || backups.Load() == 0 {
-				t.Fatalf("the run after the stop: %+v", rep)
-			}
-			f := rep.Base.To
+			return nil
+		}
+		job.fault, job.opt.afterTx = stop, stop
+		rep := job.runOne(t)
+		if f := rep.Base.To; f.Seq > 0 {
 			tw.f = [2]int64{f.Epoch, f.Seq}
-			tw.compare("after the resumed first compaction")
-			unsealed := rawRows(t, tw.comp, `SELECT COUNT(*) FROM log_commits c WHERE account_id = ? AND seq > ?
-				AND NOT EXISTS (SELECT 1 FROM seals s WHERE s.account_id = c.account_id AND s.digest = c.digest)`, tw.comp.account, f.Seq)
-			if unsealed[0] != "0" {
-				t.Fatalf("%s commits after F have no seal", unsealed[0])
-			}
-		})
+		}
+		tw.compare(fmt.Sprintf("after a job stopped at step %d", at))
+		if errors.Is(rep.Err, errStop) {
+			continue
+		}
+		if rep.Err != nil || rep.Held != "" || !compacted(t, tw.comp) || backups.Load() == 0 {
+			t.Fatalf("the job that ended: %+v", rep)
+		}
+		break
+	}
+	for _, step := range []string{"checked", "backed up", "sealed", "log"} {
+		if !steps[step] {
+			t.Errorf("no job stopped after %q: %v", step, steps)
+		}
+	}
+	unsealed := rawRows(t, tw.comp, `SELECT COUNT(*) FROM log_commits c WHERE account_id = ? AND seq > ?
+		AND NOT EXISTS (SELECT 1 FROM seals s WHERE s.account_id = c.account_id AND s.digest = c.digest)`, tw.comp.account, tw.f[1])
+	if unsealed[0] != "0" {
+		t.Fatalf("%s commits after F have no seal", unsealed[0])
 	}
 }
 

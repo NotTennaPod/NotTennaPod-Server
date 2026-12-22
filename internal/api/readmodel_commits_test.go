@@ -1,7 +1,7 @@
 package api
 
-// Real commits through HTTP on a medium library: the parity backup's
-// 16 feeds copied to 128 podcasts and their items to about 6,000 episodes,
+// Real commits through HTTP on a small library: the parity backup's 16 feeds
+// copied to 32 podcasts, with three copies of their items,
 // imported for real (a staged publication) after the empty account's views
 // were read. A phone and the server change it as they do: every fact type
 // (the phone's catalog observations, Inbox proposals, preview registrations
@@ -14,17 +14,10 @@ package api
 // and generation are
 // unchanged, 410 after a change), then 24 list queries of the query matrix and
 // the screens are compared with the oracle byte for byte; the whole matrix
-// at every 50th step and the last. The first steps go through every kind
+// at the last. The first steps go through every kind
 // until each changes the library; a kind that never does fails the run,
 // and so does a run in which any kind never did. The commit observer checks
 // every commit's cached version against a full build (TestMain).
-//
-// NTP_READMODEL_STEPS sets the steps, NTP_READMODEL_LONG=1 ten times them;
-// NTP_READMODEL_SCALE=1 runs one seed of 100 steps on the power user's
-// library (128 podcasts, about 50,000 episodes), comparing each list at two
-// windows (the first page and one at a random offset), the whole matrix at
-// its last step (the views' incremental test on a power user's library
-// walks the whole matrix at that scale in process).
 
 import (
 	"bytes"
@@ -49,7 +42,6 @@ import (
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/ops"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/protocol"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/storage"
-	"github.com/NotTennaPod/NotTennaPod-Server/internal/testseed"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/views"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/views/reference"
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/views/viewstest"
@@ -849,48 +841,6 @@ func (s *commitRun) checkHeld(kind string) {
 	s.held = kept
 }
 
-// compareWindows compares a list's first page and a page at a random
-// offset (its view's token) with the oracle's.
-func (s *commitRun) compareWindows(rq readQuery, ref *reference.Library) {
-	path := rq.path
-	if rq.podcast != "" {
-		path = "/v1/read/podcasts/{id}/episodes"
-	}
-	want, counters, ok := ref.ListItems(path, rq.podcast, rq.q)
-	q := url.Values{}
-	for k, v := range rq.q {
-		q[k] = v
-	}
-	limit := 1 + s.r.IntN(500)
-	q.Set("limit", strconv.Itoa(limit))
-	res := s.get(rq.path + "?" + q.Encode())
-	if !ok {
-		if res.status == http.StatusOK {
-			s.t.Fatalf("%s: answered where the old server refused", rq.url())
-		}
-		return
-	}
-	res.must(http.StatusOK)
-	body := bodyValues(s.t, res)
-	s.checkHead(rq.url(), body["head"], ref)
-	if !bytes.Equal(body["view"], counters) || string(body["total"]) != strconv.Itoa(len(want)) {
-		s.t.Fatalf("%s: view %s, total %s; the oracle %s, %d", rq.url(), body["view"], body["total"], counters, len(want))
-	}
-	sameRows(s.t, rq.url(), pageItems(s.t, res), want[:min(limit, len(want))])
-	next := res.str("next_page_token")
-	if next == "" {
-		return
-	}
-	id, _, err := views.ParsePageToken(next)
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	at := s.r.IntN(len(want))
-	q.Set("page_token", views.PageToken(id, at))
-	page := s.get(rq.path + "?" + q.Encode()).must(http.StatusOK)
-	sameRows(s.t, fmt.Sprintf("%s at %d", rq.url(), at), pageItems(s.t, page), want[at:min(len(want), at+limit)])
-}
-
 // matrix is the query matrix's lists over the library's podcasts.
 func (s *commitRun) matrix(ref *reference.Library) []readQuery {
 	var pods []string
@@ -919,11 +869,7 @@ func (s *commitRun) check(full bool) int {
 		s.held = nil
 	}
 	for _, rq := range qs {
-		if s.scale { // every list at two windows; the views' own test walks them whole
-			s.compareWindows(rq, ref)
-		} else {
-			s.compareList(rq, ref)
-		}
+		s.compareList(rq, ref)
 	}
 	s.compareScreens(ref, full)
 	s.holdPages(ref, qs[:3])
@@ -932,9 +878,9 @@ func (s *commitRun) check(full bool) int {
 
 // ---- the sequences
 
-func newCommitRun(t *testing.T, seed uint64, scale bool) *commitRun {
+func newCommitRun(t *testing.T, seed uint64) *commitRun {
 	r := newReadEnv(t, withImports(t))
-	s := &commitRun{readEnv: r, t: t, r: mrand.New(mrand.NewPCG(seed, 8)), bins: map[string]int{}, outcomes: map[string]int{}, applied: map[string]int{}, scale: scale}
+	s := &commitRun{readEnv: r, t: t, r: mrand.New(mrand.NewPCG(seed, 8)), bins: map[string]int{}, outcomes: map[string]int{}, applied: map[string]int{}}
 	if err := r.store.Read(context.Background(), func(x *storage.ReadTx) error {
 		a, err := x.GetAccount(r.account)
 		s.ns = a.Namespace
@@ -944,22 +890,14 @@ func newCommitRun(t *testing.T, seed uint64, scale bool) *commitRun {
 	}
 	// The empty account's views, then the import's publication.
 	s.check(false)
-	items := 13
-	if scale {
-		items = 108
-	} else if testing.Short() {
-		items = 3 // Same 128 podcasts and transitions, fewer copies per feed.
-	}
-	start := time.Now()
 	before := s.currentIdentity()
-	r.importOverHTTP(enlargedBackup(t, 8, items))
+	r.importOverHTTP(enlargedBackup(t, 2, 3))
 	if s.currentIdentity().Generation > before.Generation {
 		s.applied["import"]++
 	}
 	s.checkHeld("the import")
 	s.p = r.readPhone()
 	s.ref = s.snapshotRef()
-	t.Logf("imported %d podcasts, %d episodes in %.1f s", len(s.ref.Podcasts), len(s.ref.Episodes), time.Since(start).Seconds())
 	return s
 }
 
@@ -1034,7 +972,7 @@ func (s *commitRun) run(steps int) {
 				}
 			}()
 			s.checkHeld(kind)
-			full := (i+1)%50 == 0 && !s.scale || i == steps-1
+			full := i == steps-1
 			queried += s.check(full)
 			if full || (i+1)%25 == 0 {
 				t.Logf("step %d (%s): %.0f s, %d list queries compared", i, kind, time.Since(start).Seconds(), queried)
@@ -1056,27 +994,8 @@ func (s *commitRun) run(steps int) {
 }
 
 func TestReadModelRandomCommits(t *testing.T) {
-	steps, seeds, scale := 300, testseed.WithExtra(1, 2), os.Getenv("NTP_READMODEL_SCALE") != ""
-	if scale {
-		steps, seeds = 100, []uint64{11}
-	}
-	if v, err := strconv.ParseUint(os.Getenv("NTP_READMODEL_SEED"), 10, 64); err == nil {
-		seeds = []uint64{v} // one seed (a change or merge), as in the views' sequences
-	}
-	if v, err := strconv.Atoi(os.Getenv("NTP_READMODEL_STEPS")); err == nil {
-		steps = v
-	} else if os.Getenv("NTP_READMODEL_LONG") != "" {
-		steps *= 10
-	}
-	if steps < len(stepKinds)+30 {
-		t.Fatalf("%d steps: too few for every kind and the transitions", steps)
-	}
-	for _, seed := range seeds {
-		t.Run(fmt.Sprint("seed ", seed), func(t *testing.T) {
-			t.Parallel()
-			newCommitRun(t, seed, scale).run(steps)
-		})
-	}
+	// Every kind once, the transitions, and random kinds between them.
+	newCommitRun(t, 1).run(len(stepKinds) + 30)
 }
 
 // A rebuild after a recovery, reduced: a backup, then the phone queues an

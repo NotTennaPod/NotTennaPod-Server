@@ -173,8 +173,7 @@ func TestRecoveryUploadBusyWhileRunning(t *testing.T) {
 	}
 }
 
-// The existing dependency and frame sequence (TestFrameRequestsAndDependencies),
-// in place and staged, on a server where every job outlasts its request and
+// Parts, dependencies and frames, in place and staged, on a server where every job outlasts its request and
 // the client comes back only after it ended: what joins nothing (parts, a
 // part waiting for its parent) is answered within the request, never by a
 // job; what joins is answered known by the late repeat. The identical
@@ -565,59 +564,6 @@ func TestRecoveryJobSecretsSealed(t *testing.T) {
 	if n := r.jobRows(); n != 0 {
 		t.Fatalf("%d job rows after publication", n)
 	}
-}
-
-// The power user's library (NTP_SCALE=1; minutes to hours): the parity
-// backup enlarged to 80 podcasts and 26,390 episodes (the owner's library
-// has 70 and 26,271). A recovery upload joining one lost entry derives the
-// whole account in a staged copy, which outlasts the request: the phone is
-// answered server_busy with retry_after until the job published, and the
-// identical repeat then answers known, at once (it joins nothing, so it
-// derives nothing). Run with -timeout 3h.
-func TestRecoveryJobScale(t *testing.T) {
-	if os.Getenv("NTP_SCALE") == "" {
-		t.Skip("the power user's library: set NTP_SCALE=1")
-	}
-	r := newReadEnv(t, withImports(t))
-	r.importOverHTTP(enlargedBackup(t, 5, 91))
-	if err := r.store.Write(context.Background(), func(tx *storage.WriteTx) error { return tx.EvidenceTransition(1) }); err != nil {
-		t.Fatal(err)
-	}
-	rec := &recoveryEnv{r.env, r.readPhone(), r.account, newID()}
-	rec.open()
-	f, rc := rec.fact(1)
-	entry := map[string]any{"fact": f, "receipt": rc}
-	start := time.Now()
-	busy := 0
-	var res *response
-	for {
-		res = rec.upload(entry)
-		if res.status != http.StatusServiceUnavailable {
-			break
-		}
-		res.expect(http.StatusServiceUnavailable, "server_busy")
-		if a := res.retryAfter(); a < 10 || a > 30 {
-			t.Fatalf("retry_after %d", a)
-		}
-		busy++
-		<-rec.svc().RecoveryJobDoneForTest(rec.account) // minutes at this size; bounded by -timeout
-	}
-	st := uploadStatus(t, res)
-	t.Logf("%d busy answers, then %s, in %.0f s", busy, st, time.Since(start).Seconds())
-	if busy > 0 && st != "known" || busy == 0 && st != "joined" {
-		t.Fatalf("after %d busy answers: %s", busy, st)
-	}
-	if n := rec.jobRows(); n != 0 {
-		t.Fatalf("%d job rows", n)
-	}
-	// A repeat that joins nothing is answered within its request, without
-	// deriving the account.
-	start = time.Now()
-	res = rec.upload(entry)
-	if st := uploadStatus(t, res); st != "known" {
-		t.Fatalf("the no-change repeat: %s", st)
-	}
-	t.Logf("a no-change repeat answered in %.2f s", time.Since(start).Seconds())
 }
 
 // A frame on a server where every job outlasts its request and the client

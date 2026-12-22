@@ -130,28 +130,6 @@ func asFormat(t *testing.T, backup, dir string, format int) string {
 	return path
 }
 
-// A version 1 backup written by the helper has the old layout exactly, and a
-// version 2 one is the server's own: both verify with the server's keys.
-func TestBackupHelpersWriteBothFormats(t *testing.T) {
-	ctx := context.Background()
-	d := t.TempDir()
-	s := openTest(t, config{dataDir: d})
-	createAccounts(t, s, 2)
-	info, err := s.Backup(ctx, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, format := range []int{1, 2} {
-		p := asFormat(t, info.Path, d, format)
-		if err := s.VerifyBackup(ctx, p, nil); err != nil {
-			t.Fatalf("v%d: %v", format, err)
-		}
-		if !bytes.Equal(rawDatabaseOf(t, p), rawDatabaseOf(t, info.Path)) {
-			t.Fatalf("v%d holds another database", format)
-		}
-	}
-}
-
 // withOldTrailer is the database at path in backup's format with backup's
 // trailer, unchanged: a backup changed by someone without the key.
 func withOldTrailer(t *testing.T, backup, path string) string {

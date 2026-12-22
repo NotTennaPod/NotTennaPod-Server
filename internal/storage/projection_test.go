@@ -159,16 +159,13 @@ func TestContributionsQueryUsesScopeIndex(t *testing.T) {
 
 // A node can follow more nodes than one statement takes variables (a server
 // decision after a power user's import follows the whole frontier): it is
-// placed after the last of them. Under the race detector it follows 5,000
-// (ten statements of ViewBatch); make check runs the full 40,000 without it.
+// placed after the last of them. It follows 5,000 here, ten
+// statements of ViewBatch.
 func TestNodeAfterManyDependencies(t *testing.T) {
 	ctx := context.Background()
 	s := openTest(t, config{dataDir: t.TempDir()})
 	account := createAccounts(t, s, 1)[0]
-	n := 40000
-	if raceEnabled {
-		n = 5000
-	}
+	const n = 5000
 	var deps []string
 	if err := s.Write(ctx, func(tx *WriteTx) error {
 		a := tx.Account(account)

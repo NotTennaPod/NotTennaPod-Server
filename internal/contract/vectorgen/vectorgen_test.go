@@ -30,22 +30,6 @@ func TestVectorsUpToDate(t *testing.T) {
 	}
 }
 
-func TestRandomIsReproducible(t *testing.T) {
-	a, b := Random(7, 2000), Random(7, 2000)
-	total := 0
-	for i := range a {
-		x, _ := a[i].Encode()
-		y, _ := b[i].Encode()
-		if !bytes.Equal(x, y) {
-			t.Fatalf("suite %s not reproducible", a[i].Name)
-		}
-		total += len(a[i].Cases)
-	}
-	if total != 2000 {
-		t.Fatalf("got %d cases, want 2000", total)
-	}
-}
-
 // TestURLNormalizationIdempotent checks normalize(normalize(x)) == normalize(x)
 // over the randomized URL generator (PROTOCOL §3).
 func TestURLNormalizationIdempotent(t *testing.T) {

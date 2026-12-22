@@ -186,10 +186,7 @@ func TestMalformedSecretReferenceRejected(t *testing.T) {
 // must not walk the account's whole rank index (it took over a minute for
 // 5,000 scopes when it did).
 func TestUnsubscribeManyEpisodeScopes(t *testing.T) {
-	if testing.Short() || raceEnabled {
-		t.Skip("load test (make check runs it without the race detector)")
-	}
-	const n = 5000
+	const n = 2000
 	e := newEnv(t)
 	d := e.device("A")
 	e.derivedWithoutArchive()
@@ -227,7 +224,7 @@ func TestUnsubscribeManyEpisodeScopes(t *testing.T) {
 	if outcome(r[0]) != "applied" {
 		t.Fatal(r)
 	}
-	if elapsed := time.Since(start); elapsed > 20*time.Second {
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
 		t.Fatalf("unsubscribing %d episode scopes took %s", n, elapsed)
 	}
 }

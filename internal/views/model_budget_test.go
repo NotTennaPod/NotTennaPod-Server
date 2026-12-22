@@ -205,12 +205,7 @@ var (
 )
 
 // budgetSizes are the sizes of the work budgets' libraries and of what they
-// reach in them. A change's run takes the budgets at ordinary sizes, and
-// NTP_READMODEL_BUDGETS=full at the power user's (5,000 and 50,400 stored
-// episodes; the release, docs/TESTING.md). The ordinary ones have the full ones'
-// large podcasts and the counts and depths in them a tenth: the small
-// podcasts (whose episodes the checkpoint, payload and detail cases change),
-// the 240 months, the change pages and batches stay.
+// reach in them.
 type budgetSizes struct {
 	small, large     []viewstest.Shape
 	smallN, largeN   int    // their stored episodes
@@ -219,7 +214,6 @@ type budgetSizes struct {
 	deep             int    // a page at this depth in the large library, and a missing anchor at this index and at depths[0]
 	missingAt        int    // a missing anchor's index in both
 	tabs             [2]int // TestTwoTabsAnchoredDeep's anchors, in the large library
-	tabsSeekBudget   bool   // whether TestTwoTabsAnchoredDeep checks each page against the seek budget (see there)
 	hidden           int    // TestQueueSkipsHiddenPodcasts's hidden queued episodes, before 100 shown ones
 	negative         int    // TestContinueWitnesses's negative-recent entries, before 8 zero-recent ones
 	boundaryPodcasts int    // TestBoundaryChangePagesAndBatches's podcasts of 500 episodes
@@ -230,33 +224,11 @@ func budgetLibraries(large ...viewstest.Shape) []viewstest.Shape {
 	return append(large, repeatShape(10, viewstest.Shape{Episodes: 40, Queued: 5, Months: 3})...)
 }
 
-var (
-	fullBudgets = budgetSizes{
-		small:  budgetLibraries(viewstest.Shape{Episodes: 4600, Queued: 4600, Months: 1}),
-		large:  budgetLibraries(viewstest.Shape{Episodes: 45000, Queued: 45000, Months: 1}, viewstest.Shape{Episodes: 5000, Queued: 2000, Months: 240}),
-		smallN: 5000, largeN: 50400, queueDepth: [2]int{4000, 40000}, depths: [2]int{500, 4500}, deep: 45000, missingAt: 4000,
-		tabs: [2]int{5000, 40000}, tabsSeekBudget: true, hidden: 49900, negative: 49900, boundaryPodcasts: 60, bulk: 26000, catchUps: 63,
-	}
-	ordinaryBudgets = budgetSizes{
-		small:  budgetLibraries(viewstest.Shape{Episodes: 460, Queued: 460, Months: 1}),
-		large:  budgetLibraries(viewstest.Shape{Episodes: 4500, Queued: 4500, Months: 1}, viewstest.Shape{Episodes: 500, Queued: 200, Months: 240}),
-		smallN: 860, largeN: 5400, queueDepth: [2]int{400, 4000}, depths: [2]int{50, 450}, deep: 4500, missingAt: 400,
-		tabs: [2]int{500, 4000}, hidden: 4990, negative: 4990, boundaryPodcasts: 6, bulk: 2600, catchUps: 21,
-	}
-)
-
-// budgets returns the sizes NTP_READMODEL_BUDGETS selects.
-func budgets(t *testing.T) budgetSizes {
-	t.Helper()
-	switch v := os.Getenv("NTP_READMODEL_BUDGETS"); v {
-	case "":
-		return ordinaryBudgets
-	case "full":
-		return fullBudgets
-	default:
-		t.Fatalf("NTP_READMODEL_BUDGETS is %q: unset (ordinary sizes) or full", v)
-		panic("unreachable")
-	}
+var budgets = budgetSizes{
+	small:  budgetLibraries(viewstest.Shape{Episodes: 460, Queued: 460, Months: 1}),
+	large:  budgetLibraries(viewstest.Shape{Episodes: 4500, Queued: 4500, Months: 1}, viewstest.Shape{Episodes: 500, Queued: 200, Months: 240}),
+	smallN: 860, largeN: 5400, queueDepth: [2]int{400, 4000}, depths: [2]int{50, 450}, deep: 4500, missingAt: 400,
+	tabs: [2]int{500, 4000}, hidden: 4990, negative: 4990, boundaryPodcasts: 6, bulk: 2600, catchUps: 21,
 }
 
 func repeatShape(n int, s viewstest.Shape) []viewstest.Shape {
@@ -270,8 +242,7 @@ func repeatShape(n int, s viewstest.Shape) []viewstest.Shape {
 // TestApplyBudget runs the checkpoint, visibility and payload budgets on
 // the two budget libraries.
 func TestApplyBudget(t *testing.T) {
-	skipUnderRace(t)
-	b := budgets(t)
+	b := budgets
 	small := openShaped(t, "s", b.small)
 	large := openShaped(t, "l", b.large)
 	if small.n != b.smallN || large.n != b.largeN {

@@ -175,7 +175,13 @@ func TestHistoryChecksOnACompactedAccount(t *testing.T) {
 	for k, v := range stamp {
 		forged[k] = v
 	}
-	forged["mac"] = "00" + stamp["mac"].(string)[2:]
+	mac := []byte(stamp["mac"].(string))
+	if mac[0] == '0' {
+		mac[0] = '1'
+	} else {
+		mac[0] = '0'
+	}
+	forged["mac"] = string(mac)
 	if _, err := d.pull(at, forged, false); err != nil {
 		t.Errorf("a stamp that fails verification was not counted as absent: %v", err)
 	}

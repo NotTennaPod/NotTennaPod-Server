@@ -26,18 +26,19 @@ These are of the utmost importance, in every change:
 
 ## How to build and test
 
-Use Go 1.26 or later and Python 3. See [TESTING](docs/TESTING.md) for the selections and shared-machine runner.
+Use Go 1.26 or later, Python 3, and ffmpeg 6 or later. See [TESTING](docs/TESTING.md) for what each runs.
 
 ```sh
-make change                  # compare the working tree with HEAD
-make change SINCE=<base>     # include commits since the base, plus local changes
-make core                    # independent contract and fixed data-safety checks
-make release SINCE=<ref>     # checks affected since the last shipped release
+make change                  # the working tree against HEAD: everything that can see the change
+make change SINCE=<base>     # include the commits since a base
+make release JOBS=4          # everything
 ```
 
-See a new regression fail before the fix. Run the change check on the tree to be merged. It builds, checks formatting and vets, then checks the touched packages and races their concurrent tests at [change sizes](docs/TESTING.md#what-a-change-runs). Data and shared rules add the core. Sync and read-model changes add short histories. Docker inputs run `make docker`. At merge repeat only overlapping or conflicted areas. Release follows Go imports through the clients of each changed package, including test binaries, and runs the deeper checks. Check the consuming web and iOS suites when APIs, pins or vectors change.
+**The two limits are hard: a change is checked in at most 5 minutes, and a release in at most 12 with four jobs.** `scripts/check.py` holds them, stops a run that passes its limit and names the slowest tests. There is no larger or slower check, on request or on a schedule. Never raise a limit, hide a test in another command, or skip one without saying so. When a run comes near its limit, make the slowest tests faster, merge them, run them beside others, or delete what matters least; never drop coverage a person's data needs.
 
-After a late failure fix its cause, replay the failed test with the printed `make rerun` command and run the fix's change check. A pass alone does not explain a failure under load. Run `medium`, `full`, `long` and whole-package race sweeps only on request, never on a schedule.
+**A test earns its place** only if it guards something a person would notice (their library, what a client shows, the protocol, Android's formats), nothing else catches the same break, it is at the fastest level that can catch it, and it is worth its seconds. A test has one size and one seed: no `-short`, no scale switch, no sweep.
+
+See a new regression fail before the fix. Run the change check on the tree to be merged, and repeat it only after a conflict or overlapping edits. After a failure fix its cause, repeat the failed test with the printed command, then run the change check. A pass alone does not explain a failure under load. Files of the Docker image are checked by `make docker`. Check the web and iOS suites that [consume](docs/TESTING.md#clients-of-a-change) a changed API, pin or vector.
 
 A test checks behaviour that matters (data, accounts, the protocol and its vectors, Android's formats and meaning, what the clients show, performance a household notices), never comments, formatting, source bytes, private names, internal call order or log text. When a test fails because it checks the wrong thing, narrow it to its real obligation or remove it; never change the product to satisfy it.
 

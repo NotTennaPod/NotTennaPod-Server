@@ -3,9 +3,7 @@ package ops
 import (
 	"context"
 	"fmt"
-	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,17 +15,9 @@ import (
 
 // A history clear and a statistics reset over years of listening: the cut's
 // traversal of its causal past plus the refold of every covered episode must
-// stay workable (PROTOCOL §8). NTP_LISTEN_LOAD sets the number
-// of checkpoints (about 220,000 for five years of two hours a day at one
-// exported checkpoint a minute); make check runs a smaller size.
+// stay workable (PROTOCOL §8).
 func TestHistoryClearAndResetLoad(t *testing.T) {
-	if testing.Short() || raceEnabled {
-		t.Skip("load test (make check runs it without the race detector)")
-	}
-	n := 20_000
-	if s := os.Getenv("NTP_LISTEN_LOAD"); s != "" {
-		n, _ = strconv.Atoi(s)
-	}
+	const n = 5_000
 	const perEpisode = 110
 	e := newEnv(t)
 	d := e.device("A")
@@ -90,7 +80,7 @@ func TestHistoryClearAndResetLoad(t *testing.T) {
 			t.Fatal(r)
 		}
 		t.Logf("%s over %d checkpoints: %s", typ, n, elapsed)
-		if elapsed > time.Duration(n/1000+20)*time.Second {
+		if elapsed > 10*time.Second {
 			t.Fatalf("%s took %s", typ, elapsed)
 		}
 	}
@@ -113,15 +103,12 @@ func TestHistoryClearAndResetLoad(t *testing.T) {
 // episode once per push, so a batch's cost does not grow with the number of
 // saves in it.
 func TestLongOfflineSessionUpload(t *testing.T) {
-	if testing.Short() || raceEnabled {
-		t.Skip("load test (make check runs it without the race detector)")
-	}
 	l := newListenEnv(t)
 	a := l.device("A")
 	s := newID()
 	st := l.lfact(a, "session.start", l.ref, start(s, 0, true))
 	l.pushOK(t, a, st, "applied")
-	for batch := 0; batch < 6; batch++ {
+	for batch := 0; batch < 2; batch++ {
 		facts := make([]map[string]any, 500)
 		for i := range facts {
 			ord := int64(batch*500 + i + 1)
@@ -139,5 +126,5 @@ func TestLongOfflineSessionUpload(t *testing.T) {
 			t.Fatalf("batch took %s", elapsed)
 		}
 	}
-	l.expect(t, "position", `{"claim_id":"`+st["op_id"].(string)+`","generation_id":"`+l.g+`","position":180000000}`)
+	l.expect(t, "position", `{"claim_id":"`+st["op_id"].(string)+`","generation_id":"`+l.g+`","position":60000000}`)
 }

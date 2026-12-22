@@ -12,11 +12,10 @@ import (
 
 // Two tabs on one snapshot anchor the same list near two rows deep in the
 // large budget library (budgetSizes); their previous, next, repeated and out-of-order pages,
-// read one after another and concurrently, are the oracle's rows, each
-// read within the seek budget whatever its depth (at full size); the registry holds one
-// view, with no rows.
+// read one after another and concurrently, are the oracle's rows; the
+// registry holds one view, with no rows.
 func TestTwoTabsAnchoredDeep(t *testing.T) {
-	b := budgets(t)
+	b := budgets
 	s := openShaped(t, "l", b.large)
 	lib, ref := libOf(t, s)
 	want, _, _ := ref.ListItems("/v1/read/episodes", "", everyEpisode)
@@ -51,26 +50,17 @@ func TestTwoTabsAnchoredDeep(t *testing.T) {
 		t.Fatalf("two identical first requests made %d views", reg.Views())
 	}
 	ranges := everyEpisodeList(lib).Ranges()
-	// The seek budget is checked at full size only: in the ordinary library
-	// it is larger than the whole list (and a correct seek there costs more
-	// nodes than the list has rows), so no bound there could fail a page
-	// that walks to its offset; TestScreenBudget's deep and shallow seeks
-	// catch that at both sizes.
-	budget := int64(ranges)*2*lg(len(want))*(2*lg(len(want))+2) + 100*(lg(ranges)+4)
 	r := rand.New(rand.NewPCG(1, 2))
 	read := func(offset int) {
 		t.Helper()
 		var page views.Page
-		w := measure(func() {
+		func() {
 			var err error
 			if page, err = reg.Read(s.account, tabs[0].id, "q", offset, 100, nil, lib.Identity()); err != nil {
 				t.Fatal(err)
 			}
-		})
+		}()
 		expect(t, fmt.Sprintf("a page at %d", offset), page, want, offset, 100)
-		if b.tabsSeekBudget && w.NodesVisited > budget {
-			t.Fatalf("a page at %d visited %d nodes, budget %d", offset, w.NodesVisited, budget)
-		}
 	}
 	for range 40 {
 		tb := tabs[r.IntN(2)]

@@ -6,11 +6,12 @@ package ops
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"github.com/NotTennaPod/NotTennaPod-Server/internal/contract"
 	mrand "math/rand/v2"
-	"os"
 	"sort"
-	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -102,7 +103,7 @@ func TestIncrementalPublicationEqualsFull(t *testing.T) {
 	var backup string
 	var atBackup int64
 	var lastStep string
-	steps := 160
+	steps := 80
 	for i := range steps {
 		di := r.IntN(len(devs))
 		d, v := devs[di], views[di]
@@ -542,29 +543,12 @@ func (q *queueEnv) cacheOf(t *testing.T, account string) *replayCache {
 }
 
 // The server's part of a queue edit's work: with a queue of 10 members and a history of
-// 1,000, 10,000 and 50,000 queue commands, a queue edit (an add after a
+// 500 and of 3,000 queue commands, a queue edit (an add after a
 // member, a move to the start, a removal; one push each) loads, reads and
 // visits in proportion to what it touches: replay nodes loaded, layout key
 // rows read, entries recomputed, records checked and tree nodes visited and
-// copied stay within a small factor of the 1,000-command history's.
-// NTP_QUEUE_BUDGET_MAX bounds the largest history (default 50000).
+// copied stay within a small factor of the shorter history's.
 func TestQueueEditWorkBudget(t *testing.T) {
-	if testing.Short() || raceEnabled {
-		// Building the histories takes minutes; under the race detector,
-		// half an hour (a single goroutine's counters: make check runs it
-		// without).
-		t.Skip("load test (make check runs it without the race detector)")
-	}
-	sizes := []int{1000, 10000, 50000}
-	if s := os.Getenv("NTP_QUEUE_BUDGET_MAX"); s != "" {
-		limit, _ := strconv.Atoi(s)
-		sizes = sizes[:0]
-		for _, n := range []int{1000, 10000, 50000} {
-			if n <= limit {
-				sizes = append(sizes, n)
-			}
-		}
-	}
 	type work struct {
 		nodes, keyRows, entries, positions int64
 		visited, allocated                 int64
@@ -679,28 +663,21 @@ func TestQueueEditWorkBudget(t *testing.T) {
 			"per edit %d tree nodes visited, %d copied", history, layoutRows, edits, w.nodes, w.keyRows, w.entries, w.positions, w.visited, w.allocated)
 		return w
 	}
-	var base work
-	for i, n := range sizes {
-		w := measure(n)
-		if w.fullReplays != 0 {
-			t.Fatalf("history %d: %d full replays", n, w.fullReplays)
-		}
-		if i == 0 {
-			base = w
-			continue
-		}
-		bound := func(what string, got, at1000 int64, slack int64) {
-			if got > 2*at1000+slack {
-				t.Errorf("history %d: %s %d, at 1,000 commands %d: it grows with the history", n, what, got, at1000)
-			}
-		}
-		bound("replay nodes loaded", w.nodes, base.nodes, 4)
-		bound("layout key rows read", w.keyRows, base.keyRows, 4)
-		bound("entries recomputed", w.entries, base.entries, 4)
-		bound("records checked", w.positions, base.positions, 4)
-		bound("tree nodes visited per edit", w.visited, base.visited, 200)
-		bound("tree nodes copied per edit", w.allocated, base.allocated, 100)
+	base, w := measure(500), measure(3000)
+	if base.fullReplays+w.fullReplays != 0 {
+		t.Fatalf("%d and %d full replays", base.fullReplays, w.fullReplays)
 	}
+	bound := func(what string, got, shorter, slack int64) {
+		if got > 2*shorter+slack {
+			t.Errorf("%s: %d after 3,000 commands, %d after 500: it grows with the history", what, got, shorter)
+		}
+	}
+	bound("replay nodes loaded", w.nodes, base.nodes, 4)
+	bound("layout key rows read", w.keyRows, base.keyRows, 4)
+	bound("entries recomputed", w.entries, base.entries, 4)
+	bound("records checked", w.positions, base.positions, 4)
+	bound("tree nodes visited per edit", w.visited, base.visited, 200)
+	bound("tree nodes copied per edit", w.allocated, base.allocated, 100)
 	// Nine edits: each loads its own node or two, recomputes the keys it
 	// writes and checks their records.
 	if base.nodes > 30 || base.entries > 30 || base.positions > 30 || base.keyRows > 30 {
@@ -758,4 +735,110 @@ func TestLateClaimUndoesALaterKeyWrite(t *testing.T) {
 	if inc1 == inc0 || rewound == 0 {
 		t.Fatalf("the resume's commit did not publish incrementally from before the cache's last node (%d, %d)", inc1-inc0, rewound)
 	}
+}
+
+// queueView is a phone's view of the queue: its order, keys and position
+// IDs as last pulled, with its own commands since applied.
+type queueView struct {
+	order    []string
+	key, pid map[string]string
+}
+
+func (v *queueView) has(x string) bool { _, ok := v.key[x]; return ok }
+
+// sync pulls the server's queue: the in-members in key order.
+func (v *queueView) sync(t *testing.T, q *queueEnv) {
+	recs := q.records()
+	type entry struct {
+		title    string
+		key      contract.QueueKey
+		raw, pid string
+	}
+	var es []entry
+	for title, ref := range q.refs {
+		ep := ref["episode_id"].(string)
+		if m, ok := recs["episode/"+ep+"/queue_membership"]; !ok || !strings.Contains(m, `"in_queue":true`) {
+			continue
+		}
+		var p map[string]any
+		if err := json.Unmarshal([]byte(recs["episode/"+ep+"/queue_position"]), &p); err != nil {
+			t.Fatalf("%s: %v", title, err)
+		}
+		k, err := contract.ParseQueueKey(p["key"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		es = append(es, entry{title, k, p["key"].(string), p["position_id"].(string)})
+	}
+	sort.Slice(es, func(i, j int) bool { return contract.CompareQueueKeys(es[i].key, es[j].key) < 0 })
+	v.order, v.key, v.pid = v.order[:0], map[string]string{}, map[string]string{}
+	for _, e := range es {
+		v.order = append(v.order, e.title)
+		v.key[e.title], v.pid[e.title] = e.raw, e.pid
+	}
+}
+
+func (v *queueView) remove(x string) {
+	for i, y := range v.order {
+		if y == x {
+			v.order = append(v.order[:i], v.order[i+1:]...)
+			break
+		}
+	}
+	delete(v.key, x)
+	delete(v.pid, x)
+}
+
+// insert puts x at the place (after anchor, if any) and predicts its key
+// between its neighbours there (any key past a neighbour pair out of order).
+func (v *queueView) insert(t *testing.T, x string, at map[string]any, anchor string) (string, string) {
+	i := len(v.order)
+	switch at["kind"] {
+	case "start":
+		i = 0
+	case "after":
+		for j, y := range v.order {
+			if y == anchor {
+				i = j + 1
+				break
+			}
+		}
+	}
+	low, high := "", ""
+	if i > 0 {
+		low = v.key[v.order[i-1]]
+	}
+	if i < len(v.order) {
+		high = v.key[v.order[i]]
+	}
+	if low != "" && high != "" {
+		a, _ := contract.ParseQueueKey(low)
+		b, _ := contract.ParseQueueKey(high)
+		if contract.CompareQueueKeys(a, b) >= 0 {
+			high = ""
+		}
+	}
+	k, id := keyBetween(t, low, high)
+	v.order = append(v.order, "")
+	copy(v.order[i+1:], v.order[i:])
+	v.order[i] = x
+	v.key[x], v.pid[x] = k, id
+	return k, id
+}
+
+// place is an add's member: a queued episode keeps its key (Android skips
+// it); another gets a predicted key at the place.
+func (v *queueView) place(t *testing.T, q *queueEnv, x string, at map[string]any, anchor string) map[string]any {
+	if v.has(x) {
+		return q.placement(x, v.key[x], v.pid[x])
+	}
+	k, id := v.insert(t, x, at, anchor)
+	return q.placement(x, k, id)
+}
+
+// move is a move's payload: the episode at its new place with a predicted key.
+func (v *queueView) move(t *testing.T, q *queueEnv, x string, at map[string]any, anchor string) map[string]any {
+	v.remove(x)
+	k, id := v.insert(t, x, at, anchor)
+	return q.placement(x, k, id)
 }

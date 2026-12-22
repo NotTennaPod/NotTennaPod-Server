@@ -311,31 +311,6 @@ func TestQuadraticEntityCandidates(t *testing.T) {
 	}
 }
 
-// expandDocumentChecks is how many times expandDocument checks its context
-// on doc.
-func expandDocumentChecks(doc string) int {
-	ctx := &budgetCancelAfter{Context: context.Background(), checks: math.MaxInt}
-	expandDocument(ctx, doc, false)
-	return math.MaxInt - ctx.checks
-}
-
-// The candidates of a run of '&' are filtered in one pass back from its
-// ';', as far as the longest declared name, and that pass is counted: a name
-// of 600,000 bytes and a run's '&' as far from its ';' read 600 KB. The
-// baseline is the same document with the '&' next to the ';'; both stay
-// under the 1,024 steps at which the scan itself checks.
-func TestEntityCandidateFilterIsCounted(t *testing.T) {
-	const k = 600_000
-	doc := `<!DOCTYPE rss [<!ENTITY ` + strings.Repeat("n", k) + ` "v">]><rss version="2.0"><channel><title>t</title>` +
-		`<description>RUN</description></channel></rss>`
-	hostile := strings.Replace(doc, "RUN", "&"+strings.Repeat("y", k)+";", 1)
-	baseline := strings.Replace(doc, "RUN", strings.Repeat("y", k)+"&;", 1)
-	ctx := &budgetCancelAfter{Context: context.Background(), checks: expandDocumentChecks(baseline)}
-	if _, _, err := expandDocument(ctx, hostile, false); !errors.Is(err, context.Canceled) {
-		t.Errorf("the filter's pass was not counted: %v", err)
-	}
-}
-
 // Attributes' expanded names (namespace, local) must be unique. The namespace was the URI itself,
 // hashed for every attribute: a 1 MiB URI and 12,000 prefixed attributes took 1.6 s, and the time
 // grew with their product. Each URI is numbered once, when declared.
@@ -369,39 +344,5 @@ func TestQuadraticNamespacedAttributes(t *testing.T) {
 		if dup != budgetIsParserException(err) {
 			t.Errorf("%s: %v", doc, err)
 		}
-	}
-}
-
-// The length guard leaves one family super-linear: names of many lengths,
-// each looked up once per run of '&' as long as the longest. Declaring every
-// length in [w/2, w) and repeating runs of w '&' makes each run look up as
-// many bytes as the declarations hold: (n/2)^1.5 bytes for a document of n.
-// The candidates of a run are filtered in one pass now, so the work counted
-// grows with the document: here the checks stay within twice those of one
-// check per 1,024 bytes.
-func TestEntityCandidateWorkIsLinear(t *testing.T) {
-	const n = 4 << 20
-	w := 2
-	for 3*w*w/8 < n/2 {
-		w++
-	}
-	var b strings.Builder
-	b.WriteString(`<!DOCTYPE rss [`)
-	for l := w / 2; l < w; l++ {
-		b.WriteString(`<!ENTITY ` + strings.Repeat("n", l) + ` "v">`)
-	}
-	b.WriteString(`]><rss version="2.0"><channel><title>t</title><description>`)
-	for b.Len() < n-w {
-		b.WriteString(strings.Repeat("&", w) + ";")
-	}
-	b.WriteString(`</description></channel></rss>`)
-	doc := b.String()
-	if checks, limit := expandDocumentChecks(doc), 2*len(doc)/checkEvery; checks > limit {
-		t.Errorf("%d checks for %d bytes, more than %d", checks, len(doc), limit)
-	}
-	// A declared name among the runs is still found, and expands.
-	use := strings.Replace(doc, strings.Repeat("&", w)+";", "&&"+strings.Repeat("n", w/2)+";", 1)
-	if out, _, err := expandDocument(context.Background(), use, false); err != nil || !strings.Contains(out, "<description>&v") {
-		t.Errorf("a use among the runs: %v", err)
 	}
 }

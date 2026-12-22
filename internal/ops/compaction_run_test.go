@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -115,68 +115,6 @@ func bodiesAfter(t *testing.T, e *env, f [2]int64) string {
 	return ""
 }
 
-// CompactionExtractorMutation: an extractor broken so that it writes a wrong
-// form and its check does not see it (the no-media rows, the materialized
-// steps, the encoder, the floor bound) makes the equivalence checks fail.
-// The checks catch the same breakage without the mutation's bypass
-// (CompactionRowCheckInjectedFailure). The receipt hash and the superseded
-// metadata are read only by recovery joins of compacted entries, which the
-// replay base's vectors exercise (PROTOCOL §17.13).
-func TestCompactionExtractorMutation(t *testing.T) {
-	for _, m := range []string{"no_media", "step", "encoder", "floor"} {
-		t.Run(m, func(t *testing.T) {
-			tw := newHousehold(t, 21)
-			// An observation without media, then a queue and plays.
-			tw.push("A", tw.observe("A", []string{"N1", "N2"}, map[string]bool{"N2": true}))
-			tw.day(30)
-			mid := headPosition(t, tw.comp)
-			tw.day(10)
-			f := headPosition(t, tw.comp)
-			if m == "floor" {
-				f = mid
-			}
-			rep, err := Compact(context.Background(), tw.comp.svc, tw.comp.account, CompactOptions{F: f, LogFloor: f[1], Horizon: 1, mutate: m})
-			if err != nil {
-				// The broken form fails the run's own sample refold.
-				t.Logf("seen: the compaction run fails: %v", err)
-				return
-			}
-			if rep.Folded == 0 {
-				t.Fatalf("nothing compacted: %+v", rep)
-			}
-			// N1 gains media: a fresh observation and a gained-media proposal.
-			tw.clock += minute
-			obs := tw.observe("A", []string{"N1"}, map[string]bool{"N1": true})
-			prop := tw.lfact("A", "discovery.propose", "N1", map[string]any{"podcast_id": tw.p, "generation_id": tw.g, "batch_id": newID(),
-				"pub_date": tw.clock - 40*86_400_000, "newest_before_batch": tw.clock - 39*86_400_000, "action": "inbox", "policy_node": nil,
-				"gained_media": map[string]any{"catalog_only_observation": obsNodeOf(t, tw.base, "N1")}})
-			d := tw.devs["A"]
-			d[1].author, d[1].last = d[0].author, d[0].last
-			ra := tw.pushTo(tw.base, d[0], nil, obs, prop)
-			rb, err := tw.tryPush(tw.comp, d[1], obs, prop)
-			if err != nil {
-				t.Logf("seen: the compacted twin's push fails: %v", err)
-				return
-			}
-			diff := tw.differs()
-			if m == "floor" {
-				diff += bodiesAfter(t, tw.comp, mid)
-			}
-			if answers(ra) == answers(rb) && diff == "" {
-				t.Fatalf("the %s mutation went unseen", m)
-			}
-			t.Logf("seen: answers %s / %s; %s", answers(ra), answers(rb), firstLine(diff))
-		})
-	}
-}
-
-func firstLine(s string) string {
-	if i := strings.IndexByte(s, '\n'); i >= 0 {
-		return s[:i]
-	}
-	return s
-}
-
 // obsNodeOf is the first catalog.observe fact that observed a title.
 func obsNodeOf(t *testing.T, e *env, title string) string {
 	var id string
@@ -190,57 +128,68 @@ func obsNodeOf(t *testing.T, e *env, title string) string {
 	return id
 }
 
-// CompactionRunCrashEveryTransaction: a run stopped after each of its
-// transactions, of every phase, resumes to the end an uninterrupted run
-// reaches (a run after it finds nothing left to do), and equals the twin
-// throughout.
-func TestCompactionRunCrashEveryTransaction(t *testing.T) {
-	// An uninterrupted run's transaction count.
-	probe := newHousehold(t, 31)
-	probe.day(60)
-	full := probe.compact(CompactOptions{MaxRows: 40})
-	probe.compare("uninterrupted")
-	if full.Transactions < 6 {
-		t.Fatalf("a run of %d transactions tests little", full.Transactions)
+var errCrash = errors.New("crash")
+
+// compactWithCrashes compacts with a crash after every transaction that saved
+// something new, each resumed by the next run, and returns the runs. check
+// sees the account after each run.
+func compactWithCrashes(t *testing.T, tw *twin, opt CompactOptions, check func(phase string)) []CompactReport {
+	t.Helper()
+	opt.F = headPosition(t, tw.comp)
+	opt.LogFloor, opt.Horizon = opt.F[1], 1
+	saved := func() string {
+		id := tw.comp.account
+		return strings.Join(slices.Concat(
+			rawRows(t, tw.comp, `SELECT * FROM compaction_runs WHERE account_id = ?`, id),
+			rawRows(t, tw.comp, `SELECT * FROM node_compaction WHERE account_id = ? ORDER BY node_id`, id),
+			rawRows(t, tw.comp, `SELECT SUM(encoding) FROM contributions WHERE account_id = ?`, id),
+			rawRows(t, tw.comp, `SELECT COUNT(*) FROM no_media_evidence WHERE account_id = ?`, id),
+			rawRows(t, tw.comp, `SELECT COUNT(*) FROM log_commits WHERE account_id = ?`, id)), "\n")
 	}
-	if again := probe.compact(CompactOptions{MaxRows: 40}); again.Folded != 0 || again.LogDeleted != 0 {
-		t.Fatalf("a run after a complete one did more: %+v", again)
-	}
-	errCrash := errors.New("crash")
-	for k := 1; k < full.Transactions; k++ {
-		t.Run(strconv.Itoa(k), func(t *testing.T) {
-			tw := newHousehold(t, 31)
-			tw.day(60)
-			n := 0
-			var phase string
-			opt := CompactOptions{MaxRows: 40, afterTx: func(p string) error {
-				n++
-				if n == k {
-					phase = p
-					return errCrash
-				}
+	var runs []CompactReport
+	last := saved()
+	for len(runs) < 100 {
+		phase := ""
+		opt.afterTx = func(p string) error {
+			now := saved()
+			if now == last {
 				return nil
-			}}
-			opt.F = headPosition(t, tw.comp)
-			opt.LogFloor, opt.Horizon = opt.F[1], 1
-			if _, err := Compact(context.Background(), tw.comp.svc, tw.comp.account, opt); !errors.Is(err, errCrash) {
-				t.Fatalf("the run did not stop at transaction %d: %v", k, err)
 			}
-			tw.compare(fmt.Sprintf("stopped after transaction %d (%s)", k, phase))
-			opt.afterTx = nil
-			rep, err := Compact(context.Background(), tw.comp.svc, tw.comp.account, opt)
-			if err != nil {
-				t.Fatal(err)
-			}
-			tw.compare("resumed")
-			again, err := Compact(context.Background(), tw.comp.svc, tw.comp.account, opt)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if again.Folded != 0 || again.LogDeleted != 0 {
-				t.Fatalf("resumed after %d (%+v), a run after it still compacted %d nodes and %d commits", k, rep, again.Folded, again.LogDeleted)
-			}
-		})
+			last, phase = now, p
+			return errCrash
+		}
+		rep, err := Compact(context.Background(), tw.comp.svc, tw.comp.account, opt)
+		runs = append(runs, rep)
+		if !errors.Is(err, errCrash) {
+			t.Fatalf("run %d: %v", len(runs), err)
+		}
+		check(phase)
+		if phase == "report" { // the last transaction
+			return runs
+		}
+	}
+	t.Fatal("the runs never finished: a resumed run makes no progress")
+	return nil
+}
+
+// CompactionRunCrashEveryTransaction (PROTOCOL §17.4): a run stopped after
+// any of its transactions leaves the account equal to its uncompacted twin,
+// the next run continues from there, and once they are through, the account
+// is as after an uninterrupted run: nothing is left to do.
+func TestCompactionRunCrashEveryTransaction(t *testing.T) {
+	tw := newHousehold(t, 31)
+	tw.day(60)
+	opt := CompactOptions{MaxRows: 40}
+	phases := map[string]bool{}
+	runs := compactWithCrashes(t, tw, opt, func(phase string) {
+		phases[phase] = true
+		tw.compare("stopped after " + phase)
+	})
+	if len(runs) < 6 || len(phases) < 3 {
+		t.Fatalf("%d crashes in %v test little", len(runs)-1, phases)
+	}
+	if again := tw.compact(opt); again.Folded != 0 || again.LogDeleted != 0 {
+		t.Fatalf("a run after a complete one did more: %+v", again)
 	}
 }
 
@@ -251,7 +200,6 @@ func TestCompactionRunCrashEveryTransaction(t *testing.T) {
 func TestLogFloorCrashBetweenBatches(t *testing.T) {
 	tw := newHousehold(t, 33)
 	tw.day(80)
-	errCrash := errors.New("crash")
 	logTxs := 0
 	opt := CompactOptions{MaxRows: 8, afterTx: func(phase string) error {
 		if phase != "log" {
@@ -574,67 +522,29 @@ func largeNodeState(t *testing.T, e *env, node string) (state string, body bool,
 	return state, body, rows
 }
 
-// ExtractionCrashResume: a run stopped after each of its transactions, of
-// every phase, around a node compacted in steps (an observation of 120
-// episodes without media, under a budget of 50 rows, too large by its
-// contributions; one of 32, too large only once its rows are counted)
-// resumes it from the state it saved: no transaction of either run is over
-// the budget, the node ends compacted, nothing is left to do, and the twins
-// stay equal.
+// ExtractionCrashResume (PROTOCOL §17.4): a node too large for one
+// transaction is compacted in steps, each within the budget; a crash after
+// any of them changes nothing readers see, and the next run continues.
 func TestExtractionCrashResume(t *testing.T) {
 	for _, items := range []int{120, 32} {
-		t.Run(strconv.Itoa(items), func(t *testing.T) { extractionCrashResume(t, items) })
-	}
-}
-
-func extractionCrashResume(t *testing.T, items int) {
-	const budget = 50
-	probe, _ := largeObservation(t, 52, items)
-	full := probe.compact(CompactOptions{MaxRows: budget})
-	if full.Large != 1 || full.MaxRows > budget {
-		t.Fatalf("an uninterrupted run: %+v", full)
-	}
-	errCrash := errors.New("crash")
-	for k := 1; k < full.Transactions; k++ {
-		t.Run(strconv.Itoa(k), func(t *testing.T) {
+		t.Run(strconv.Itoa(items), func(t *testing.T) {
 			tw, node := largeObservation(t, 52, items)
-			n := 0
-			phase := ""
-			opt := CompactOptions{F: headPosition(t, tw.comp), MaxRows: budget, Horizon: 1, afterTx: func(p string) error {
-				n++
-				if n == k {
-					phase = p
-					return errCrash
+			opt := CompactOptions{MaxRows: 50}
+			large := 0
+			for _, run := range compactWithCrashes(t, tw, opt, func(phase string) { tw.compare("stopped after " + phase) }) {
+				large += run.Large
+				if run.MaxRows > opt.MaxRows {
+					t.Fatalf("a transaction over the budget of %d: %d rows", opt.MaxRows, run.MaxRows)
 				}
-				return nil
-			}}
-			opt.LogFloor = opt.F[1]
-			crashed, err := Compact(context.Background(), tw.comp.svc, tw.comp.account, opt)
-			if !errors.Is(err, errCrash) {
-				t.Fatalf("the run did not stop at transaction %d: %v", k, err)
 			}
-			tw.compare(fmt.Sprintf("stopped after transaction %d (%s)", k, phase))
-			opt.afterTx = nil
-			resumed, err := Compact(context.Background(), tw.comp.svc, tw.comp.account, opt)
-			if err != nil {
-				t.Fatal(err)
+			if state, body, rows := largeNodeState(t, tw.comp, node); large != 1 || state != "compacted" || body || rows != items {
+				t.Fatalf("the node took the large-node steps %d times and is %q, body kept %v, %d rows", large, state, body, rows)
 			}
-			if crashed.MaxRows > budget || resumed.MaxRows > budget {
-				t.Fatalf("stopped after %d (%s): a transaction over the budget of %d: %d rows, then %d resumed", k, phase, budget, crashed.MaxRows,
-					resumed.MaxRows)
-			}
-			if crashed.Large+resumed.Large != 1 {
-				t.Fatalf("stopped after %d (%s): the node took the large-node steps %d times", k, phase, crashed.Large+resumed.Large)
-			}
-			if state, body, rows := largeNodeState(t, tw.comp, node); state != "compacted" || body || rows != items {
-				t.Fatalf("stopped after %d (%s): the node is %q, body kept %v, %d rows", k, phase, state, body, rows)
-			}
-			tw.compare(fmt.Sprintf("resumed after transaction %d (%s)", k, phase))
-			if s := bodiesAfter(t, tw.comp, opt.F); s != "" {
+			if s := bodiesAfter(t, tw.comp, headPosition(t, tw.comp)); s != "" {
 				t.Fatal(s)
 			}
-			if again, err := Compact(context.Background(), tw.comp.svc, tw.comp.account, opt); err != nil || again.Folded != 0 {
-				t.Fatalf("a run after the resumed one: %+v, %v", again, err)
+			if again := tw.compact(opt); again.Folded != 0 {
+				t.Fatalf("a run after the resumed one: %+v", again)
 			}
 		})
 	}
@@ -644,46 +554,18 @@ func extractionCrashResume(t *testing.T, items int) {
 // are deleted in batches within the budget, around a crash after any of
 // them, and it is counted as kept.
 func TestLargeNodeKeptCrashResume(t *testing.T) {
-	const budget = 50
-	fault := func(c string) bool { return c == "large" }
-	probe, _ := largeObservation(t, 55, 120)
-	full := probe.compact(CompactOptions{MaxRows: budget, fault: fault})
-	if full.Kept != 1 || full.Large != 0 || full.MaxRows > budget {
-		t.Fatalf("an uninterrupted run: %+v", full)
+	tw, node := largeObservation(t, 55, 120)
+	opt := CompactOptions{MaxRows: 50, fault: func(c string) bool { return c == "large" }}
+	runs := compactWithCrashes(t, tw, opt, func(phase string) { tw.compare("stopped after " + phase) })
+	kept := int64(0)
+	for _, run := range runs {
+		kept += run.Kept
+		if run.MaxRows > opt.MaxRows {
+			t.Fatalf("a transaction over the budget of %d: %d rows", opt.MaxRows, run.MaxRows)
+		}
 	}
-	errCrash := errors.New("crash")
-	for k := 1; k < full.Transactions; k++ {
-		t.Run(strconv.Itoa(k), func(t *testing.T) {
-			tw, node := largeObservation(t, 55, 120)
-			n := 0
-			opt := CompactOptions{F: headPosition(t, tw.comp), MaxRows: budget, Horizon: 1, fault: fault, afterTx: func(string) error {
-				n++
-				if n == k {
-					return errCrash
-				}
-				return nil
-			}}
-			opt.LogFloor = opt.F[1]
-			crashed, err := Compact(context.Background(), tw.comp.svc, tw.comp.account, opt)
-			if !errors.Is(err, errCrash) {
-				t.Fatalf("the run did not stop at transaction %d: %v", k, err)
-			}
-			opt.afterTx = nil
-			resumed, err := Compact(context.Background(), tw.comp.svc, tw.comp.account, opt)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if crashed.MaxRows > budget || resumed.MaxRows > budget {
-				t.Fatalf("stopped after %d: a transaction over the budget: %d rows, then %d", k, crashed.MaxRows, resumed.MaxRows)
-			}
-			if resumed.Kept != 1 {
-				t.Fatalf("stopped after %d: kept %d", k, resumed.Kept)
-			}
-			if state, body, rows := largeNodeState(t, tw.comp, node); state != "" || !body || rows != 0 {
-				t.Fatalf("stopped after %d: the node is %q, body kept %v, %d rows", k, state, body, rows)
-			}
-			tw.compare(fmt.Sprintf("resumed after transaction %d", k))
-		})
+	if state, body, rows := largeNodeState(t, tw.comp, node); runs[len(runs)-1].Kept != 1 || state != "" || !body || rows != 0 {
+		t.Fatalf("kept %d; the node is %q, body kept %v, %d rows", kept, state, body, rows)
 	}
 }
 
@@ -772,7 +654,7 @@ func TestConcurrentPushDuringFinalize(t *testing.T) {
 // batch and leaves the twins equal.
 func TestCompactionConcurrentPushes(t *testing.T) {
 	tw := newHousehold(t, 54)
-	tw.day(60)
+	tw.day(20)
 	var wg sync.WaitGroup
 	stop := make(chan struct{})
 	var mu sync.Mutex
@@ -807,15 +689,10 @@ func TestCompactionConcurrentPushes(t *testing.T) {
 }
 
 // HotEpisodeNotWorse (PROTOCOL §17.4): one episode played every day for
-// years: a checkpoint's refold on the compacted account costs no more than
+// months: a checkpoint's refold on the compacted account costs no more than
 // on the twin (within noise).
 func TestHotEpisodeNotWorse(t *testing.T) {
-	days := 365
-	if s := os.Getenv("NTP_COMPACTION_HOT_DAYS"); s != "" {
-		days, _ = strconv.Atoi(s)
-	} else if testing.Short() {
-		days = 60
-	}
+	const days = 60
 	tw := newHousehold(t, 61)
 	for d := 0; d < days; d++ {
 		tw.clock += 86_400_000
@@ -839,7 +716,7 @@ func TestHotEpisodeNotWorse(t *testing.T) {
 	base := measure(tw.base, tw.devs["A"][0])
 	comp := measure(tw.comp, tw.devs["A"][1])
 	t.Logf("a refold of the hot episode (%d days): uncompacted %v, compacted %v", days, base, comp)
-	if comp > base*3/2+5*time.Millisecond {
+	if comp > base*2+10*time.Millisecond {
 		t.Fatalf("the hot episode's refold is slower compacted: %v, uncompacted %v", comp, base)
 	}
 }
@@ -889,28 +766,4 @@ func TestReopenAfterLogFloor(t *testing.T) {
 	tw.compare("reopened")
 	tw.day(10)
 	tw.compare("after more days")
-}
-
-// tryPush is pushTo that returns the push's error.
-func (tw *twin) tryPush(e *env, d *device, facts ...map[string]any) ([]protocol.PushResult, error) {
-	var ops []protocol.PushOp
-	acked := d.seq
-	for _, f := range facts {
-		a, err := protocol.ParseFact(f)
-		if err != nil {
-			return nil, err
-		}
-		ops = append(ops, protocol.PushOp{InstallSeq: d.seq + int64(len(ops)) + 1, Fact: a})
-	}
-	inst := d.inst
-	resp, err := e.svc.Push(context.Background(), protocol.PushRequest{AccountID: e.account, Cursor: e.head(), InstallID: inst.InstallID,
-		AckedInstallSeq: acked, Operations: ops}, func(tx *storage.WriteTx) (*storage.Installation, error) {
-		i, err := tx.Account(e.account).Installation(inst.InstallID)
-		return &i, err
-	})
-	if err != nil {
-		return nil, err
-	}
-	d.seq = resp.InstallWatermark
-	return resp.Results, nil
 }

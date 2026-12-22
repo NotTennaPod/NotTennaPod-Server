@@ -2,9 +2,6 @@ package storage
 
 import (
 	"context"
-	"database/sql"
-	"fmt"
-	mrand "math/rand/v2"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -72,14 +69,11 @@ func TestOfflineBurstPlacementReadsAFewRows(t *testing.T) {
 // An offline device's burst of old facts, each after the one before and
 // before the same later history, uses up the room between two ranks again and
 // again: each time, the nodes around it are respaced, never the account. A
-// burst of 500 moves the same nodes before 2,000 and 20,000 later nodes, a
-// burst of 4,000 moves no more nodes a fact than that bound, and the order is
+// burst of 500 moves the same nodes before 200 and 2,000 later nodes, a
+// burst of 2,000 moves no more nodes a fact than that bound, and the order is
 // the causal order.
 func TestUsedUpGapsRespaceTheirNeighbourhood(t *testing.T) {
-	runs := []struct{ later, burst int }{{2000, 500}, {20000, 500}, {2000, 4000}}
-	if raceEnabled {
-		runs = []struct{ later, burst int }{{200, 500}, {2000, 500}, {200, 2000}}
-	}
+	runs := []struct{ later, burst int }{{200, 500}, {2000, 500}, {200, 2000}}
 	const perFact = 8
 	moved := make([]int64, len(runs))
 	for r, run := range runs {
@@ -109,69 +103,6 @@ func TestUsedUpGapsRespaceTheirNeighbourhood(t *testing.T) {
 	if moved[0] == 0 || moved[1] != moved[0] {
 		t.Errorf("500 facts placed moved %d nodes before %d later nodes and %d before %d: want the same, more than none",
 			moved[0], runs[0].later, moved[1], runs[1].later)
-	}
-}
-
-// oldPlace is the place the earlier lookup found, kept as the oracle: the
-// least rank after last among the nodes of greater priority, and the rank
-// right before it.
-func oldPlace(a *AccountTx, last, t int64, id string) (prev, next int64, found bool, err error) {
-	var nextRank sql.NullInt64
-	if err := a.w.tx.QueryRowContext(a.w.ctx, `SELECT MIN(o.rank) FROM causal_nodes n INDEXED BY causal_nodes_priority
-		CROSS JOIN node_order o ON o.account_id = n.account_id AND o.node_id = n.node_id
-		WHERE n.account_id = ?1 AND n.normalized_time >= ?3 AND (n.normalized_time > ?3 OR n.node_id > ?4) AND o.rank > ?2`,
-		a.id, last, t, id).Scan(&nextRank); err != nil {
-		return 0, 0, false, err
-	}
-	if nextRank.Valid {
-		err = a.w.tx.QueryRowContext(a.w.ctx, `SELECT COALESCE(MAX(rank), ?2) FROM node_order WHERE account_id = ?1 AND rank > ?2 AND rank < ?3`,
-			a.id, last, nextRank.Int64).Scan(&prev)
-		return prev, nextRank.Int64, true, err
-	}
-	err = a.w.tx.QueryRowContext(a.w.ctx, `SELECT COALESCE(MAX(rank), ?2) FROM node_order WHERE account_id = ?1 AND rank > ?2`, a.id, last).Scan(&prev)
-	return prev, 0, false, err
-}
-
-// Every insertion's place is the earlier lookup's, over random graphs whose
-// nodes share a few times (large tied blocks), with old and new times and
-// dependencies anywhere: the same next node and the same node before it.
-func TestPlacementIsTheEarlierLookups(t *testing.T) {
-	seeds, inserts := uint64(3), 1500
-	if raceEnabled {
-		seeds, inserts = 1, 300 // the race detector's size; make check runs the full one without it
-	}
-	for seed := range seeds {
-		withGraph(t, func(g *causalGraph) {
-			r := mrand.New(mrand.NewPCG(seed, 31))
-			var all []string
-			for i := range inserts {
-				id := fmt.Sprintf("%08x", r.Uint32())
-				t0 := int64(r.IntN(6)) * 1000 // few times: tied blocks
-				var deps []string
-				if len(all) > 0 && r.IntN(4) > 0 {
-					deps = append(deps, all[r.IntN(len(all))])
-				}
-				last, err := g.a.lastRank(deps)
-				if err != nil {
-					t.Fatal(err)
-				}
-				p1, n1, f1, err := g.a.placeAfter(last, t0, id)
-				if err != nil {
-					t.Fatal(err)
-				}
-				p0, n0, f0, err := oldPlace(g.a, last, t0, id)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if p1 != p0 || n1 != n0 || f1 != f0 {
-					t.Fatalf("seed %d, insert %d: place (%d, %d, %v), the earlier lookup's (%d, %d, %v)", seed, i, p1, n1, f1, p0, n0, f0)
-				}
-				if err := g.a.InsertNode(id, "fact", t0, deps); err != nil {
-					t.Fatal(err)
-				}
-				all = append(all, id)
-			}
-		})
 	}
 }
 

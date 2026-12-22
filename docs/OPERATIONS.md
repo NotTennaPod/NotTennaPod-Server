@@ -281,15 +281,17 @@ The new image runs the migrations at start; an older image refuses a migrated da
 1. Before updating, take a backup from the service page and note the current tag.
 2. Pull or build the new image, then `docker compose up -d`. The service page shows the new version.
 
-To go back, stop the deployment first (`docker compose down`), run the old tag in a one-off container with `restore --from <that backup> --keys <keys-file>`, as above, and start the old tag. Keep the key bundle and its passphrase at hand. A release that keeps sign-ins across a restore signs in again only the devices signed out since the backup; an earlier release, which does not, signs every device and browser out. Every phone sends what the backup lacked.
+**Going back.** In this order:
 
-An older release refuses the fields of `/config/data/restore-state.json` it does not know once this release has started (`restore-state.json is damaged: json: unknown field "heads"`), for a restore as for a start. Before running such a release, with the server stopped:
+1. Stop the deployment (`docker compose down`). Keep the key bundle and its passphrase at hand.
+2. If the older release does not know this release's `restore-state.json`, edit `/config/data/restore-state.json` **before** running it, for a restore as for a start. It refuses fields it does not know (`restore-state.json is damaged: json: unknown field "heads"`), and the restore stops there with nothing changed.
+   - Remove `heads` and `auth_journal` (and, inside `restore` if a restore is unfinished, `new_metadata` and `report.sign_ins_kept`). The last release before protocol 2 (`ece7ede`) needs exactly this.
+   - For a release that does not know the birth time either (`unknown field "birth"`), also remove `db_file.birth`. If the host may have restarted since this release last started, set `db_file.dev` to the database file's current device number (`stat -c %d /config/data/nottennapod.db`, in the container): that release compares the device number, and would otherwise take the database for a restored one.
+   - Keep the file owned by `PUID`:`PGID`, mode 0600: edit it in the container as that user, or run `chown <PUID>:<PGID>` and `chmod 600` on it after editing it on the host. The server refuses a file that belongs to another user.
+3. Run the old tag in a one-off container with `restore --from <the backup> --keys <keys-file>`, as above. From protocol 2 to the release before it, the backup is the pre-migration one (`/config/backups/pre-migration/<file>.db.gz`): the older release reads it, and not the backup folders protocol 2 writes.
+4. Start the old tag.
 
-1. Remove `heads` and `auth_journal` from `/config/data/restore-state.json` (and, inside `restore` if a restore is unfinished, `new_metadata` and `report.sign_ins_kept`). For a release that does not know the birth time either (`unknown field "birth"`), also remove `db_file.birth`.
-2. For a release that does not know the birth time, if the host may have restarted since this release last started, also set `db_file.dev` to the database file's current device number (`stat -c %d /config/data/nottennapod.db`, in the container). Otherwise the older release, which compares the device number, takes the database for a restored one and signs every device out.
-3. Keep the file owned by `PUID`:`PGID`, mode 0600: edit it in the container as that user, or run `chown <PUID>:<PGID>` and `chmod 600` on it after editing it on the host. The server refuses a file that belongs to another user.
-
-Going back from protocol 2 to the release before it uses the pre-migration backup (`/config/backups/pre-migration/<file>.db.gz`): the previous release reads it, and not the backup folders protocol 2 writes. Go back only to the last release before protocol 2 (an older one can't read the server's `restore-state.json`). The service page says whether going back still brings everything back ([What the service page shows](#what-the-service-page-shows)). The previous release leaves the protocol-2 folders `data/bases/` and `data/checkpoints/` alone; a later protocol-2 start sets them aside itself.
+Every phone then sends what the backup lacked. A release that keeps sign-ins across a restore signs in again only the devices signed out since the backup; an earlier release, `ece7ede` included, signs every device and browser out. The service page says beforehand whether going back from protocol 2 still brings everything back ([What the service page shows](#what-the-service-page-shows)). The older release leaves the protocol-2 folders `data/bases/` and `data/checkpoints/` alone; a later protocol-2 start sets them aside itself.
 
 To undo only an account's first compaction and stay on protocol 2, restore its first-compaction backup (a backup folder of kind `first_compaction`) and start the server with `-e COMPACTION=off` until the cause is known.
 

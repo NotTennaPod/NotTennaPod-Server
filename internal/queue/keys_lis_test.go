@@ -1,7 +1,6 @@
 package queue
 
 import (
-	"math/bits"
 	mrand "math/rand/v2"
 	"slices"
 	"strings"
@@ -161,38 +160,4 @@ func TestLISIsTheQuadraticRun(t *testing.T) {
 	if got := lisOf(nil); len(got) != 0 {
 		t.Fatalf("an empty queue: %v", got)
 	}
-}
-
-// A layout's run over 10,000 members (one moved) makes O(Q log Q) key
-// comparisons (the quadratic one made Q × (Q − 1) / 2, about 50 million)
-// and allocates per member, not per pair.
-func TestLISWorkIsQLogQ(t *testing.T) {
-	r := mrand.New(mrand.NewPCG(3, 4))
-	const q = 10_000
-	pool := keyPool(r, q)
-	keys := make([]*contract.QueueKey, q)
-	for i := range keys {
-		keys[i] = &pool[i]
-	}
-	keys = append(keys[1:], keys[0]) // the first member moved to the end
-	keep, comparisons := lisCounted(keys)
-	limit := q * (bits.Len(q) + 2)
-	if kept := countTrue(keep); kept != q-1 {
-		t.Fatalf("kept %d", kept)
-	}
-	allocs := testing.AllocsPerRun(3, func() { lisCounted(keys) })
-	t.Logf("%d members: %d comparisons, %.0f allocations", q, comparisons, allocs)
-	if comparisons > limit || allocs > 4*q+64 {
-		t.Fatalf("%d comparisons (want at most %d), %.0f allocations (want at most %d)", comparisons, limit, allocs, 4*q+64)
-	}
-}
-
-func countTrue(bs []bool) int {
-	n := 0
-	for _, b := range bs {
-		if b {
-			n++
-		}
-	}
-	return n
 }

@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/bits"
-	"os"
 	"testing"
 
 	"github.com/NotTennaPod/NotTennaPod-Server/internal/stats"
@@ -42,11 +41,7 @@ func within(t *testing.T, what string, small, large, term int64) {
 
 // A summary after a playback change can be requested by every tab.
 func TestLatestListeningBudget(t *testing.T) {
-	skipUnderRace(t)
-	podcasts, size := 10, 100
-	if os.Getenv("NTP_READMODEL_SCALE") != "" {
-		podcasts, size = 100, 1000
-	}
+	const podcasts, size = 10, 100
 	s := openShaped(t, "listen", repeatShape(podcasts, viewstest.Shape{Episodes: size, Months: 1}))
 	check := func(want string) {
 		t.Helper()
@@ -72,8 +67,7 @@ func TestLatestListeningBudget(t *testing.T) {
 // TestScreenBudget runs the screens' per-request budgets on the budget
 // libraries.
 func TestScreenBudget(t *testing.T) {
-	skipUnderRace(t)
-	b := budgets(t)
+	b := budgets
 	small := openShaped(t, "s", b.small)
 	large := openShaped(t, "l", b.large)
 	type result struct {
@@ -328,12 +322,8 @@ func TestContinueWitnesses(t *testing.T) {
 			t.Fatalf("continue %d is %s, the oracle's %s", i, got[i].ID, want[i].ID)
 		}
 	}
-	// The negative recents, then 8 zero ones: a single-goroutine test at
-	// scale, which runs without the race detector (skipUnderRace).
-	if raceFactor > 1 {
-		return
-	}
-	negative := budgets(t).negative
+	// The negative recents, then 8 zero ones.
+	negative := budgets.negative
 	s := openShaped(t, "n", []viewstest.Shape{{Episodes: negative + 8, Queued: negative + 8}})
 	s.commit(func(a *storage.AccountTx) error {
 		for i, e := range s.lib.Episodes[0] {
@@ -400,8 +390,7 @@ func TestSortTiesAcrossRangesFollowRank(t *testing.T) {
 // A queue mostly of hidden podcasts' episodes (budgetSizes), and 100
 // shown; the first page visits the shown ones only.
 func TestQueueSkipsHiddenPodcasts(t *testing.T) {
-	skipUnderRace(t)
-	hidden := budgets(t).hidden
+	hidden := budgets.hidden
 	s := openShaped(t, "h", []viewstest.Shape{{Episodes: hidden, Queued: hidden, State: "removed"}, {Episodes: 100, Queued: 100}})
 	lib, ref := libOf(t, s)
 	var items []json.RawMessage

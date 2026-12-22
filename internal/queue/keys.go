@@ -73,21 +73,15 @@ func Materialize(order []Entry, cands map[Entry]Candidate, newID func() [16]byte
 }
 
 // lisOf marks the lexicographically first longest strictly increasing run of
-// keys, skipping members without one (they are never kept).
+// keys, skipping members without one (they are never kept). From the right,
+// each keyed member's longest increasing run starting there is one more than
+// the longest among those after it that start above its key: the greatest key
+// starting a run of each length after it decreases with the length, so a
+// binary search finds it (O(n log n), not every pair). Then from the left,
+// each kept member is the earliest that still allows a longest run and is
+// above the last kept one. Keys compare as their order strings, built once
+// each, so a comparison allocates nothing.
 func lisOf(keys []*contract.QueueKey) []bool {
-	keep, _ := lisCounted(keys)
-	return keep
-}
-
-// lisCounted is lisOf, with the number of key comparisons it made. From the
-// right, each keyed member's longest increasing run starting there is one
-// more than the longest among those after it that start above its key: the
-// greatest key starting a run of each length after it decreases with the
-// length, so a binary search finds it (O(n log n), not every pair). Then
-// from the left, each kept member is the earliest that still allows a
-// longest run and is above the last kept one, as before. Keys compare as
-// their order strings, built once each, so a comparison allocates nothing.
-func lisCounted(keys []*contract.QueueKey) ([]bool, int) {
 	n := len(keys)
 	keep := make([]bool, n)
 	order := make([]string, n)
@@ -96,7 +90,6 @@ func lisCounted(keys []*contract.QueueKey) ([]bool, int) {
 			order[i] = keyOrder(*k)
 		}
 	}
-	comparisons := 0
 	from := make([]int, n) // the longest increasing run starting at each keyed member
 	var best []string      // best[l]: the greatest key starting a run of length l+1 after i; decreasing
 	longest := 0
@@ -104,10 +97,7 @@ func lisCounted(keys []*contract.QueueKey) ([]bool, int) {
 		if keys[i] == nil {
 			continue
 		}
-		l := sort.Search(len(best), func(x int) bool {
-			comparisons++
-			return best[x] <= order[i]
-		})
+		l := sort.Search(len(best), func(x int) bool { return best[x] <= order[i] })
 		from[i] = l + 1
 		if l == len(best) {
 			best = append(best, order[i])
@@ -121,17 +111,14 @@ func lisCounted(keys []*contract.QueueKey) ([]bool, int) {
 		if keys[i] == nil || from[i] != need {
 			continue
 		}
-		if last >= 0 {
-			comparisons++
-			if order[last] >= order[i] {
-				continue
-			}
+		if last >= 0 && order[last] >= order[i] {
+			continue
 		}
 		keep[i] = true
 		last = i
 		need--
 	}
-	return keep, comparisons
+	return keep
 }
 
 // keyOrder is a string whose bytewise order is the keys' numeric order: the
