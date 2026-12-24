@@ -1332,6 +1332,17 @@ Operating instructions are in `docs/OPERATIONS.md`.
 - The rules of §12 for tabs, the lease, cuts and show notes.
 - **Export** (§11.7): before its `POST /v1/export` the web client establishes a barrier. It flushes the playing tab's save and every unexported save of the account's journal, reads its installation's highest journaled slot (`mark`), pushes at once, and waits until the installation's contiguous acknowledged prefix reaches `mark`, reading the durable journal (woken by a notification sent after an acknowledgement or a stored part commits, by an installation change seen in another tab, and every 5 seconds). A refused action counts once the server answered it. It fails at once, sending no `POST`, when, while the prefix is below `mark`, the installation is no longer the one read (a changed `install_id`, a pending successor) or is paused, an entry up to `mark` waits on a dependency, a push of this tab begun after the read was unsendable or refused as invalid, or the session ended or the account changed; and it fails when 2 minutes pass without progress (the prefix advancing, or a framed part newly stored for a slot up to `mark`), except that this tab's push attempt in flight at that moment may run to its own deadline. Later saves never extend the barrier. On `409 export_busy` the client waits until the named job is no longer building and asks again, without a new barrier. It shows Android's "Please wait…" while it waits, downloads the ready file through the browser, and shows "Export error" with the job's `message` on a failure.
 
+### 15.7 Light phones
+
+A phone app that is built into another podcast app may keep that app's own records and work from the state the server computes, instead of replaying the log. Android does. It speaks protocol 2 only, and every obligation of this document holds for it, except that:
+
+- **Recording** (§15.2): the change and a durable entry of what the person did are one local transaction. The facts are made from those entries later, in their order, with the time the person acted and what the phone had shown by then. A fact's ID is fixed with its entry, so making it again gives the same fact ID.
+- **Refreshing** (§9.1): while the server answers, its fetches are enough. A pull-to-refresh asks it to refresh (§9.6), and a scheduled refresh only pulls. The phone reads the feeds itself when the server doesn't answer within seconds or reports an error for them, and always for what the server doesn't know.
+- **Observations and proposals** (§9.4, §9.5, §15.5): it sends none. What it finds and files by itself is provisional and only on this phone until the server speaks of the episode; then the server's filing holds, except where the person has already acted.
+- **Unsent changes** hide the server's value of the same field until a commit that includes them is shown, instead of being folded over it.
+- **What it keeps** (§17.18, §17.21): the evidence since the recovery floor, but neither cut answers nor the record keys of commits. It never computes coverage and takes the server's state as it is.
+- **After a restore or a long absence** (§17.14, §17.9): it gives back what the server lacks and then takes a whole `state` snapshot, of which it applies only the differences. It names no fork chain and asks for no inventory preview.
+
 ---
 
 ## 16. Acceptance scenarios
